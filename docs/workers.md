@@ -1,9 +1,13 @@
 # Application workers
 
-Try one application interactively with the [application skill](../skill/SKILL.md)
-before running a pool. Review your configuration, CVs, and queue. Install
-`jaf` and the selected agent CLI on PATH and use `jaf doctor` to check the
-setup.
+Workers are background agents that each follow the
+[application skill](../skill/SKILL.md). Finish setup first, including one
+supervised application: `jaf setup status` shows `first_application` as done.
+The [setup skill](../skill/setup/SKILL.md) and the
+[operating manual](operating.md) cover that flow. Install `jaf` and the
+selected agent CLI on PATH and use `jaf doctor` to check the setup. Start
+workers only when the candidate has authorized applications without
+per-application review.
 
 ```sh
 jaf workers start -n 1
@@ -46,6 +50,9 @@ session records. Keep the workspace private.
 
 ## Permissions
 
+Set the mode in `preferences.yaml` under `workers.permission`. The
+`workers start` flags do not change it.
+
 - **`scoped` (default)** gives Codex a workspace-write sandbox with network
   access and approvals set to `never`. The network access enables the
   built-in `jaf browser` and `jaf form` commands to reach the dedicated
@@ -54,9 +61,9 @@ session records. Keep the workspace private.
 - For **Claude in `scoped` mode**, `dontAsk` denies actions that would prompt.
   The worker pre-approves `jaf` Bash commands and workspace file writes so the
   built-in browser and form commands can run and the agent can save answer
-  JSON. A separate browser MCP server needs to be configured for that
-  dedicated endpoint and its specific tools pre-approved in Claude settings.
-  Existing user and managed rules can affect access.
+  JSON. No browser MCP server is needed. If you choose to add your own
+  browser MCP server for the dedicated endpoint, pre-approve its specific
+  tools in Claude settings. Existing user and managed rules can affect access.
   [Claude Code permissions](https://code.claude.com/docs/en/permissions)
 - **`safe`** uses the agent CLI's configured permissions. Run interactively
   or configure approvals in the selected agent before relying on it in the
