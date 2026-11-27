@@ -8,6 +8,8 @@ import {
   asJafError,
   type CommandContext,
   type CommandDefinition,
+  type CommandResult,
+  humanOutput,
 } from "./command.js";
 
 const directory = new URL("./commands/", import.meta.url);
@@ -128,7 +130,10 @@ async function main(raw: string[]): Promise<void> {
         }
       },
     };
-    print({ ok: true, ...(await command.run(parsed.args, context)) }, json);
+    const result = await command.run(parsed.args, context);
+    const human = result[humanOutput];
+    if (!json && human !== undefined) console.log(human);
+    else print({ ok: true, ...result }, json);
   } catch (error) {
     const { code, message, details } = asJafError(error);
     if (json) {
@@ -145,8 +150,10 @@ async function main(raw: string[]): Promise<void> {
       );
     } else {
       console.error(`jaf [${code}] ${message}`);
-      if (details !== undefined)
-        console.error(JSON.stringify(details, null, 2));
+      if (details !== undefined) {
+        const human = (details as CommandResult | null)?.[humanOutput];
+        console.error(human ?? JSON.stringify(details, null, 2));
+      }
     }
     process.exitCode = exitCodes[code];
   }

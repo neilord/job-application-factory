@@ -475,7 +475,7 @@ records a hash of the file at record time. An unknown variant returns
 ## CLI output and errors
 
 All commands accept `--json` and write a single compact JSON object to stdout.
-The default success output is indented JSON, with text for help. For
+The default success output is indented JSON, with text for help and `doctor`. For
 `jobs add --json <file>`, the flag takes the seed file and enables compact
 output. The global form `jaf --json jobs add --json <file>` is also supported.
 
@@ -486,8 +486,20 @@ An exact normalized title or synonym wins before a whole-phrase match.
 Within either match type, configuration order breaks ties. On an empty queue, all five
 `next` result fields are null and exit code is zero. `record` reads a JSON
 array of `AnswerInput` and returns the finalized `attempt`. Use `[]` when
-no questions were answered. `doctor` reports `node`, `config`, `database`,
-`codex`, `claude`, `chrome`, and `browser` checks. Missing programs are warnings.
+no questions were answered.
+
+`doctor` always checks `node` (24 or newer), `chrome` (a Chrome or Chromium
+executable), and `agents` (at least one of `codex` and `claude` on PATH).
+Each check has `status: "ok" | "warn" | "missing" | "invalid" |
+"not_initialized"` and optional `detail` and `fix` fields. Chrome reports
+`detail: { path }` when found. Agents report
+`detail: { codex: { found, path }, claude: { found, path } }`, with `null` for
+missing paths. Before init, the workspace check is
+`{ "status": "not_initialized", "fix": "jaf init" }`. Once workspace files
+exist, doctor checks `config`, `database`, and the dedicated `browser`.
+Configuration issues are reported in `detail.issues` when available. A stopped
+dedicated browser is a warning. Required check failures exit 5 with complete
+results in `error.details.checks`. On success, results are in `checks`.
 
 Errors in JSON mode are written to stdout with this shape. The optional
 `details` is a JSON value. Without `--json`, errors are written to stderr.

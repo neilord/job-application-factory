@@ -5,6 +5,11 @@ import type { WorkspacePaths } from "../config/workspace.js";
 import { JafError } from "../errors.js";
 import type { Store } from "../store/index.js";
 
+export const humanOutput = Symbol("humanOutput");
+export type CommandResult = Record<string, unknown> & {
+  [humanOutput]?: string;
+};
+
 export interface CommandDefinition {
   summary: string;
   usage: string;
@@ -12,7 +17,7 @@ export interface CommandDefinition {
   run(
     args: string[],
     context: CommandContext,
-  ): Record<string, unknown> | Promise<Record<string, unknown>>;
+  ): CommandResult | Promise<CommandResult>;
 }
 
 export interface CommandContext {

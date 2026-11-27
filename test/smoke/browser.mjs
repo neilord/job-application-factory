@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { Cdp } from "../../dist/browser/cdp.js";
@@ -49,6 +49,9 @@ try {
     paths.profile,
     candidate.replace("alex@example.com", "fixture@example.test"),
   );
+  const agent = process.platform === "win32" ? "codex.exe" : "codex";
+  await writeFile(join(workspace, agent), "fixture", { mode: 0o700 });
+  env.PATH = [workspace, env.PATH].filter(Boolean).join(delimiter);
   assert.equal((await run(["browser", "status"])).state, "stopped");
 
   const browser = await run(["browser", "start", "--headless"]);

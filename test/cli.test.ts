@@ -15,7 +15,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -92,6 +92,15 @@ describe("compiled jaf CLI", () => {
     );
   }
 
+  function prerequisiteEnv() {
+    const fake = fakeAgents(temp.workspace.root);
+    const chrome = process.platform === "win32" ? "chrome.exe" : "chromium";
+    writeFileSync(join(dirname(fake.cli("codex")), chrome), "fixture", {
+      mode: 0o700,
+    });
+    return { ...temp.env, ...fake.env };
+  }
+
   it("reports the package version and runtime from both spellings", () => {
     const manifest = JSON.parse(
       readFileSync(join(project, "package.json"), "utf8"),
@@ -104,6 +113,51 @@ describe("compiled jaf CLI", () => {
     };
     expect(run(["version"])).toMatchObject(expected);
     expect(run(["--version"])).toMatchObject(expected);
+  });
+
+  it("reports prerequisites and one workspace check before init", () => {
+    const root = join(temp.workspace.root, "absent");
+    const env = { ...temp.env, JAF_HOME: root, PATH: "" };
+    const outcome = run(["doctor"], 5, env);
+    expect(outcome).toMatchObject({
+      ok: false,
+      error: {
+        code: "DOCTOR_FAILED",
+        details: {
+          workspace: root,
+          checks: {
+            node: {
+              status: "ok",
+              detail: expect.stringContaining(process.versions.node),
+            },
+            chrome: { status: expect.stringMatching(/^(ok|missing)$/) },
+            agents: {
+              status: "missing",
+              detail: {
+                codex: { found: false, path: null },
+                claude: { found: false, path: null },
+              },
+              fix: expect.stringContaining("PATH"),
+            },
+            workspace: { status: "not_initialized", fix: "jaf init" },
+          },
+        },
+      },
+    });
+    expect(Object.keys(outcome.error.details.checks)).toEqual([
+      "node",
+      "chrome",
+      "agents",
+      "workspace",
+    ]);
+    const human = spawnSync(process.execPath, [cli, "doctor"], {
+      env,
+      encoding: "utf8",
+    });
+    expect(human.status).toBe(5);
+    expect(human.stderr).toContain("workspace: not_initialized · jaf init");
+    expect(human.stderr).not.toContain("ENOENT");
+    expect(existsSync(root)).toBe(false);
   });
 
   it("refuses to doctor, claim, or submit with the fictional profile", () => {
@@ -122,8 +176,8 @@ describe("compiled jaf CLI", () => {
           details: {
             checks: {
               config: {
-                status: "error",
-                message: expect.stringContaining("fictional"),
+                status: "invalid",
+                detail: { message: expect.stringContaining("fictional") },
               },
             },
           },
@@ -167,6 +221,7 @@ describe("compiled jaf CLI", () => {
 
   it("validates a custom canonical CV source and all requested role variants", () => {
     run(["init"]);
+    const env = prerequisiteEnv();
     const { profile, preferences, root } = temp.workspace;
     const cv = join(root, "cv.yaml");
     const custom = join(root, "custom cv.yaml");
@@ -180,15 +235,17 @@ describe("compiled jaf CLI", () => {
         ),
     );
     const cvError = (file: string, path: string) =>
-      expect(run(["doctor"], 5)).toMatchObject({
+      expect(run(["doctor"], 5, env)).toMatchObject({
         error: {
           details: {
             checks: {
               config: {
-                status: "error",
-                details: expect.arrayContaining([
-                  expect.objectContaining({ file, path }),
-                ]),
+                status: "invalid",
+                detail: {
+                  issues: expect.arrayContaining([
+                    expect.objectContaining({ file, path }),
+                  ]),
+                },
               },
             },
           },
@@ -213,7 +270,11 @@ describe("compiled jaf CLI", () => {
         "cv_variant: default",
       ),
     );
-    expect(run(["doctor"]).checks.config.status).toBe("ok");
+    expect(run(["doctor"], 0, env).checks.config.status).toBe("ok");
+    writeFileSync(custom, "variants:\n  supplied: { file: supplied.pdf }\n");
+    cvError(preferences, "role_families.0.cv_variant");
+    writeFileSync(custom, "variants:\n  default: { file: supplied.pdf }\n");
+    expect(run(["doctor"], 0, env).checks.config.status).toBe("ok");
   }, 20_000);
 
   it("starts one detached supervisor, reports workers and logs, and stops cleanly", async () => {
@@ -434,13 +495,19 @@ describe("compiled jaf CLI", () => {
     });
     expect(run(["init"])).toMatchObject({ ok: true, copied: [] });
     configureCandidate();
-    const checks = run(["doctor"], 0, { ...temp.env, PATH: "" }).checks;
+    const checks = run(["doctor"], 0, prerequisiteEnv()).checks;
     expect(checks).toMatchObject({
       config: { status: "ok" },
       database: { status: "ok" },
       node: { status: "ok" },
-      codex: { status: "warning" },
-      claude: { status: "warning" },
+      chrome: { status: "ok", detail: { path: expect.any(String) } },
+      agents: {
+        status: "ok",
+        detail: {
+          codex: { found: true, path: expect.any(String) },
+          claude: { found: true, path: expect.any(String) },
+        },
+      },
     });
 
     writeFileSync(
@@ -1143,7 +1210,7 @@ describe("compiled jaf CLI", () => {
       ok: false,
       error: {
         code: "DOCTOR_FAILED",
-        details: { checks: { config: { status: "error" } } },
+        details: { checks: { config: { status: "invalid" } } },
       },
     });
   }, 20_000);

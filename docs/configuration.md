@@ -1,5 +1,10 @@
 # Configuration
 
+Run `jaf doctor` to check for Node.js 24 or newer, Chrome or Chromium, and at
+least one of Codex and Claude Code on `PATH`. Before initialization, doctor
+also reports `not_initialized` and points to `jaf init`. Use `--json` to read
+the full report programmatically, including when doctor exits with code 5.
+
 Run `jaf init` to create the YAML templates in `JAF_HOME`. The default workspace
 is `~/.jaf`. Relative `JAF_HOME` paths resolve from the invoking directory.
 Replace the fictional profile, answers, and CV with your own information.
