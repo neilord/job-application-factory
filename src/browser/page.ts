@@ -197,12 +197,28 @@ export function screenshotPage(
       new JafError("BROWSER", "The tab changed during screenshot capture.");
     if (frameUrl(before) !== url) throw changed();
     requireBrowserActive(workspace);
-    // Chrome can stall screenshot capture while the target tab is in the background.
-    await send("Page.bringToFront");
-    requireBrowserActive(workspace);
-    const { data } = await send<{ data: string }>("Page.captureScreenshot", {
-      format: "png",
-    });
+    const activate = async () => {
+      // Activating the tab restores and focuses a minimized headed window,
+      // so only do it when capture of a background tab cannot work without it.
+      await send("Page.bringToFront");
+      requireBrowserActive(workspace);
+    };
+    const screenshot = () =>
+      send<{ data: string }>("Page.captureScreenshot", { format: "png" });
+    const headless = await send<{ product: string }>("Browser.getVersion").then(
+      ({ product }) => product.startsWith("HeadlessChrome/"),
+      () => false,
+    );
+    if (headless) await activate();
+    let data: string;
+    try {
+      ({ data } = await screenshot());
+    } catch (error) {
+      if (headless) throw error;
+      requireBrowserActive(workspace);
+      await activate();
+      ({ data } = await screenshot());
+    }
     const after = await mainFrame();
     if (after.loaderId !== before.loaderId || frameUrl(after) !== url)
       throw changed();

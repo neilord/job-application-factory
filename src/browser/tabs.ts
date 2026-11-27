@@ -119,7 +119,8 @@ export async function openWorkerPage(
   requireBrowserActive(workspace);
   const { targetId } = await cdp.send<{ targetId: string }>(
     "Target.createTarget",
-    { url: href },
+    // Background tabs keep the minimized dedicated window from taking focus.
+    { url: href, background: true },
   );
   try {
     await writeFile(tagPath(workspace, targetId), worker, {
