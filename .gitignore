@@ -6,3 +6,5 @@ dist/
 *.db-wal
 coverage/
 .privacy-denylist
+.claude/worktrees/
+.claude/settings.local.json
