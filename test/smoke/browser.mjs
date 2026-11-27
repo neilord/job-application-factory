@@ -24,6 +24,7 @@ const paths = resolveWorkspace(workspace);
 async function run(args, expected = 0) {
   let stdout;
   let code = 0;
+  let diagnostic;
   try {
     ({ stdout } = await exec(process.execPath, [cli, "--json", ...args], {
       env,
@@ -33,8 +34,11 @@ async function run(args, expected = 0) {
   } catch (error) {
     code = error.code;
     stdout = error.stdout;
+    diagnostic = [error.message, error.stderr, stdout]
+      .filter(Boolean)
+      .join("\n");
   }
-  assert.equal(code, expected, stdout);
+  assert.equal(code, expected, diagnostic);
   return JSON.parse(stdout);
 }
 

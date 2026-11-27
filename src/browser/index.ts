@@ -41,10 +41,14 @@ async function trackedBrowser(profile: string) {
   }
 }
 
-async function trackBrowser(profile: string, cdp: Cdp): Promise<number> {
+async function trackBrowser(
+  profile: string,
+  cdp: Cdp,
+  signal?: AbortSignal,
+): Promise<number> {
   const { processInfo } = await cdp.send<{
     processInfo: { type: string; id: number }[];
-  }>("SystemInfo.getProcessInfo");
+  }>("SystemInfo.getProcessInfo", {}, undefined, signal);
   const pid = processInfo.find(({ type }) => type === "browser")?.id;
   if (!validPid(pid))
     throw new JafError(
@@ -56,7 +60,9 @@ async function trackBrowser(profile: string, cdp: Cdp): Promise<number> {
   try {
     await writeFile(temporary, JSON.stringify({ pid, websocket: cdp.url }), {
       mode: 0o600,
+      signal,
     });
+    signal?.throwIfAborted();
     await rename(temporary, destination);
   } finally {
     await rm(temporary, { force: true });
@@ -64,47 +70,81 @@ async function trackBrowser(profile: string, cdp: Cdp): Promise<number> {
   return pid;
 }
 
-export async function browserStatus({ browser: profile }: WorkspacePaths) {
-  let websocket: string | undefined;
-  let hasPortFile = false;
+async function probeDevTools(profile: string, signal?: AbortSignal) {
+  let contents: string;
   try {
-    const portFile = await readFile(
-      join(profile, "DevToolsActivePort"),
-      "utf8",
-    );
-    hasPortFile = true;
-    const [rawPort, path] = portFile.trim().split(/\r?\n/u);
-    const port = Number(rawPort);
-    if (
-      rawPort &&
-      /^\d+$/u.test(rawPort) &&
-      port >= 1 &&
-      port <= 65535 &&
-      path &&
-      /^\/devtools\/browser\/[a-z\d-]+$/iu.test(path)
-    ) {
-      const origin = `http://127.0.0.1:${port}`;
-      websocket = `ws://127.0.0.1:${port}${path}`;
-      const response = await fetch(`${origin}/json/version`, {
-        signal: AbortSignal.timeout(1_000),
-        redirect: "error",
-      });
-      if (
-        response.ok &&
-        (await response.json()).webSocketDebuggerUrl === websocket
-      ) {
-        return {
-          running: true,
-          state: "running",
-          profile,
-          origin,
-          websocket,
-        } as const;
-      }
-    }
+    contents = await readFile(join(profile, "DevToolsActivePort"), {
+      encoding: "utf8",
+      signal,
+    });
   } catch (error) {
-    hasPortFile ||= (error as NodeJS.ErrnoException).code !== "ENOENT";
+    if ((error as NodeJS.ErrnoException).code === "ENOENT")
+      return {
+        ready: false,
+        hasPortFile: false,
+        reason: "DevToolsActivePort is missing",
+      } as const;
+    return {
+      ready: false,
+      hasPortFile: true,
+      reason: "DevToolsActivePort could not be read",
+    } as const;
   }
+  const [rawPort, path] = contents.trim().split(/\r?\n/u);
+  const port = Number(rawPort);
+  if (
+    !rawPort ||
+    !/^\d+$/u.test(rawPort) ||
+    port < 1 ||
+    port > 65535 ||
+    !path ||
+    !/^\/devtools\/browser\/[a-z\d-]+$/iu.test(path)
+  )
+    return {
+      ready: false,
+      hasPortFile: true,
+      reason: "DevToolsActivePort is invalid",
+    } as const;
+
+  const origin = `http://127.0.0.1:${port}`;
+  const websocket = `ws://127.0.0.1:${port}${path}`;
+  try {
+    const timeout = AbortSignal.timeout(1_000);
+    const response = await fetch(`${origin}/json/version`, {
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      redirect: "error",
+    });
+    if (
+      response.ok &&
+      (await response.json()).webSocketDebuggerUrl === websocket
+    )
+      return { ready: true, origin, websocket } as const;
+    await response.body?.cancel().catch(() => {});
+  } catch {
+    // Chrome can publish the port before it is ready to answer requests.
+  }
+  return {
+    ready: false,
+    hasPortFile: true,
+    reason:
+      "the published DevTools endpoint did not respond with a matching browser URL",
+    websocket,
+  } as const;
+}
+
+export async function browserStatus({ browser: profile }: WorkspacePaths) {
+  const probe = await probeDevTools(profile);
+  if (probe.ready) {
+    const { origin, websocket } = probe;
+    return {
+      running: true,
+      state: "running",
+      profile,
+      origin,
+      websocket,
+    } as const;
+  }
+  const { hasPortFile, websocket } = probe;
   const tracked = await trackedBrowser(profile);
   const unreachable =
     (tracked && processExists(tracked.pid)) ||
@@ -143,22 +183,27 @@ async function finishStartup(
   workspace: WorkspacePaths,
   status: Extract<Awaited<ReturnType<typeof browserStatus>>, { running: true }>,
   headless: boolean,
+  signal: AbortSignal,
 ) {
-  const cdp = await Cdp.connect(status.websocket);
+  const cdp = await Cdp.connect(status.websocket, signal);
   try {
-    await trackBrowser(workspace.browser, cdp);
+    await trackBrowser(workspace.browser, cdp, signal);
     if (headless) return status;
     try {
-      const [page] = await listPages(cdp);
+      const [page] = await listPages(cdp, signal);
       if (!page) throw new JafError("BROWSER", "Chrome has no open tab.");
       const { windowId } = await cdp.send<{ windowId: number }>(
         "Browser.getWindowForTarget",
         { targetId: page.targetId },
+        undefined,
+        signal,
       );
-      await cdp.send("Browser.setWindowBounds", {
-        windowId,
-        bounds: { windowState: "minimized" },
-      });
+      await cdp.send(
+        "Browser.setWindowBounds",
+        { windowId, bounds: { windowState: "minimized" } },
+        undefined,
+        signal,
+      );
       return { ...status, minimized: true };
     } catch {
       return { ...status, minimized: false };
@@ -199,7 +244,8 @@ export async function startBrowser(
       "--remote-debugging-port=0",
       "--no-first-run",
       "--no-default-browser-check",
-      ...(headless ? ["--headless"] : []),
+      "--enable-logging=stderr",
+      ...(headless ? ["--headless", "--disable-background-networking"] : []),
       ...(noSandbox ? ["--no-sandbox"] : []),
       "about:blank",
     ],
@@ -209,14 +255,16 @@ export async function startBrowser(
   child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
     stderr = (stderr + chunk).slice(-4_096);
   });
-  const exited = new Promise<string>((resolve) => {
-    child.once("error", (error) =>
-      resolve(`could not launch (${error.message})`),
-    );
-    child.once("exit", (code, signal) => {
-      resolve(signal ? `exited on ${signal}` : `exited with code ${code}`);
-    });
-  });
+  const startup = new AbortController();
+  let failure: string | undefined;
+  const fail = (cause: string) => {
+    failure ??= cause;
+    startup.abort();
+  };
+  child.once("error", (error) => fail(`could not launch (${error.message})`));
+  child.once("exit", (code, signal) =>
+    fail(signal ? `exited on ${signal}` : `exited with code ${code}`),
+  );
   launchedBrowsers.set(workspace.browser, child);
   child.once("close", () => {
     if (launchedBrowsers.get(workspace.browser) === child)
@@ -224,36 +272,55 @@ export async function startBrowser(
   });
   child.unref();
 
-  async function startupFailure(cause: string) {
-    // The exit event can arrive before the last stderr chunk, and a wrapper's
-    // descendants can keep its stderr pipe open after the wrapper exits.
-    if (!child.stderr?.readableEnded) {
-      await Promise.race([once(child.stderr, "end"), setTimeout(75)]);
-    }
-    return chromeStartupError(cause, stderr);
-  }
-
-  // Cold Chrome starts on Windows and CI runners can take well over 10 seconds.
-  const deadline = Date.now() + 30_000;
+  let stage = "waiting for DevToolsActivePort";
+  const deadline = globalThis.setTimeout(() => {
+    fail(`did not start DevTools for the workspace profile (${stage})`);
+  }, 18_000);
   let ready = false;
   try {
-    while (Date.now() < deadline) {
-      const status = await Promise.race([browserStatus(workspace), exited]);
-      if (typeof status === "string") throw await startupFailure(status);
+    for (;;) {
+      const probe = await probeDevTools(workspace.browser, startup.signal);
+      startup.signal.throwIfAborted();
       requireBrowserActive(workspace);
-      if (status.running) {
-        const connected = await finishStartup(workspace, status, headless);
+      if (probe.ready) {
+        stage = "connecting to and registering the published DevTools endpoint";
+        const status = await finishStartup(
+          workspace,
+          {
+            running: true,
+            state: "running",
+            profile: workspace.browser,
+            origin: probe.origin,
+            websocket: probe.websocket,
+          },
+          headless,
+          startup.signal,
+        );
+        // The process record is written before best-effort window minimization.
+        if (headless) startup.signal.throwIfAborted();
         ready = true;
-        return connected;
+        return status;
       }
-      const failure = await Promise.race([setTimeout(100), exited]);
-      if (failure !== undefined) throw await startupFailure(failure);
+      stage = probe.reason;
+      await setTimeout(100, undefined, { signal: startup.signal });
+    }
+  } catch (error) {
+    if (!failure && !(error instanceof JafError && error.code === "BROWSER"))
+      throw error;
+    // An exit can precede the final stderr chunk. A wrapper's descendants
+    // can keep the stream open even after the wrapper exits.
+    if (!child.stderr.readableEnded) {
+      await once(child.stderr, "end", {
+        signal: AbortSignal.timeout(75),
+      }).catch(() => {});
     }
     throw chromeStartupError(
-      "did not start DevTools for the workspace profile",
+      failure ??
+        `did not finish DevTools startup (${(error as Error).message})`,
       stderr,
     );
   } finally {
+    clearTimeout(deadline);
     if (!ready && child.exitCode === null && child.signalCode === null)
       child.kill();
     child.stderr.destroy();

@@ -119,6 +119,7 @@ const posting = `${origin}/posting`;
 async function run(args, expected = 0, overrides) {
   let stdout;
   let code = 0;
+  let diagnostic;
   try {
     ({ stdout } = await exec(process.execPath, [cli, "--json", ...args], {
       env: { ...env, ...overrides },
@@ -128,21 +129,31 @@ async function run(args, expected = 0, overrides) {
   } catch (error) {
     code = error.code;
     stdout = error.stdout;
+    diagnostic = [error.message, error.stderr, stdout]
+      .filter(Boolean)
+      .join("\n");
   }
-  assert.ok([expected].flat().includes(code), String(stdout));
+  assert.ok([expected].flat().includes(code), diagnostic);
   return JSON.parse(stdout);
 }
 
-async function waitForTab(targetId, title, overrides) {
-  for (let index = 0; index < 30; index++) {
+async function waitForTab(matches, description, overrides) {
+  const deadline = performance.now() + 15_000;
+  do {
     const { tabs } = await run(["browser", "tabs"], 0, overrides);
-    const tab = tabs.find(
-      (tab) => tab.targetId === targetId && tab.title === title,
-    );
+    const tab = tabs.find(matches);
     if (tab) return tab;
     await setTimeout(100);
-  }
-  assert.fail(`Tab did not display ${title}.`);
+  } while (performance.now() < deadline);
+  assert.fail(`Tab did not display ${description}.`);
+}
+
+function waitForTitle(targetId, title, overrides) {
+  return waitForTab(
+    (tab) => tab.targetId === targetId && tab.title === title,
+    title,
+    overrides,
+  );
 }
 
 async function evaluatePage(cdp, sessionId, expression) {
@@ -212,7 +223,7 @@ try {
   ]);
   const tab = ["--tab", targetId];
   const target = [...tab, "--url", url];
-  await waitForTab(targetId, "Test posting");
+  await waitForTitle(targetId, "Test posting");
 
   const otherEnv = { JAF_WORKER: "other" };
   const { targetId: otherId } = await run(
@@ -240,17 +251,17 @@ try {
     "BROWSER",
   );
 
-  await waitForTab(otherId, "Test application", otherEnv);
+  await waitForTitle(otherId, "Test application", otherEnv);
   await run(
     ["browser", "click", "--tab", otherId, "--text", "Open reference"],
     0,
     otherEnv,
   );
-  const otherTabs = (await run(["browser", "tabs"], 0, otherEnv)).tabs;
-  const popup = otherTabs.find(
+  const popup = await waitForTab(
     ({ url: pageUrl }) => pageUrl === `${url}?popup`,
+    "the reference popup opened by the other worker",
+    otherEnv,
   );
-  assert.ok(popup, "A popup should belong to the worker that opened it.");
   assert.equal(
     (await run(["browser", "text"], 2, otherEnv)).error.code,
     "USAGE",
@@ -281,7 +292,7 @@ try {
     "--text",
     "Apply now",
   ]);
-  await waitForTab(targetId, "Test application");
+  await waitForTitle(targetId, "Test application");
   await run(["browser", "click", ...target, "--selector", "#show-help"]);
   assert.match(
     (await run(["browser", "text", ...tab])).text,
@@ -565,7 +576,7 @@ try {
     );
     assert.equal(await inPage(targetId, "window.submitClicks"), 0, mutation);
     await inPage(targetId, "document.title = 'Reloading'; location.reload()");
-    await waitForTab(targetId, "Test application");
+    await waitForTitle(targetId, "Test application");
     await run(["form", "fill", ...target, "--fields", edits]);
     await run(attach);
   }
@@ -612,7 +623,7 @@ try {
   assert.equal(successes[0].attempt.click_marker_at, clickMarker());
   assert.equal(duplicate.find(({ ok }) => !ok).error.code, "CONFLICT");
   assert.equal((await run(submit, 3)).error.code, "CONFLICT");
-  await waitForTab(targetId, confirmation);
+  await waitForTitle(targetId, confirmation);
   const confirmedTab = await run(["browser", "text", ...tab]);
   assert.equal(confirmedTab.text, confirmation);
   // Start the capture with the confirmation tab in the background.

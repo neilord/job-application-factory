@@ -48,10 +48,13 @@ export interface Page {
   openerId?: string | undefined;
 }
 
-export async function listPages(cdp: Cdp): Promise<Page[]> {
+export async function listPages(
+  cdp: Cdp,
+  signal?: AbortSignal,
+): Promise<Page[]> {
   const { targetInfos } = await cdp.send<{
     targetInfos: (Page & { type: string })[];
-  }>("Target.getTargets");
+  }>("Target.getTargets", {}, undefined, signal);
   return targetInfos
     .filter(({ type }) => type === "page")
     .map(({ targetId, url, title, openerId }) => ({
