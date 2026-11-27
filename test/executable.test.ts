@@ -73,6 +73,30 @@ it("resolves the direct Node entry from an npm cmd shim", () => {
   ).toEqual({ path: shim, command: node, args: [script] });
 });
 
+it("falls back to node when a legacy cmd-shim has no sibling node.exe", () => {
+  const shim = `${windowsBin}\\codex.cmd`;
+  const script = `${windowsBin}\\node_modules\\example\\cli.js`;
+  const legacy = [
+    '@IF EXIST "%~dp0\\node.exe" (',
+    '  "%~dp0\\node.exe"  "%~dp0\\node_modules\\example\\cli.js" %*',
+    ") ELSE (",
+    "  @SETLOCAL",
+    "  @SET PATHEXT=%PATHEXT:;.JS;=;%",
+    '  node  "%~dp0\\node_modules\\example\\cli.js" %*',
+    ")",
+  ].join("\r\n");
+  expect(
+    resolveExecutable(["codex"], windows({ [shim]: legacy, [script]: "" })),
+  ).toEqual({ path: shim, command: node, args: [script] });
+  const bundled = `${windowsBin}\\node.exe`;
+  expect(
+    resolveExecutable(
+      ["codex"],
+      windows({ [shim]: legacy, [script]: "", [bundled]: "" }),
+    ),
+  ).toEqual({ path: shim, command: bundled, args: [script] });
+});
+
 it("resolves a quoted Node path using the explicit Windows PATH override", () => {
   const shim = `${windowsBin}\\codex.cmd`;
   const script = `${windowsBin}\\node_modules\\example\\cli.mjs`;

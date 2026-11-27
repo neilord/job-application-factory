@@ -233,7 +233,8 @@ export async function startBrowser(
     return chromeStartupError(cause, stderr);
   }
 
-  const deadline = Date.now() + 10_000;
+  // Cold Chrome starts on Windows and CI runners can take well over 10 seconds.
+  const deadline = Date.now() + 30_000;
   let ready = false;
   try {
     while (Date.now() < deadline) {

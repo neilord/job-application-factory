@@ -73,22 +73,25 @@ function resolveBatch(
       return { path, command: target, args: [] };
   }
   if (!node) return;
-  const [, launcher, entry] =
-    /(?:^|&)\s*@?(node(?:\.exe)?|"[^"\r\n]+")[ \t]+"([^"\r\n]+)"[ \t]+%\*[ \t]*$/im.exec(
-      source,
-    ) ?? [];
-  if (!launcher || !entry) return;
-  const script = shimRelative(path, entry);
-  if (!script || !nodeExtensions.has(win32.extname(script).toLowerCase()))
-    return;
-  let command = node;
-  if (!/^(?:node(?:\.exe)?|"%_prog%")$/i.test(launcher)) {
-    const target = shimExecutable(path, launcher.slice(1, -1));
-    if (!target || win32.basename(target).toLowerCase() !== "node.exe") return;
-    if (!isExecutable(target)) return;
-    command = target;
+  // cmd-shim may try a shim-relative node.exe first and fall back to `node`
+  // (IF EXIST ... ELSE ...), so take the first launcher line that resolves.
+  for (const [, launcher, entry] of source.matchAll(
+    /(?:^|&)\s*@?(node(?:\.exe)?|"[^"\r\n]+")[ \t]+"([^"\r\n]+)"[ \t]+%\*[ \t]*$/gim,
+  )) {
+    if (!launcher || !entry) continue;
+    const script = shimRelative(path, entry);
+    if (!script || !nodeExtensions.has(win32.extname(script).toLowerCase()))
+      continue;
+    let command = node;
+    if (!/^(?:node(?:\.exe)?|"%_prog%")$/i.test(launcher)) {
+      const target = shimExecutable(path, launcher.slice(1, -1));
+      if (!target || win32.basename(target).toLowerCase() !== "node.exe")
+        continue;
+      if (!isExecutable(target)) continue;
+      command = target;
+    }
+    if (isExecutable(script)) return { path, command, args: [script] };
   }
-  if (isExecutable(script)) return { path, command, args: [script] };
 }
 
 export function resolveExecutable(
