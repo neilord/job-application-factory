@@ -1,4 +1,4 @@
-import { loadConfig } from "../../config/index.js";
+import { assertRealProfile, loadConfig } from "../../config/index.js";
 import { JafError } from "../../errors.js";
 import { roleFamily } from "../../rank/index.js";
 import {
@@ -19,10 +19,10 @@ export const command: CommandDefinition = {
     if (!values.claim) throw new JafError("USAGE", "--claim is required.");
     const worker = required(values.worker ?? process.env.JAF_WORKER, "worker");
     const {
-      caps,
-      role_families: families,
-      workers,
-    } = loadConfig(workspace).preferences;
+      profile,
+      preferences: { caps, role_families: families, workers },
+    } = loadConfig(workspace);
+    assertRealProfile(workspace, profile);
     const settings: WorkerSettings = workers;
     const claim = await withStore((store) => {
       store.requeueAwaitingCode(

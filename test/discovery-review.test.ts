@@ -149,7 +149,7 @@ describe("discovery review probes", () => {
       [
         {
           ats_job_id: "flagged",
-          title: "Catalog Engineer",
+          title: "Software Engineer",
           url: "https://jobs.ashbyhq.com/example/flagged",
           apply_url: null,
           location: "Remote",

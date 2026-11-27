@@ -90,6 +90,26 @@ describe("configuration", () => {
     ).toEqual({ ...workers, agent: "claude", effort: "max", count: 2 });
   });
 
+  it("rejects unknown ranking weights with the invalid key and file path", () => {
+    const source = readFileSync(temp.workspace.preferences, "utf8");
+    writeFileSync(
+      temp.workspace.preferences,
+      source.replace("ranking_weights:", "ranking_weights:\n  geograpy: 2"),
+    );
+    expect(() => loadConfig(temp.workspace)).toThrow(
+      expect.objectContaining({
+        code: "INVALID_CONFIG",
+        details: expect.arrayContaining([
+          expect.objectContaining({
+            file: temp.workspace.preferences,
+            path: "ranking_weights",
+            message: expect.stringContaining("geograpy"),
+          }),
+        ]),
+      }),
+    );
+  });
+
   it("reports YAML and schema issues for multiple files together", () => {
     writeFileSync(temp.workspace.profile, "identity: [");
     writeFileSync(temp.workspace.preferences, "caps:\n  per_company: -1\n");

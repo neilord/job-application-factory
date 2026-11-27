@@ -139,13 +139,23 @@ export const preferencesSchema = z.strictObject({
     specialties: z.array(text),
   }),
   geographies: z.array(text),
+  geography_mode: z.enum(["rank", "require"]).default("rank"),
+  allow_unmatched_roles: z.boolean().default(false),
   work_modes: z.array(workMode),
   seniority: z.strictObject({
     min: z.enum(seniorityLevels).nullable(),
     max: z.enum(seniorityLevels).nullable(),
   }),
   max_years_required: z.int().nonnegative().nullable(),
-  ranking_weights: z.record(text, z.number()),
+  ranking_weights: z.strictObject({
+    role_family: z.number().optional(),
+    geography: z.number().optional(),
+    work_mode: z.number().optional(),
+    stack: z.number().optional(),
+    domain: z.number().optional(),
+    favorite: z.number().optional(),
+    freshness: z.number().optional(),
+  }),
   ranking_terms: z
     .strictObject({
       stack: z.array(text).default([]),

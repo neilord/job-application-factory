@@ -78,8 +78,139 @@ describe("compiled jaf CLI", () => {
     return JSON.parse(result.stdout);
   }
 
+  function configureCandidate() {
+    const profile = temp.workspace.profile;
+    const source = readFileSync(profile, "utf8");
+    writeFileSync(
+      profile,
+      source.replace("alex@example.com", "fixture@example.test"),
+    );
+  }
+
+  it("reports the package version and runtime from both spellings", () => {
+    const manifest = JSON.parse(
+      readFileSync(join(project, "package.json"), "utf8"),
+    );
+    const expected = {
+      ok: true,
+      version: manifest.version,
+      node: process.version,
+      platform: process.platform,
+    };
+    expect(run(["version"])).toMatchObject(expected);
+    expect(run(["--version"])).toMatchObject(expected);
+  });
+
+  it("refuses to doctor, claim, or submit with the fictional profile", () => {
+    run(["init"]);
+    const store = Store.open(temp.workspace);
+    try {
+      store.addJob(seed("template-block"));
+      const claim = store.claimNext({
+        worker: "fixture",
+        caps: { per_company: 3 },
+      });
+      store.addJob(seed("template-ready", { title: "Software Developer" }));
+      expect(run(["doctor"], 5)).toMatchObject({
+        error: {
+          details: {
+            checks: {
+              config: {
+                status: "error",
+                message: expect.stringContaining("fictional"),
+              },
+            },
+          },
+        },
+      });
+      const blocked = {
+        error: {
+          code: "INVALID_CONFIG",
+          message: expect.stringContaining("fictional"),
+        },
+      };
+      expect(run(["next", "--claim", "--worker", "test"], 2)).toMatchObject(
+        blocked,
+      );
+      expect(
+        run(
+          [
+            "form",
+            "submit",
+            String(claim?.attempt_id),
+            "--tab",
+            "fixture",
+            "--url",
+            "https://example.com/jobs/template-block",
+            "--selector",
+            "#submit",
+          ],
+          2,
+        ),
+      ).toMatchObject(blocked);
+      expect(
+        store.getAttempt(Number(claim?.attempt_id))?.click_marker_at,
+      ).toBeNull();
+      expect(run(["queue"]).jobs).toHaveLength(1);
+    } finally {
+      store.close();
+    }
+  });
+
+  it("validates a custom canonical CV source and all requested role variants", () => {
+    run(["init"]);
+    const { profile, preferences, root } = temp.workspace;
+    const cv = join(root, "cv.yaml");
+    const custom = join(root, "custom cv.yaml");
+    writeFileSync(
+      profile,
+      readFileSync(profile, "utf8")
+        .replace("alex@example.com", "fixture@example.test")
+        .replace(
+          "canonical_cv_source: cv.yaml",
+          "canonical_cv_source: custom cv.yaml",
+        ),
+    );
+    const cvError = (file: string, path: string) =>
+      expect(run(["doctor"], 5)).toMatchObject({
+        error: {
+          details: {
+            checks: {
+              config: {
+                status: "error",
+                details: expect.arrayContaining([
+                  expect.objectContaining({ file, path }),
+                ]),
+              },
+            },
+          },
+        },
+      });
+    cvError(custom, "");
+    writeFileSync(custom, "sections: []");
+    cvError(custom, "sections");
+    writeFileSync(custom, readFileSync(cv));
+    writeFileSync(
+      preferences,
+      readFileSync(preferences, "utf8").replace(
+        "cv_variant: engineering",
+        "cv_variant: unknown",
+      ),
+    );
+    cvError(preferences, "role_families.0.cv_variant");
+    writeFileSync(
+      preferences,
+      readFileSync(preferences, "utf8").replace(
+        "cv_variant: unknown",
+        "cv_variant: default",
+      ),
+    );
+    expect(run(["doctor"]).checks.config.status).toBe("ok");
+  }, 20_000);
+
   it("starts one detached supervisor, reports workers and logs, and stops cleanly", async () => {
     run(["init"]);
+    configureCandidate();
     const fake = fakeAgents(temp.workspace.root);
     const entry = fileURLToPath(
       new URL("./fixtures/workers-cli.mjs", import.meta.url),
@@ -294,6 +425,7 @@ describe("compiled jaf CLI", () => {
       copied: ["answers.yaml", "cv.yaml", "preferences.yaml", "profile.yaml"],
     });
     expect(run(["init"])).toMatchObject({ ok: true, copied: [] });
+    configureCandidate();
     const checks = run(["doctor"], 0, { ...temp.env, PATH: "" }).checks;
     expect(checks).toMatchObject({
       config: { status: "ok" },
@@ -775,6 +907,7 @@ describe("compiled jaf CLI", () => {
 
   it("screens, ranks, and claims a discovered posting, then invalidates changed inputs", async () => {
     run(["init"]);
+    configureCandidate();
     const spec = { ats: "ashby", slug: "example", company: "Example" } as const;
     const { jobs, source } = await fetchBoard(spec, {
       async json() {
@@ -797,11 +930,23 @@ describe("compiled jaf CLI", () => {
       });
       const post = { ...posting, title: "Senior Software Engineer" };
       const other = { ...post, ats_job_id: "other", title: "Indexer" };
-      store.refreshBoard(board, [post, other], source);
+      const overseas = {
+        ...post,
+        ats_job_id: "overseas",
+        location: "Remote - UK",
+        work_mode: "remote" as const,
+      };
+      store.refreshBoard(board, [post, other, overseas], source);
 
       expect(run(["rank"])).toMatchObject({ ranked: 0 });
-      expect(run(["screen"])).toMatchObject({ screened: 2, parked: [] });
-      expect(run(["rank"])).toMatchObject({ ranked: 2 });
+      expect(run(["screen"])).toMatchObject({
+        screened: 1,
+        parked: [
+          { findings: [{ gate: "FIT/no_role_family", result: "fail" }] },
+          { findings: [{ gate: "authorization", result: "fail" }] },
+        ],
+      });
+      expect(run(["rank"])).toMatchObject({ ranked: 1 });
       expect(run(["queue", "--top", "1"])).toMatchObject({
         jobs: [
           { ats_job_id: post.ats_job_id, score_breakdown: { role_family: 3 } },
@@ -824,6 +969,7 @@ describe("compiled jaf CLI", () => {
           { ...post, description: "Must speak fluent German." },
           {
             ...other,
+            title: "Software Developer",
             description:
               "Applicants must have 8+ years of relevant experience.",
           },
@@ -837,7 +983,9 @@ describe("compiled jaf CLI", () => {
       );
       expect(run(["screen"])).toMatchObject({
         screened: 0,
-        parked: [{ findings: [{ gate: "years" }] }],
+        parked: expect.arrayContaining([
+          { job_id: 2, findings: [expect.objectContaining({ gate: "years" })] },
+        ]),
       });
       const db = new DatabaseSync(temp.workspace.db);
       try {
@@ -848,7 +996,7 @@ describe("compiled jaf CLI", () => {
             )
             .all(),
         ).toEqual([
-          { gate: "eligibility", result: "pass" },
+          { gate: "FIT/no_role_family", result: "fail" },
           { gate: "years", result: "fail" },
         ]);
       } finally {
@@ -901,6 +1049,7 @@ describe("compiled jaf CLI", () => {
       error: { code: "DATABASE" },
     });
     run(["init"]);
+    configureCandidate();
     run(["stop"]);
     const edited = readFileSync(temp.workspace.profile, "utf8").replace(
       "Example City",

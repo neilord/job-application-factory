@@ -2,8 +2,11 @@
 
 Run `jaf init` to create the YAML templates in `JAF_HOME`. The default workspace
 is `~/.jaf`. Relative `JAF_HOME` paths resolve from the invoking directory.
-Run `jaf doctor` after editing. It reports YAML or validation errors with the
-affected file and field path.
+Replace the fictional profile, answers, and CV with your own information.
+An `example.com` profile email blocks `jaf next --claim` and `jaf form submit`.
+Run `jaf doctor` after editing. It reports placeholder identities and YAML or
+validation errors with the affected file and field path. It also validates the
+canonical CV at `canonical_cv_source` and every role family's CV variant.
 
 The [workspace schemas](../src/config/schema.ts) and
 [canonical CV schema](../src/cv/schema.ts) define accepted keys and defaults.
@@ -83,11 +86,19 @@ are `intern`, `junior`, `mid`, `senior`, `staff`, `principal`, `lead`, `manager`
 | `exclusions.companies`                | List of employers to exclude.                                                                                                             |
 | `exclusions.specialties`              | List of specialty phrases to exclude.                                                                                                     |
 | `geographies`                         | List of preferred locations or countries.                                                                                                 |
+| `geography_mode`                      | `rank` (default) scores preferred places. `require` also checks them in screening.                                                        |
+| `allow_unmatched_roles`               | Defaults to `false`. Set to `true` to allow titles outside the configured role families.                                                  |
 | `work_modes`                          | List of preferred `remote`, `hybrid`, or `onsite` modes.                                                                                  |
 | `seniority.min`                       | Minimum title seniority or `null`.                                                                                                        |
 | `seniority.max`                       | Maximum title seniority or `null`.                                                                                                        |
 | `max_years_required`                  | Maximum required years of experience as a nonnegative integer, or `null` for no limit.                                                    |
-| `ranking_weights.<signal>`            | Numeric weight. See the recognized signals below. Omitted weights contribute zero.                                                        |
+| `ranking_weights.role_family`         | Weight for a matching role family. Omit for zero.                                                                                         |
+| `ranking_weights.geography`           | Weight for a matching preferred geography. Omit for zero.                                                                                 |
+| `ranking_weights.work_mode`           | Weight for a matching preferred work mode. Omit for zero.                                                                                 |
+| `ranking_weights.stack`               | Weight for a matching technology. Omit for zero.                                                                                          |
+| `ranking_weights.domain`              | Weight for a matching domain term. Omit for zero.                                                                                         |
+| `ranking_weights.favorite`            | Weight for a preferred employer. Omit for zero.                                                                                           |
+| `ranking_weights.freshness`           | Weight for posting recency. Omit for zero.                                                                                                |
 | `ranking_terms.stack`                 | List of tools or technologies to match against descriptions. Defaults to `[]`.                                                            |
 | `ranking_terms.domain`                | List of domain terms to match against titles and descriptions. Defaults to `[]`.                                                          |
 | `favorites`                           | List of preferred employers.                                                                                                              |
@@ -109,9 +120,31 @@ are `intern`, `junior`, `mid`, `senior`, `staff`, `principal`, `lead`, `manager`
 Ranking recognizes `role_family`, `geography`, `work_mode`, `stack`, `domain`,
 `favorite`, and `freshness`. Role families prefer exact title or synonym
 matches, then whole phrases, using configuration order for ties.
+Unknown ranking weights are configuration errors.
 `freshness` falls to zero over 30 UTC days. See the
 [scoring contract](CONTRACTS.md#m3-prescreen-and-rank). A cap of zero blocks
 claims under that cap. An omitted `workers` object gets all worker defaults.
+
+### Screening by authorization, geography, role, and seniority
+
+When a posting lists countries, screening checks for work authorization in at
+least one of them. Declare each country where you are authorized to work.
+With a populated authorization map, an unlisted country is treated as requiring
+sponsorship. A missing authorization history or an unclear sponsorship status
+for a known country is flagged for review. An explicit worldwide remote posting
+passes the location-based checks. Work authorization and sponsorship requirements
+stated in the posting are evaluated separately.
+
+With `geography_mode: require` and a nonempty `geographies` list, a posting must
+match at least one preferred place or be explicitly worldwide remote. A missing
+or unrecognized location can fail this check. In `rank` mode, this list affects
+only the geography score. An empty list applies no geography preference.
+
+Screening parks titles without a role-family match under `FIT/no_role_family`
+unless `allow_unmatched_roles` is enabled. It uses the highest recognizable
+seniority in the title to check the configured band. Run `jaf screen` and
+`jaf rank` after changing gates or upgrading from an earlier release so
+previously screened postings are reevaluated.
 
 ## Canonical CV (`cv.yaml` in the template)
 
@@ -133,3 +166,23 @@ single hyphens and are at most 48 characters. The `variants` map defaults to
 `{}`. The name `default` is reserved for the built-in full CV. Variants keep
 the source order of sections and entries. Run `jaf cv build` for all variants
 or `jaf cv build --variant engineering` for a configured variant.
+
+## Installing the CLI from source
+
+From a local checkout, run `npm install -g /path/to/checkout`. The
+`prepare` script builds the CLI and installs missing build dependencies for
+a fresh linked checkout. Keep that checkout available after installation.
+
+For a Git URL, use `npm install -g --install-links git+file:///path/to/checkout`.
+With npm 11.16, `--install-links` avoids a broken link to npm's temporary Git
+checkout. Both installs include the skill, templates, migrations, example
+board data, and the DejaVu fonts and license from the runtime dependency.
+
+## Release CI privacy scan
+
+In the GitHub repository, open **Settings → Secrets and variables → Actions**
+and add a repository secret named `JAF_PRIVACY_DENYLIST`. Set its value to
+one case-insensitive extended regular expression per line. The workflow
+checks tracked files and reachable commit history without printing matches or
+patterns. An unavailable or blank secret emits a warning. Gitleaks runs with
+or without the secret.

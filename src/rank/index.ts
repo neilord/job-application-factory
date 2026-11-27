@@ -1,28 +1,9 @@
 import type { PreferencesConfig } from "../config/index.js";
 import { JafError } from "../errors.js";
-import { hasPhrase, matchesGeography } from "../matching.js";
+import { hasPhrase, matchesGeography, roleFamily } from "../matching.js";
 import { type Job, normalizeIdentity } from "../store/types.js";
 
-type RoleFamily = PreferencesConfig["role_families"][number];
-
-export function roleFamily(
-  title: string,
-  families: readonly RoleFamily[],
-): RoleFamily | undefined {
-  const normalized = normalizeIdentity(title);
-  return (
-    families.find((family) =>
-      [...family.titles, ...family.synonyms].some(
-        (term) => normalizeIdentity(term) === normalized,
-      ),
-    ) ??
-    families.find((family) =>
-      [...family.titles, ...family.synonyms].some((term) =>
-        hasPhrase(title, term),
-      ),
-    )
-  );
-}
+export { roleFamily } from "../matching.js";
 
 const dayMs = 86_400_000;
 
@@ -69,7 +50,7 @@ export function rankJob(
   const components = Object.fromEntries(
     Object.entries(signals).map(([key, signal]) => [
       key,
-      signal * (preferences.ranking_weights[key] ?? 0),
+      signal * (preferences.ranking_weights[key as keyof typeof signals] ?? 0),
     ]),
   );
   const score = Object.values(components).reduce(
