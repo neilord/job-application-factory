@@ -2,6 +2,7 @@ import { createRequire } from "node:module";
 import { buffer } from "node:stream/consumers";
 import PDFDocument from "pdfkit";
 import type { Config } from "../config/index.js";
+import { JafError } from "../errors.js";
 import type { CanonicalCV } from "./schema.js";
 
 const require = createRequire(import.meta.url);
@@ -9,6 +10,29 @@ const regular = require.resolve("dejavu-fonts-ttf/ttf/DejaVuSans.ttf");
 const bold = require.resolve("dejavu-fonts-ttf/ttf/DejaVuSans-Bold.ttf");
 const bodyColor = "#202831";
 const headingColor = "#23435a";
+
+function collectUnsupported(
+  doc: PDFKit.PDFDocument,
+  font: string,
+  lines: (string | undefined)[],
+  unsupported: Set<string>,
+) {
+  doc.font(font);
+  // PDFKit uses fontkit to load embedded fonts, but exposes no coverage API.
+  const { _font } = doc as PDFKit.PDFDocument & {
+    _font: { font: { hasGlyphForCodePoint(codePoint: number): boolean } };
+  };
+  for (const line of lines) {
+    for (const character of line ?? "") {
+      if (character === "\n" || character === "\r") continue;
+      const codePoint = character.codePointAt(0) as number;
+      if (!_font.font.hasGlyphForCodePoint(codePoint)) {
+        const hex = codePoint.toString(16).toUpperCase().padStart(4, "0");
+        unsupported.add(`${JSON.stringify(character)} (U+${hex})`);
+      }
+    }
+  }
+}
 
 export async function renderCV(
   profile: Config["profile"],
@@ -27,6 +51,54 @@ export async function renderCV(
   doc.registerFont("Body", regular);
   doc.registerFont("Bold", bold);
 
+  const location = [
+    profile.location.city,
+    profile.location.region,
+    profile.location.country,
+  ]
+    .filter(Boolean)
+    .join(", ");
+  const contact = [
+    profile.identity.email,
+    profile.identity.phone,
+    location,
+  ].join("  |  ");
+  const links = Object.values(profile.links);
+  const entries = sections.flatMap((section) => section.entries);
+  const unsupported = new Set<string>();
+  collectUnsupported(
+    doc,
+    "Body",
+    [
+      headline,
+      summary,
+      contact,
+      ...links,
+      ...entries.flatMap(({ detail, dates, highlights }) => [
+        detail,
+        dates,
+        ...highlights,
+      ]),
+    ],
+    unsupported,
+  );
+  collectUnsupported(
+    doc,
+    "Bold",
+    [
+      profile.identity.name,
+      ...sections.map(({ heading }) => heading),
+      ...entries.map(({ title }) => title),
+    ],
+    unsupported,
+  );
+  if (unsupported.size) {
+    throw new JafError(
+      "INVALID_CONFIG",
+      `The embedded CV fonts cannot render ${[...unsupported].join(", ")}.`,
+    );
+  }
+
   doc
     .fillColor(bodyColor)
     .font("Bold")
@@ -35,18 +107,13 @@ export async function renderCV(
   if (headline) {
     doc.fillColor(headingColor).font("Body").fontSize(13).text(headline);
   }
-  doc.moveDown(0.45).fillColor(bodyColor).font("Body").fontSize(10);
-  const location = [
-    profile.location.city,
-    profile.location.region,
-    profile.location.country,
-  ]
-    .filter(Boolean)
-    .join(", ");
-  doc.text(
-    [profile.identity.email, profile.identity.phone, location].join("  |  "),
-  );
-  for (const url of Object.values(profile.links)) doc.text(url);
+  doc
+    .moveDown(0.45)
+    .fillColor(bodyColor)
+    .font("Body")
+    .fontSize(10)
+    .text(contact);
+  for (const url of links) doc.text(url);
   if (summary) doc.moveDown(0.8).text(summary, { lineGap: 2 });
 
   for (const section of sections) {

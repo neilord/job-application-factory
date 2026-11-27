@@ -1,50 +1,110 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { once } from "node:events";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { Cdp } from "../../dist/browser/cdp.js";
+import { stopBrowser, withBrowser } from "../../dist/browser/index.js";
+import { resolveWorkspace } from "../../dist/config/workspace.js";
 
+const exec = promisify(execFile);
 const cli = fileURLToPath(new URL("../../dist/cli/index.js", import.meta.url));
-const workspace = mkdtempSync(join(tmpdir(), "jaf browser smoke "));
+const workspace = await mkdtemp(join(tmpdir(), "jaf browser smoke "));
 const env = { ...process.env, JAF_HOME: workspace };
+const paths = resolveWorkspace(workspace);
 
-function run(...args) {
-  return JSON.parse(
-    execFileSync(process.execPath, [cli, "--json", ...args], {
+async function run(args, expected = 0) {
+  let stdout;
+  let code = 0;
+  try {
+    ({ stdout } = await exec(process.execPath, [cli, "--json", ...args], {
       env,
       encoding: "utf8",
       timeout: 30_000,
-    }),
-  );
+    }));
+  } catch (error) {
+    code = error.code;
+    stdout = error.stdout;
+  }
+  assert.equal(code, expected, stdout);
+  return JSON.parse(stdout);
 }
 
 try {
-  run("init");
-  assert.equal(run("browser", "status").running, false);
+  await run(["init"]);
+  assert.equal((await run(["browser", "status"])).state, "stopped");
 
-  const browser = run("browser", "start", "--headless");
+  const browser = await run(["browser", "start", "--headless"]);
   assert.equal(browser.running, true);
   assert.equal(browser.profile, join(workspace, "chrome"));
   const portFile = join(browser.profile, "DevToolsActivePort");
-  const endpoint = readFileSync(portFile, "utf8");
+  const endpoint = await readFile(portFile, "utf8");
   assert.match(endpoint, /^\d+\r?\n\/devtools\/browser\//);
-  assert.equal(run("browser", "start", "--headless").running, true);
-  assert.equal(readFileSync(portFile, "utf8"), endpoint);
-  assert.equal(run("browser", "status").running, true);
-  assert.equal(run("doctor").checks.browser.status, "ok");
+  const pid = await withBrowser(
+    paths,
+    async (cdp) =>
+      (await cdp.send("SystemInfo.getProcessInfo")).processInfo.find(
+        ({ type }) => type === "browser",
+      ).id,
+  );
+  assert.equal((await run(["browser", "start", "--headless"])).running, true);
+  assert.equal(await readFile(portFile, "utf8"), endpoint);
+  assert.equal((await run(["browser", "status"])).running, true);
+  assert.equal((await run(["doctor"])).checks.browser.status, "ok");
   assert.ok(
-    run("browser", "tabs").tabs.some((tab) => tab.url === "about:blank"),
+    (await run(["browser", "tabs"])).tabs.some(
+      (tab) => tab.url === "about:blank",
+    ),
   );
 
-  assert.equal(run("browser", "stop").running, false);
-  assert.equal(run("browser", "stop").running, false);
-  assert.equal(run("browser", "status").running, false);
-  console.log("Dedicated Chrome lifecycle passed.");
+  // Simulate a /json/version timeout without interfering with the live process.
+  const stalled = createServer(() => {});
+  await once(stalled.listen(0, "127.0.0.1"), "listening");
+  const stalledEndpoint = endpoint.replace(
+    /^\d+/,
+    String(stalled.address().port),
+  );
+  try {
+    await writeFile(portFile, stalledEndpoint);
+    assert.equal((await run(["browser", "status"])).state, "unreachable");
+    const refused = await run(["browser", "stop"], 7);
+    assert.match(refused.error.message, /DevTools is unreachable/);
+    assert.equal(process.kill(pid, 0), true);
+
+    await writeFile(portFile, endpoint);
+    const send = Cdp.prototype.send;
+    Cdp.prototype.send = async function (method, ...args) {
+      if (method === "Browser.close") {
+        await writeFile(portFile, stalledEndpoint);
+        throw new Error("Simulated Browser.close timeout");
+      }
+      return send.call(this, method, ...args);
+    };
+    try {
+      await assert.rejects(stopBrowser(paths), /process is still running/);
+      assert.equal(process.kill(pid, 0), true);
+    } finally {
+      Cdp.prototype.send = send;
+    }
+  } finally {
+    await writeFile(portFile, endpoint);
+    stalled.close();
+    stalled.closeAllConnections();
+  }
+
+  assert.equal((await run(["browser", "stop"])).state, "stopped");
+  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+  assert.equal((await run(["browser", "stop"])).state, "stopped");
+  assert.equal((await run(["browser", "status"])).running, false);
+  console.log("Dedicated Chrome lifecycle and stop timeout checks passed.");
 } finally {
   try {
-    run("browser", "stop");
+    await run(["browser", "stop"]);
   } finally {
-    rmSync(workspace, { recursive: true, force: true, maxRetries: 10 });
+    await rm(workspace, { recursive: true, force: true, maxRetries: 10 });
   }
 }

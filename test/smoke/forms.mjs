@@ -10,10 +10,16 @@ import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
+import { Cdp } from "../../dist/browser/cdp.js";
+import { attachFile, submitForm } from "../../dist/browser/forms.js";
+import { withBrowser } from "../../dist/browser/index.js";
+import { resolveWorkspace } from "../../dist/config/workspace.js";
+
 const exec = promisify(execFile);
 const cli = fileURLToPath(new URL("../../dist/cli/index.js", import.meta.url));
 const workspace = await mkdtemp(join(tmpdir(), "jaf form smoke "));
 const env = { ...process.env, JAF_HOME: workspace };
+const paths = resolveWorkspace(workspace);
 const submissions = [];
 const confirmation = "Test application received";
 let attempt;
@@ -61,6 +67,9 @@ const server = createServer(async (request, response) => {
       document.querySelector('#name').addEventListener('input', (event) => {
         document.querySelector('#proof').value = 'received:' + event.target.value;
       });
+      document.querySelector('#cv').addEventListener('change', (event) => {
+        window.uploadedFile = event.target.files[0]?.name;
+      });
     </script>`);
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -93,6 +102,49 @@ async function waitForTab(targetId, title) {
     await setTimeout(100);
   }
   assert.fail(`Tab did not display ${title}.`);
+}
+
+async function evaluatePage(cdp, sessionId, expression) {
+  const { result, exceptionDetails } = await cdp.send(
+    "Runtime.evaluate",
+    { expression, returnByValue: true },
+    sessionId,
+  );
+  assert.equal(exceptionDetails, undefined);
+  return result.value;
+}
+
+async function inPage(targetId, expression) {
+  return withBrowser(paths, async (cdp) => {
+    const { sessionId } = await cdp.send("Target.attachToTarget", {
+      targetId,
+      flatten: true,
+    });
+    return evaluatePage(cdp, sessionId, expression);
+  });
+}
+
+async function beforeCommand(matches, expression, runOperation) {
+  const send = Cdp.prototype.send;
+  let injection;
+  Cdp.prototype.send = async function (method, params, sessionId) {
+    if (!injection && matches(method)) {
+      injection = evaluatePage(
+        { send: send.bind(this) },
+        sessionId,
+        expression,
+      );
+      await injection;
+    }
+    return send.call(this, method, params, sessionId);
+  };
+  try {
+    await runOperation();
+    assert.ok(injection, "The expected CDP command was not called.");
+    await injection;
+  } finally {
+    Cdp.prototype.send = send;
+  }
 }
 
 try {
@@ -148,13 +200,35 @@ try {
   assert.equal(fields[0].valid, false);
 
   const edits = join(workspace, "edits.json");
-  await writeFile(
-    edits,
-    JSON.stringify([
-      { selector: "#name", value: "Alex Example" },
-      { selector: "#region", value: "au" },
-      { selector: "#terms", value: true },
-    ]),
+  const reviewedEdits = [
+    { selector: "#name", value: "Alex Example" },
+    { selector: "#region", value: "au" },
+    { selector: "#terms", value: true },
+  ];
+  await writeFile(edits, JSON.stringify(reviewedEdits));
+  await inPage(
+    targetId,
+    `
+    document.querySelector('#name').addEventListener('input', () => {
+      history.replaceState(null, '', '?review-changed');
+    }, { once: true });
+  `,
+  );
+  const changed = await run(["form", "fill", ...target, "--fields", edits], 7);
+  assert.match(changed.error.message, /URL changed/);
+  assert.deepEqual(
+    await inPage(
+      targetId,
+      `[
+      document.querySelector('#region').value,
+      document.querySelector('#terms').checked,
+    ]`,
+    ),
+    ["jp", false],
+  );
+  await inPage(
+    targetId,
+    `history.replaceState(null, '', ${JSON.stringify(url)})`,
   );
   assert.equal(
     (await run(["form", "fill", ...target, "--fields", edits])).verified,
@@ -164,6 +238,54 @@ try {
   const cv = join(workspace, "cv.txt");
   const cvContent = "Fictional CV for smoke testing.";
   await writeFile(cv, cvContent);
+  await beforeCommand(
+    (method) => method === "DOM.setFileInputFiles",
+    "history.replaceState(null, '', '?review-changed')",
+    async () => {
+      await assert.rejects(
+        attachFile(paths, targetId, url, "#cv", cv),
+        /URL changed/,
+      );
+    },
+  );
+  assert.equal(
+    await inPage(targetId, "document.querySelector('#cv').files.length"),
+    0,
+  );
+  await inPage(
+    targetId,
+    `history.replaceState(null, '', ${JSON.stringify(url)})`,
+  );
+
+  await beforeCommand(
+    (method) => method === "DOM.setFileInputFiles",
+    `
+      const input = document.querySelector('#cv');
+      window.detachedFileInput = input;
+      input.replaceWith(input.cloneNode());
+    `,
+    async () => {
+      await assert.rejects(
+        attachFile(paths, targetId, url, "#cv", cv),
+        /file input changed/,
+      );
+    },
+  );
+  assert.deepEqual(
+    await inPage(
+      targetId,
+      `[
+      window.detachedFileInput.files.length,
+      document.querySelector('#cv').files.length,
+    ]`,
+    ),
+    [0, 0],
+  );
+  await inPage(
+    targetId,
+    "document.querySelector('#cv').replaceWith(window.detachedFileInput)",
+  );
+
   const upload = await run([
     "form",
     "attach",
@@ -175,6 +297,7 @@ try {
   ]);
   assert.deepEqual(upload.files, ["cv.txt"]);
   assert.equal(upload.verified, true);
+  assert.equal(await inPage(targetId, "window.uploadedFile"), "cv.txt");
 
   assert.equal(
     (await run(["form", "check", ...target, "--fields", edits])).verified,
@@ -189,6 +312,62 @@ try {
   assert.deepEqual(refused.error.details.mismatches, ["#region"]);
   assert.equal(clickMarker(), null);
   submit.push("--fields", edits);
+
+  for (const mutation of [
+    "const button = document.querySelector('#submit'); button.replaceWith(button.cloneNode(true));",
+    `
+      const form = document.querySelector('form');
+      const controls = [...form.childNodes];
+      const replacement = form.cloneNode();
+      replacement.append(...controls);
+      form.replaceWith(replacement);
+    `,
+    "document.querySelector('form').action = '/other';",
+    "document.querySelector('#submit').setAttribute('formaction', '/other');",
+    "document.querySelector('#proof').value = 'changed after review';",
+    `
+      const input = document.querySelector('#cv');
+      const original = input.files[0];
+      const files = new DataTransfer();
+      files.items.add(new File(
+        ['x'.repeat(original.size)], original.name,
+        { type: original.type, lastModified: original.lastModified },
+      ));
+      input.files = files.files;
+    `,
+  ]) {
+    await inPage(
+      targetId,
+      `
+      window.submitClicks = 0;
+      document.addEventListener('click', (event) => {
+        if (event.target.id === 'submit') {
+          window.submitClicks++;
+          event.preventDefault();
+        }
+      }, { once: true });
+    `,
+    );
+    let marked = false;
+    await beforeCommand(
+      () => marked,
+      `(() => { ${mutation} })()`,
+      async () => {
+        await assert.rejects(
+          submitForm(paths, targetId, url, "#submit", reviewedEdits, () => {
+            marked = true;
+            return { id: attempt, click_marker_at: new Date().toISOString() };
+          }),
+          /Submit was marked/,
+        );
+      },
+    );
+    assert.equal(await inPage(targetId, "window.submitClicks"), 0, mutation);
+    await inPage(targetId, "document.title = 'Reloading'; location.reload()");
+    await waitForTab(targetId, "Test application");
+    await run(["form", "fill", ...target, "--fields", edits]);
+    await run(["form", "attach", ...target, "--selector", "#cv", "--file", cv]);
+  }
 
   await run(["stop"]);
   assert.equal((await run(submit, 4)).error.code, "STOPPED");

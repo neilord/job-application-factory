@@ -8,7 +8,7 @@ import { withBrowser } from "./index.js";
 
 type Request = Parameters<typeof formAction>[1];
 interface Evaluated {
-  result: { objectId?: string; value?: unknown };
+  result: { objectId?: string; subtype?: string; value?: unknown };
   exceptionDetails?: unknown;
 }
 
@@ -41,53 +41,67 @@ async function withForm<T>(
     );
     const send = <T>(method: string, params?: object) =>
       cdp.send<T>(method, params, sessionId);
-    const {
-      frameTree: { frame },
-    } = await send<{
-      frameTree: { frame: { id: string } };
-    }>("Page.getFrameTree");
+    const mainFrame = async () =>
+      (
+        await send<{
+          frameTree: { frame: { id: string; loaderId: string } };
+        }>("Page.getFrameTree")
+      ).frameTree.frame;
+    const frame = await mainFrame();
     const { executionContextId } = await send<{ executionContextId: number }>(
       "Page.createIsolatedWorld",
       { frameId: frame.id, worldName: "jaf-forms" },
     );
-    return run(
-      async (request) => {
-        const { result, exceptionDetails } = await send<Evaluated>(
-          "Runtime.evaluate",
-          {
-            expression: `(${formAction.toString()})(${JSON.stringify(url)}, ${JSON.stringify(request)})`,
-            contextId: executionContextId,
-            returnByValue: request.kind !== "file",
-          },
+    const { result: action } = await send<Evaluated>("Runtime.evaluate", {
+      expression: `(${formAction.toString()}).bind({ document, root: document.documentElement }, ${JSON.stringify(url)})`,
+      contextId: executionContextId,
+    });
+    const current = await mainFrame();
+    if (
+      !action.objectId ||
+      current.id !== frame.id ||
+      current.loaderId !== frame.loaderId
+    )
+      throw new JafError("BROWSER", "The tab document changed.");
+
+    const evaluate = async (request: Request) => {
+      const evaluated = await send<Evaluated>("Runtime.callFunctionOn", {
+        objectId: action.objectId,
+        functionDeclaration: "function (request) { return this(request); }",
+        arguments: [{ value: request }],
+        returnByValue: request.kind !== "file",
+      });
+      if (evaluated.exceptionDetails)
+        throw new JafError(
+          "BROWSER",
+          "The form could not be read. Check the tab and CSS selectors.",
         );
-        if (exceptionDetails)
-          throw new JafError(
-            "BROWSER",
-            "The form could not be read. Check the tab and CSS selectors.",
-          );
-        if (
-          typeof result.value === "object" &&
-          result.value &&
-          "error" in result.value
-        ) {
-          const { error, ...details } = result.value;
-          throw new JafError("BROWSER", String(error), details);
-        }
-        if (request.kind === "file" && result.objectId && !result.value) {
-          // Inspect failures serialized as objects on the file-input path.
-          const check = await send<Evaluated>("Runtime.callFunctionOn", {
-            objectId: result.objectId,
-            functionDeclaration:
-              "function () { return this instanceof HTMLInputElement ? null : this.error; }",
-            returnByValue: true,
-          });
-          if (check.result.value)
-            throw new JafError("BROWSER", String(check.result.value));
-        }
-        return result;
-      },
-      (objectId, files) => send("DOM.setFileInputFiles", { objectId, files }),
-    );
+      let { result } = evaluated;
+      if (
+        request.kind === "file" &&
+        result.objectId &&
+        result.subtype !== "node"
+      ) {
+        ({ result } = await send<Evaluated>("Runtime.callFunctionOn", {
+          objectId: result.objectId,
+          functionDeclaration: "function () { return this; }",
+          returnByValue: true,
+        }));
+      }
+      if (
+        typeof result.value === "object" &&
+        result.value &&
+        "error" in result.value
+      ) {
+        const { error, ...details } = result.value;
+        throw new JafError("BROWSER", String(error), details);
+      }
+      return result;
+    };
+    return run(evaluate, async (objectId, files) => {
+      await send("DOM.setFileInputFiles", { objectId, files });
+      await evaluate({ kind: "assign-file" });
+    });
   });
 }
 
