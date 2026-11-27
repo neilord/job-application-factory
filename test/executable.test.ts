@@ -73,6 +73,22 @@ it("resolves the direct Node entry from an npm cmd shim", () => {
   ).toEqual({ path: shim, command: node, args: [script] });
 });
 
+it("resolves a quoted Node path using the explicit Windows PATH override", () => {
+  const shim = `${windowsBin}\\codex.cmd`;
+  const script = `${windowsBin}\\node_modules\\example\\cli.mjs`;
+  const runtime = String.raw`C:\Program Files\Node.js\node.exe`;
+  expect(
+    resolveExecutable(["codex"], {
+      ...windows({
+        [shim]: `@ECHO OFF\r\n"${runtime}" "%~dp0node_modules\\example\\cli.mjs" %*\r\n`,
+        [script]: "",
+        [runtime]: "",
+      }),
+      env: { Path: String.raw`C:\Other`, PATH: windowsBin },
+    }),
+  ).toEqual({ path: shim, command: runtime, args: [script] });
+});
+
 it("resolves a Windows Chromium wrapper to the native launcher and ignores unsupported commands", () => {
   const native = String.raw`C:\Program Files\Chromium\chrome.exe`;
   expect(

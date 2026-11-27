@@ -32,14 +32,24 @@ function isFile(path: string, mode: number): boolean {
 }
 
 function windowsEnv(env: NodeJS.ProcessEnv, name: string): string | undefined {
-  return Object.entries(env).find(
-    ([key]) => key.toUpperCase() === name.toUpperCase(),
-  )?.[1];
+  return (
+    env[name] ??
+    Object.entries(env).find(
+      ([key]) => key.toUpperCase() === name.toUpperCase(),
+    )?.[1]
+  );
 }
 
 function shimRelative(shim: string, target: string): string | null {
   const relative = /^%(?:dp0%|~dp0)[\\/]?([^%"\r\n]+)$/i.exec(target)?.[1];
   return relative ? win32.resolve(win32.dirname(shim), relative) : null;
+}
+
+function shimExecutable(shim: string, target: string): string | null {
+  return (
+    shimRelative(shim, target) ??
+    (win32.isAbsolute(target) && !target.includes("%") ? target : null)
+  );
 }
 
 // Resolve the executable or script directly and pass arguments to it as argv.
@@ -54,9 +64,7 @@ function resolveBatch(
     source,
   )?.[1];
   if (direct) {
-    const target =
-      shimRelative(path, direct) ??
-      (win32.isAbsolute(direct) && !direct.includes("%") ? direct : null);
+    const target = shimExecutable(path, direct);
     if (
       target &&
       nativeExtensions.has(win32.extname(target).toLowerCase()) &&
@@ -65,17 +73,22 @@ function resolveBatch(
       return { path, command: target, args: [] };
   }
   if (!node) return;
-  const target =
-    /(?:^|&)\s*@?(?:node(?:\.exe)?|"%_prog%"|"%(?:dp0%|~dp0)[\\/]?node\.exe")[ \t]+"([^"\r\n]+)"[ \t]+%\*[ \t]*$/im.exec(
+  const [, launcher, entry] =
+    /(?:^|&)\s*@?(node(?:\.exe)?|"[^"\r\n]+")[ \t]+"([^"\r\n]+)"[ \t]+%\*[ \t]*$/im.exec(
       source,
-    )?.[1];
-  const script = target && shimRelative(path, target);
-  if (
-    script &&
-    nodeExtensions.has(win32.extname(script).toLowerCase()) &&
-    isExecutable(script)
-  )
-    return { path, command: node, args: [script] };
+    ) ?? [];
+  if (!launcher || !entry) return;
+  const script = shimRelative(path, entry);
+  if (!script || !nodeExtensions.has(win32.extname(script).toLowerCase()))
+    return;
+  let command = node;
+  if (!/^(?:node(?:\.exe)?|"%_prog%")$/i.test(launcher)) {
+    const target = shimExecutable(path, launcher.slice(1, -1));
+    if (!target || win32.basename(target).toLowerCase() !== "node.exe") return;
+    if (!isExecutable(target)) return;
+    command = target;
+  }
+  if (isExecutable(script)) return { path, command, args: [script] };
 }
 
 export function resolveExecutable(
