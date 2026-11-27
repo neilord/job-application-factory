@@ -7,6 +7,8 @@ import { JafError } from "../errors.js";
 import type { Attempt } from "../store/types.js";
 import { type FieldEdit, formAction } from "./document.js";
 import { withBrowser } from "./index.js";
+import { workerPage } from "./page.js";
+import { browserWorker, requireBrowserActive } from "./tabs.js";
 
 type Request = Parameters<typeof formAction>[1];
 interface Evaluated {
@@ -18,22 +20,17 @@ async function withForm<T>(
   workspace: WorkspacePaths,
   tab: string,
   url: string,
+  worker: string,
   run: (
     evaluate: (request: Request) => Promise<Evaluated["result"]>,
     setFile: (objectId: string, path: string) => Promise<void>,
     filePath: (objectId: string) => Promise<string>,
   ) => Promise<T>,
 ): Promise<T> {
-  if (!/^[a-f0-9]+$/i.test(tab))
-    throw new JafError(
-      "INVALID_INPUT",
-      "Expected a tab ID from jaf browser tabs.",
-    );
+  requireBrowserActive(workspace);
   return withBrowser(workspace, async (cdp) => {
-    const { targetInfo } = await cdp.send<{
-      targetInfo: { type: string; url: string };
-    }>("Target.getTargetInfo", { targetId: tab });
-    if (targetInfo.type !== "page" || targetInfo.url !== url)
+    const page = await workerPage(cdp, workspace, worker, tab);
+    if (page.url !== url)
       throw new JafError(
         "BROWSER",
         "The tab URL changed or the tab is unavailable.",
@@ -68,6 +65,7 @@ async function withForm<T>(
       throw new JafError("BROWSER", "The tab document changed.");
 
     const evaluate = async (request: Request) => {
+      if (request.kind !== "submit") requireBrowserActive(workspace);
       const evaluated = await send<Evaluated>("Runtime.callFunctionOn", {
         objectId: action.objectId,
         functionDeclaration: "function (request) { return this(request); }",
@@ -100,6 +98,7 @@ async function withForm<T>(
     return run(
       evaluate,
       async (objectId, path) => {
+        requireBrowserActive(workspace);
         await send("DOM.setFileInputFiles", { objectId, files: [path] });
         await evaluate({ kind: "assign-file" });
       },
@@ -113,13 +112,22 @@ export async function inspectForm(
   workspace: WorkspacePaths,
   tab: string,
   url: string,
+  worker = browserWorker(),
 ) {
   return withForm(
     workspace,
     tab,
     url,
+    worker,
     async (evaluate) =>
-      (await evaluate({ kind: "inspect" })).value as { fields: unknown[] },
+      (await evaluate({ kind: "inspect" })).value as {
+        fields: unknown[];
+        submit_controls: {
+          selector: string;
+          label: string;
+          disabled: boolean;
+        }[];
+      },
   );
 }
 
@@ -129,8 +137,9 @@ export async function fillForm(
   url: string,
   edits: FieldEdit[],
   write: boolean,
+  worker = browserWorker(),
 ) {
-  return withForm(workspace, tab, url, async (evaluate) => {
+  return withForm(workspace, tab, url, worker, async (evaluate) => {
     if (write) await evaluate({ kind: "fill", edits });
     const { fields } = (await evaluate({ kind: "verify", edits })).value as {
       fields: { selector: string; matches: boolean; valid: boolean }[];
@@ -148,7 +157,9 @@ export async function attachFile(
   url: string,
   selector: string,
   path: string,
+  worker = browserWorker(),
 ) {
+  requireBrowserActive(workspace);
   const file = resolve(path);
   const info = await stat(file).catch(() => null);
   if (!info?.isFile())
@@ -166,21 +177,30 @@ export async function attachFile(
     const hash = createHash("sha256");
     for await (const chunk of createReadStream(staged)) hash.update(chunk);
     const sha256 = hash.digest("hex");
-    return await withForm(workspace, tab, url, async (evaluate, setFile) => {
-      const { objectId } = await evaluate({ kind: "file", selector });
-      if (!objectId)
-        throw new JafError("BROWSER", "Chrome did not return the file input.");
-      await setFile(objectId, staged);
-      const { files, matchesStaged } = (
-        await evaluate({ kind: "filename", selector })
-      ).value as { files: string[]; matchesStaged: boolean };
-      verified = matchesStaged && files[0] === basename(staged);
-      return {
-        files,
-        verified,
-        attachment: verified ? { path: staged, sha256 } : null,
-      };
-    });
+    return await withForm(
+      workspace,
+      tab,
+      url,
+      worker,
+      async (evaluate, setFile) => {
+        const { objectId } = await evaluate({ kind: "file", selector });
+        if (!objectId)
+          throw new JafError(
+            "BROWSER",
+            "Chrome did not return the file input.",
+          );
+        await setFile(objectId, staged);
+        const { files, matchesStaged } = (
+          await evaluate({ kind: "filename", selector })
+        ).value as { files: string[]; matchesStaged: boolean };
+        verified = matchesStaged && files[0] === basename(staged);
+        return {
+          files,
+          verified,
+          attachment: verified ? { path: staged, sha256 } : null,
+        };
+      },
+    );
   } finally {
     if (!verified) await rm(snapshot, { recursive: true, force: true });
   }
@@ -194,33 +214,43 @@ export async function submitForm(
   edits: FieldEdit[],
   markClick: () => Attempt,
   expectedAttachment: string | null = null,
+  worker = browserWorker(),
 ) {
-  return withForm(workspace, tab, url, async (evaluate, _setFile, filePath) => {
-    await evaluate({ kind: "check-submit", selector, edits });
-    if (expectedAttachment !== null) {
-      // Read paths from the pinned File objects, which are rechecked at click.
-      for (let index = 0; ; index++) {
-        const { objectId } = await evaluate({ kind: "submission-file", index });
-        if (!objectId)
-          throw new JafError(
-            "BROWSER",
-            "The form does not contain the CV attached to this attempt.",
-          );
-        if ((await filePath(objectId)) === expectedAttachment) break;
+  return withForm(
+    workspace,
+    tab,
+    url,
+    worker,
+    async (evaluate, _setFile, filePath) => {
+      await evaluate({ kind: "check-submit", selector, edits });
+      if (expectedAttachment !== null) {
+        // Read paths from the pinned File objects, which are rechecked at click.
+        for (let index = 0; ; index++) {
+          const { objectId } = await evaluate({
+            kind: "submission-file",
+            index,
+          });
+          if (!objectId)
+            throw new JafError(
+              "BROWSER",
+              "The form does not contain the CV attached to this attempt.",
+            );
+          if ((await filePath(objectId)) === expectedAttachment) break;
+        }
       }
-    }
-    const attempt = markClick();
-    try {
-      const { value } = await evaluate({ kind: "submit", selector, edits });
-      if ((value as { clicked?: boolean } | undefined)?.clicked !== true)
-        throw new JafError("BROWSER", "Chrome did not confirm the click.");
-      return { attempt, clicked: true };
-    } catch {
-      throw new JafError(
-        "BROWSER",
-        "Submit was marked. Inspect the tab for confirmation and record the outcome. Never retry this click.",
-        { attempt_id: attempt.id, click_marker_at: attempt.click_marker_at },
-      );
-    }
-  });
+      const attempt = markClick();
+      try {
+        const { value } = await evaluate({ kind: "submit", selector, edits });
+        if ((value as { clicked?: boolean } | undefined)?.clicked !== true)
+          throw new JafError("BROWSER", "Chrome did not confirm the click.");
+        return { attempt, clicked: true };
+      } catch {
+        throw new JafError(
+          "BROWSER",
+          "Submit was marked. Inspect the tab for confirmation and record the outcome. Never retry this click.",
+          { attempt_id: attempt.id, click_marker_at: attempt.click_marker_at },
+        );
+      }
+    },
+  );
 }

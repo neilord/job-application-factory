@@ -12,13 +12,22 @@ import { promisify } from "node:util";
 
 import { Cdp } from "../../dist/browser/cdp.js";
 import { attachFile, submitForm } from "../../dist/browser/forms.js";
-import { withBrowser } from "../../dist/browser/index.js";
+import {
+  closeWorkerTabs,
+  listPages,
+  withBrowser,
+} from "../../dist/browser/index.js";
 import { resolveWorkspace } from "../../dist/config/workspace.js";
 
 const exec = promisify(execFile);
 const cli = fileURLToPath(new URL("../../dist/cli/index.js", import.meta.url));
 const workspace = await mkdtemp(join(tmpdir(), "jaf form smoke "));
-const env = { ...process.env, JAF_HOME: workspace };
+const env = {
+  ...process.env,
+  JAF_HOME: workspace,
+  JAF_WORKER: "smoke",
+  JAF_CLAIM_TOKEN: undefined,
+};
 const paths = resolveWorkspace(workspace);
 const submissions = [];
 const confirmation = "Test application received";
@@ -63,6 +72,13 @@ const server = createServer(async (request, response) => {
     return;
   }
   response.setHeader("Content-Type", "text/html");
+  if (request.url === "/posting") {
+    response.end(`<!doctype html><title>Test posting</title>
+      <h1>Test role</h1><a href="/job">Apply now</a>
+      <a id="invalid" href="data:text/html,Fixture">Unsupported link</a>
+      <p hidden>Hidden fixture text</p><p>${"x".repeat(21_000)}</p>`);
+    return;
+  }
   response.end(`<!doctype html><title>Test application</title>
     <form method="post" enctype="multipart/form-data">
       <label for="name">Name</label>
@@ -76,8 +92,13 @@ const server = createServer(async (request, response) => {
       <label><input id="terms" name="terms" type="checkbox" required> Test checkbox</label>
       <label for="cv">CV</label>
       <input id="cv" name="cv" type="file" required>
-      <button id="submit">Submit test</button>
+      <button id="submit"><span>Submit test</span></button>
+      <button type="submit" disabled>Other submit</button>
+      <input type="submit" value="Hidden submit" hidden>
+      <button id="show-help" type="button" onclick="document.querySelector('#help').hidden = false">Show help</button>
+      <p id="help" hidden>Fixture application help</p>
     </form>
+    <a href="/job?popup" target="_blank" rel="noopener">Open reference</a>
     <script>
       document.querySelector('#name').addEventListener('input', (event) => {
         document.querySelector('#proof').value = 'received:' + event.target.value;
@@ -88,14 +109,16 @@ const server = createServer(async (request, response) => {
     </script>`);
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-const url = `http://127.0.0.1:${server.address().port}/job`;
+const origin = `http://127.0.0.1:${server.address().port}`;
+const url = `${origin}/job`;
+const posting = `${origin}/posting`;
 
-async function run(args, expected = 0) {
+async function run(args, expected = 0, overrides) {
   let stdout;
   let code = 0;
   try {
     ({ stdout } = await exec(process.execPath, [cli, "--json", ...args], {
-      env,
+      env: { ...env, ...overrides },
       encoding: "utf8",
       timeout: 25_000,
     }));
@@ -107,9 +130,9 @@ async function run(args, expected = 0) {
   return JSON.parse(stdout);
 }
 
-async function waitForTab(targetId, title) {
+async function waitForTab(targetId, title, overrides) {
   for (let index = 0; index < 30; index++) {
-    const { tabs } = await run(["browser", "tabs"]);
+    const { tabs } = await run(["browser", "tabs"], 0, overrides);
     const tab = tabs.find(
       (tab) => tab.targetId === targetId && tab.title === title,
     );
@@ -164,10 +187,109 @@ async function beforeCommand(matches, expression, runOperation) {
 
 try {
   await run(["init"]);
+  const profile = await readFile(paths.profile, "utf8");
+  await writeFile(
+    paths.profile,
+    profile.replace("alex@example.com", "fixture@example.test"),
+  );
   await run(["browser", "start", "--headless"]);
-  const { targetId } = await run(["browser", "open", url]);
-  const target = ["--tab", targetId, "--url", url];
+  const { origin: browserOrigin } = await run(["browser", "status"]);
+  const port = Number(new URL(browserOrigin).port);
+  assert.ok(![9222, 9333, 9334].includes(port));
+  assert.equal(
+    (await run(["browser", "open", "file:///ignored"], 2)).error.code,
+    "INVALID_INPUT",
+  );
+  const { targetId } = await run([
+    "browser",
+    "open",
+    posting,
+    "--worker",
+    "smoke",
+  ]);
+  const tab = ["--tab", targetId];
+  const target = [...tab, "--url", url];
+  await waitForTab(targetId, "Test posting");
+
+  const otherEnv = { JAF_WORKER: "other" };
+  const { targetId: otherId } = await run(
+    ["browser", "open", url],
+    0,
+    otherEnv,
+  );
+  assert.deepEqual(
+    (await run(["browser", "tabs", "--worker", "smoke"])).tabs.map(
+      ({ targetId }) => targetId,
+    ),
+    [targetId],
+  );
+  assert.equal(
+    (await run(["browser", "tabs", "--worker", "other"], 3)).error.code,
+    "CONFLICT",
+  );
+  assert.equal(
+    (await run(["browser", "text", ...tab], 7, otherEnv)).error.code,
+    "BROWSER",
+  );
+  assert.equal(
+    (await run(["form", "inspect", "--tab", otherId, "--url", url], 7)).error
+      .code,
+    "BROWSER",
+  );
+
+  await waitForTab(otherId, "Test application", otherEnv);
+  await run(
+    ["browser", "click", "--tab", otherId, "--text", "Open reference"],
+    0,
+    otherEnv,
+  );
+  const otherTabs = (await run(["browser", "tabs"], 0, otherEnv)).tabs;
+  const popup = otherTabs.find(
+    ({ url: pageUrl }) => pageUrl === `${url}?popup`,
+  );
+  assert.ok(popup, "A popup should belong to the worker that opened it.");
+  assert.equal(
+    (await run(["browser", "text"], 2, otherEnv)).error.code,
+    "USAGE",
+  );
+  assert.equal(
+    (await run(["browser", "text", "--tab", popup.targetId], 7)).error.code,
+    "BROWSER",
+  );
+
+  const page = await run(["browser", "text"]);
+  assert.equal(page.url, posting);
+  assert.equal(page.title, "Test posting");
+  assert.match(page.text, /Test role/);
+  assert.doesNotMatch(page.text, /Hidden fixture text/);
+  assert.equal(page.text.length, 20_000);
+  assert.equal(page.truncated, true);
+  assert.match(
+    (await run(["browser", "click", ...tab, "--selector", "#invalid"], 7)).error
+      .message,
+    /HTTP or HTTPS/,
+  );
+  await run([
+    "browser",
+    "click",
+    ...tab,
+    "--url",
+    posting,
+    "--text",
+    "Apply now",
+  ]);
   await waitForTab(targetId, "Test application");
+  await run(["browser", "click", ...target, "--selector", "#show-help"]);
+  assert.match(
+    (await run(["browser", "text", ...tab])).text,
+    /Fixture application help/,
+  );
+  assert.match(
+    (await run(["browser", "click", ...tab, "--selector", "#submit span"], 7))
+      .error.message,
+    /form submit/,
+  );
+  assert.equal(submissions.length, 0);
 
   const job = join(workspace, "job.json");
   await writeFile(
@@ -178,13 +300,15 @@ try {
     }),
   );
   await run(["jobs", "add", "--json", job]);
-  ({ attempt_id: attempt } = await run([
+  const { attempt_id, claim_token } = await run([
     "next",
     "--claim",
     "--worker",
     "smoke",
-  ]));
+  ]);
+  attempt = attempt_id;
   assert.ok(attempt);
+  assert.ok(claim_token);
   const submit = [
     "form",
     "submit",
@@ -193,7 +317,16 @@ try {
     "--selector",
     "#submit",
   ];
-  assert.match((await run(submit, 7)).error.message, /validation/);
+  assert.equal((await run(submit, 2)).error.code, "USAGE");
+  assert.equal(
+    (await run([...submit, "--claim-token", "wrong"], 3)).error.code,
+    "CONFLICT",
+  );
+  assert.match(
+    (await run(submit, 7, { JAF_CLAIM_TOKEN: claim_token })).error.message,
+    /validation/,
+  );
+  submit.push("--claim-token", claim_token);
   assert.equal(clickMarker(), null);
   assert.match(
     (
@@ -204,7 +337,26 @@ try {
     ).error.message,
     /URL changed/,
   );
-  const { fields } = await run(["form", "inspect", ...target]);
+  const { fields, submit_controls } = await run(["form", "inspect", ...target]);
+  assert.equal(submit_controls.length, 2);
+  assert.deepEqual(submit_controls[0], {
+    selector: "#submit",
+    label: "Submit test",
+    disabled: false,
+  });
+  assert.equal(submit_controls[1].label, "Other submit");
+  assert.equal(submit_controls[1].disabled, true);
+  assert.equal(
+    await inPage(
+      targetId,
+      `document.querySelector(${JSON.stringify(submit_controls[1].selector)}).textContent`,
+    ),
+    "Other submit",
+  );
+  assert.deepEqual(
+    (await run(["form", "inspect", ...target])).submit_controls,
+    submit_controls,
+  );
   assert.deepEqual(
     fields.map((field) => field.id),
     ["name", "region", "terms", "cv"],
@@ -258,7 +410,7 @@ try {
     "history.replaceState(null, '', '?review-changed')",
     async () => {
       await assert.rejects(
-        attachFile(paths, targetId, url, "#cv", cv),
+        attachFile(paths, targetId, url, "#cv", cv, "smoke"),
         /URL changed/,
       );
     },
@@ -281,7 +433,7 @@ try {
     `,
     async () => {
       await assert.rejects(
-        attachFile(paths, targetId, url, "#cv", cv),
+        attachFile(paths, targetId, url, "#cv", cv, "smoke"),
         /file input changed/,
       );
     },
@@ -402,6 +554,7 @@ try {
               return { id: attempt, click_marker_at: new Date().toISOString() };
             },
             stagedCv(),
+            "smoke",
           ),
           /Submit was marked/,
         );
@@ -414,10 +567,36 @@ try {
     await run(attach);
   }
 
+  await inPage(
+    targetId,
+    "document.querySelector('#submit').formAction = 'data:text/html,Test'",
+  );
+  assert.match(
+    (await run(submit, 7)).error.message,
+    /destination must use HTTP or HTTPS/,
+  );
+  assert.equal(clickMarker(), null);
+  await inPage(
+    targetId,
+    "document.querySelector('#submit').removeAttribute('formaction')",
+  );
+
   const finalStagedCv = stagedCv();
   await writeFile(cv, "Changed after attachment and before submit.");
   await run(["stop"]);
-  assert.equal((await run(submit, 4)).error.code, "STOPPED");
+  for (const command of [
+    ["browser", "start", "--headless"],
+    ["browser", "open", url],
+    ["browser", "tabs"],
+    ["browser", "close-tabs"],
+    ["browser", "text", ...tab],
+    ["browser", "click", ...target, "--selector", "#show-help"],
+    ["browser", "screenshot", ...tab, "--out", join(workspace, "stopped.png")],
+    ["form", "inspect", ...target],
+    submit,
+  ]) {
+    assert.equal((await run(command, 4)).error.code, "STOPPED");
+  }
   assert.equal(clickMarker(), null);
   await run(["resume"]);
   const duplicate = await Promise.all([
@@ -430,7 +609,22 @@ try {
   assert.equal(successes[0].attempt.click_marker_at, clickMarker());
   assert.equal(duplicate.find(({ ok }) => !ok).error.code, "CONFLICT");
   assert.equal((await run(submit, 3)).error.code, "CONFLICT");
-  const confirmedTab = await waitForTab(targetId, confirmation);
+  await waitForTab(targetId, confirmation);
+  const confirmedTab = await run(["browser", "text", ...tab]);
+  assert.equal(confirmedTab.text, confirmation);
+  const screenshot = join(workspace, "screenshots", "confirmation.png");
+  const captured = await run([
+    "browser",
+    "screenshot",
+    ...tab,
+    "--out",
+    screenshot,
+  ]);
+  assert.equal(captured.path, screenshot);
+  assert.equal(
+    (await readFile(screenshot)).subarray(0, 8).toString("hex"),
+    "89504e470d0a1a0a",
+  );
   assert.equal(submissions.length, 1);
   assert.ok(submissions[0].marker);
   assert.match(submissions[0].body, /Alex Example/);
@@ -448,25 +642,32 @@ try {
   ];
   const answersFile = join(workspace, "answers.json");
   await writeFile(answersFile, JSON.stringify(answers));
-  const { attempt: recorded, warnings } = await run([
-    "record",
-    String(attempt),
-    "--status",
-    "SUBMITTED",
-    "--answers",
-    answersFile,
-    "--evidence",
-    confirmedTab.title,
-    "--confirmation-url",
-    confirmedTab.url,
-    "--cv-path",
-    cv,
-    "--cv-variant",
-    "engineering",
-  ]);
+  const { attempt: recorded, warnings } = await run(
+    [
+      "record",
+      String(attempt),
+      "--status",
+      "SUBMITTED",
+      "--answers",
+      answersFile,
+      "--evidence",
+      confirmedTab.title,
+      "--confirmation-url",
+      confirmedTab.url,
+      "--screenshot",
+      screenshot,
+      "--cv-path",
+      cv,
+      "--cv-variant",
+      "engineering",
+    ],
+    0,
+    { JAF_CLAIM_TOKEN: claim_token },
+  );
   assert.equal(recorded.status, "SUBMITTED");
   assert.equal(recorded.confirmation_text, confirmation);
   assert.equal(recorded.confirmation_url, url);
+  assert.equal(recorded.screenshot_path, screenshot);
   assert.equal(recorded.cv_variant, "engineering");
   assert.equal(recorded.cv_path, cv);
   assert.equal(recorded.cv_sha256, expectedHash);
@@ -490,8 +691,27 @@ try {
   } finally {
     db.close();
   }
+  assert.deepEqual(
+    (await run(["browser", "close-tabs", "--worker", "smoke"])).closed,
+    [targetId],
+  );
+  assert.deepEqual((await run(["browser", "tabs"])).tabs, []);
+  const survivingTabs = (await run(["browser", "tabs"], 0, otherEnv)).tabs;
+  assert.deepEqual(
+    new Set(survivingTabs.map(({ targetId }) => targetId)),
+    new Set([otherId, popup.targetId]),
+  );
+  assert.deepEqual(
+    new Set((await closeWorkerTabs(port, "other", paths)).closed),
+    new Set([otherId, popup.targetId]),
+  );
+  assert.ok(
+    (await withBrowser(paths, listPages)).some(
+      ({ url }) => url === "about:blank",
+    ),
+  );
   console.log(
-    "Form inspection, filling, attachment, at-most-once submission, and audit recording passed.",
+    "Worker browser isolation, navigation, screenshot, guarded form submission, and audit recording passed.",
   );
 } finally {
   try {

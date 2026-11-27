@@ -8,13 +8,17 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { Cdp } from "../../dist/browser/cdp.js";
-import { stopBrowser, withBrowser } from "../../dist/browser/index.js";
+import {
+  listPages,
+  stopBrowser,
+  withBrowser,
+} from "../../dist/browser/index.js";
 import { resolveWorkspace } from "../../dist/config/workspace.js";
 
 const exec = promisify(execFile);
 const cli = fileURLToPath(new URL("../../dist/cli/index.js", import.meta.url));
 const workspace = await mkdtemp(join(tmpdir(), "jaf browser smoke "));
-const env = { ...process.env, JAF_HOME: workspace };
+const env = { ...process.env, JAF_HOME: workspace, JAF_WORKER: "smoke" };
 const paths = resolveWorkspace(workspace);
 
 async function run(args, expected = 0) {
@@ -36,6 +40,11 @@ async function run(args, expected = 0) {
 
 try {
   await run(["init"]);
+  const candidate = await readFile(paths.profile, "utf8");
+  await writeFile(
+    paths.profile,
+    candidate.replace("alex@example.com", "fixture@example.test"),
+  );
   assert.equal((await run(["browser", "status"])).state, "stopped");
 
   const browser = await run(["browser", "start", "--headless"]);
@@ -44,6 +53,7 @@ try {
   const portFile = join(browser.profile, "DevToolsActivePort");
   const endpoint = await readFile(portFile, "utf8");
   assert.match(endpoint, /^\d+\r?\n\/devtools\/browser\//);
+  assert.ok(![9222, 9333, 9334].includes(Number(new URL(browser.origin).port)));
   const pid = await withBrowser(
     paths,
     async (cdp) =>
@@ -56,10 +66,12 @@ try {
   assert.equal((await run(["browser", "status"])).running, true);
   assert.equal((await run(["doctor"])).checks.browser.status, "ok");
   assert.ok(
-    (await run(["browser", "tabs"])).tabs.some(
+    (await withBrowser(paths, listPages)).some(
       (tab) => tab.url === "about:blank",
     ),
   );
+
+  assert.deepEqual((await run(["browser", "tabs"])).tabs, []);
 
   // Simulate a /json/version timeout without interfering with the live process.
   const stalled = createServer(() => {});

@@ -4,10 +4,13 @@ import { once } from "node:events";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
-import type { WorkspacePaths } from "../config/workspace.js";
+import { resolveWorkspace, type WorkspacePaths } from "../config/workspace.js";
 import { JafError } from "../errors.js";
 import { Cdp } from "./cdp.js";
 import { findChrome } from "./executable.js";
+import { closeWorkerPages, listPages, requireBrowserActive } from "./tabs.js";
+
+export { listPages } from "./tabs.js";
 
 const launchedBrowsers = new Map<string, ChildProcess>();
 
@@ -125,10 +128,52 @@ export async function withBrowser<T>(
   }
 }
 
+function chromeStartupError(cause: string, stderr: string) {
+  const hints =
+    process.platform === "linux"
+      ? " Check for missing Chromium libraries and an available DISPLAY, or try --headless. If a container cannot provide a Chrome sandbox, --no-sandbox is an explicit opt-in."
+      : " Try --headless when a desktop session is unavailable.";
+  return new JafError(
+    "BROWSER",
+    `Chrome ${cause}.${stderr.trim() ? ` ${stderr.trim()}` : ""}${hints}`,
+  );
+}
+
+async function finishStartup(
+  workspace: WorkspacePaths,
+  status: Extract<Awaited<ReturnType<typeof browserStatus>>, { running: true }>,
+  headless: boolean,
+) {
+  const cdp = await Cdp.connect(status.websocket);
+  try {
+    await trackBrowser(workspace.browser, cdp);
+    if (headless) return status;
+    try {
+      const [page] = await listPages(cdp);
+      if (!page) throw new JafError("BROWSER", "Chrome has no open tab.");
+      const { windowId } = await cdp.send<{ windowId: number }>(
+        "Browser.getWindowForTarget",
+        { targetId: page.targetId },
+      );
+      await cdp.send("Browser.setWindowBounds", {
+        windowId,
+        bounds: { windowState: "minimized" },
+      });
+      return { ...status, minimized: true };
+    } catch {
+      return { ...status, minimized: false };
+    }
+  } finally {
+    cdp.close();
+  }
+}
+
 export async function startBrowser(
   workspace: WorkspacePaths,
   headless: boolean,
+  noSandbox = false,
 ) {
+  requireBrowserActive(workspace);
   const existing = await browserStatus(workspace);
   if (existing.running) {
     const tracked = await trackedBrowser(workspace.browser);
@@ -145,6 +190,7 @@ export async function startBrowser(
   if (!chrome)
     throw new JafError("BROWSER", "Could not find Chrome or Chromium.");
   await mkdir(workspace.browser, { recursive: true, mode: 0o700 });
+  requireBrowserActive(workspace);
   const child = spawn(
     chrome,
     [
@@ -154,57 +200,63 @@ export async function startBrowser(
       "--no-first-run",
       "--no-default-browser-check",
       ...(headless ? ["--headless"] : []),
+      ...(noSandbox ? ["--no-sandbox"] : []),
       "about:blank",
     ],
-    { detached: true, stdio: "ignore", windowsHide: true },
+    { detached: true, stdio: ["ignore", "ignore", "pipe"], windowsHide: true },
   );
-  await new Promise<void>((resolve, reject) => {
-    child.once("spawn", resolve);
-    child.once("error", () =>
-      reject(new JafError("BROWSER", "Could not launch Chrome.")),
+  let stderr = "";
+  child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+    stderr = (stderr + chunk).slice(-4_096);
+  });
+  const exited = new Promise<string>((resolve) => {
+    child.once("error", (error) =>
+      resolve(`could not launch (${error.message})`),
     );
+    child.once("exit", (code, signal) => {
+      resolve(signal ? `exited on ${signal}` : `exited with code ${code}`);
+    });
   });
   launchedBrowsers.set(workspace.browser, child);
-  child.once("exit", () => {
+  child.once("close", () => {
     if (launchedBrowsers.get(workspace.browser) === child)
       launchedBrowsers.delete(workspace.browser);
   });
   child.unref();
 
-  const deadline = Date.now() + 10_000;
-  while (Date.now() < deadline) {
-    const status = await browserStatus(workspace);
-    if (status.running) {
-      const cdp = await Cdp.connect(status.websocket);
-      try {
-        await trackBrowser(workspace.browser, cdp);
-        if (headless) return status;
-        try {
-          const [page] = await listPages(cdp);
-          if (!page) throw new JafError("BROWSER", "Chrome has no open tab.");
-          const { windowId } = await cdp.send<{ windowId: number }>(
-            "Browser.getWindowForTarget",
-            { targetId: page.targetId },
-          );
-          await cdp.send("Browser.setWindowBounds", {
-            windowId,
-            bounds: { windowState: "minimized" },
-          });
-          return { ...status, minimized: true };
-        } catch {
-          return { ...status, minimized: false };
-        }
-      } finally {
-        cdp.close();
-      }
+  async function startupFailure(cause: string) {
+    // The exit event can arrive before the last stderr chunk, and a wrapper's
+    // descendants can keep its stderr pipe open after the wrapper exits.
+    if (!child.stderr?.readableEnded) {
+      await Promise.race([once(child.stderr, "end"), setTimeout(75)]);
     }
-    await setTimeout(100);
+    return chromeStartupError(cause, stderr);
   }
-  if (child.exitCode === null && child.signalCode === null) child.kill();
-  throw new JafError(
-    "BROWSER",
-    "Chrome did not start DevTools for the workspace profile.",
-  );
+
+  const deadline = Date.now() + 10_000;
+  let ready = false;
+  try {
+    while (Date.now() < deadline) {
+      const status = await Promise.race([browserStatus(workspace), exited]);
+      if (typeof status === "string") throw await startupFailure(status);
+      requireBrowserActive(workspace);
+      if (status.running) {
+        const connected = await finishStartup(workspace, status, headless);
+        ready = true;
+        return connected;
+      }
+      const failure = await Promise.race([setTimeout(100), exited]);
+      if (failure !== undefined) throw await startupFailure(failure);
+    }
+    throw chromeStartupError(
+      "did not start DevTools for the workspace profile",
+      stderr,
+    );
+  } finally {
+    if (!ready && child.exitCode === null && child.signalCode === null)
+      child.kill();
+    child.stderr.destroy();
+  }
 }
 
 export async function stopBrowser(workspace: WorkspacePaths) {
@@ -270,16 +322,22 @@ export async function restartBrowser(workspace: WorkspacePaths) {
   return startBrowser(workspace, false);
 }
 
-export async function listPages(cdp: Cdp) {
-  const { targetInfos } = await cdp.send<{
-    targetInfos: {
-      type: string;
-      targetId: string;
-      url: string;
-      title: string;
-    }[];
-  }>("Target.getTargets");
-  return targetInfos
-    .filter(({ type }) => type === "page")
-    .map(({ targetId, url, title }) => ({ targetId, url, title }));
+// The optional workspace lets supervisors with explicit paths use the same tag store.
+export async function closeWorkerTabs(
+  port: number,
+  worker: string,
+  workspace = resolveWorkspace(),
+) {
+  const status = await browserStatus(workspace);
+  if (!status.running || Number(new URL(status.origin).port) !== port)
+    throw new JafError(
+      "BROWSER",
+      "The port does not match the workspace browser.",
+    );
+  const cdp = await Cdp.connect(status.websocket);
+  try {
+    return await closeWorkerPages(cdp, workspace, worker);
+  } finally {
+    cdp.close();
+  }
 }

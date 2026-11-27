@@ -12,7 +12,8 @@ are beta.**
 
 ## Safety defaults
 
-Email access is off and workers use the agent's normal permissions. A
+Email access is off. See [worker permissions](docs/workers.md) for the
+default `scoped` mode, `safe` mode, and opt-in `unattended` mode. A
 per-company cap defaults to three submissions, with active claims reserving
 slots. A daily cap is optional. The CLI deduplicates across ATSs and records a
 marker before a submit click. If the outcome is unclear, check it yourself
@@ -39,8 +40,8 @@ LinkedIn automation, and false “no AI was used” attestations.
 - Chrome or Chromium for applying.
 - Codex CLI or Claude Code on your PATH, signed in and able to use web search
   for scouting. You need one agent CLI.
-- The built-in form helpers use Chrome DevTools from Node.js. External
-  `browser-use` and Python helpers are optional if you bring your own.
+- The built-in browser and form helpers use Chrome DevTools from Node.js.
+  An agent with shell access can use them directly.
 
 Install pnpm if needed, then build from GitHub and install the `jaf` command.
 
@@ -51,6 +52,7 @@ cd job-application-factory
 pnpm install
 pnpm build
 npm install --global .
+jaf version
 jaf --help
 ```
 
@@ -69,7 +71,8 @@ cannot find `jaf`, check that npm's global executable directory is on PATH.
    locations, and selected agent (`workers.agent`). Edit `cv.yaml` with your
    experience and align its variant names with the role families. Run
    `jaf doctor` to validate the files and check the installed tools. See the
-   [configuration reference](docs/configuration.md).
+   [configuration reference](docs/configuration.md). Claims are refused while
+   the profile still uses the template email address.
 3. **Build and review your CVs.** Run `jaf cv build` and open the PDFs at the
    returned paths. The default variant includes the full CV.
 4. **Start your dedicated browser.** Run `jaf browser start`. Bring the Chrome
@@ -94,14 +97,17 @@ cannot find `jaf`, check that npm's global executable directory is on PATH.
     [`skill/SKILL.md`](skill/SKILL.md) in the checkout. Tell it to use your
     workspace, claim one job, and pause for your review before submission.
     Check the live posting, every answer, and the attached CV. Authorize the
-    final click only when you are satisfied. Review the recorded outcome.
+    final click only when you are satisfied. The claim returns a
+    `claim_token` to pass as `--claim-token` or `JAF_CLAIM_TOKEN` for
+    `mark-click`, `form submit`, `record`, and `skip`. The agent can use
+    `jaf browser open`, `tabs`, `text`, and `click` to reach the application,
+    then `jaf form inspect` to find the submit control. It can save evidence
+    with `jaf browser screenshot` and clean up with `jaf browser close-tabs`.
+    Review the recorded outcome. See the
+    [worker browser commands](docs/skill.md#worker-browser-commands).
 11. **Start workers when you are ready.** Run `jaf workers start -n 1` initially.
-    Increase the positive worker count after reviewing the results. The
-    default `safe` mode uses the agent's normal permissions, so a background
-    run can be denied actions that need approval. Explicit `unattended` mode
-    bypasses the agent's approval and sandbox or permission checks and can
-    run commands with your local account's access. See
-    [worker setup and recovery](docs/workers.md).
+    Increase the worker count after reviewing the results. See
+    [worker setup, permissions, and recovery](docs/workers.md).
 12. **Review outcomes and prepare for interviews.** Run `jaf stats` or
     `jaf stats --by company`. Use `jaf export attempt:1` with your attempt ID,
     `jaf export job:1` with a job ID, or `jaf export "Example Company"` for a
