@@ -1,7 +1,7 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { resolveWorkspace, type WorkspacePaths } from "../config/workspace.js";
@@ -71,20 +71,40 @@ async function trackBrowser(
   return pid;
 }
 
-async function probeDevTools(profile: string, signal?: AbortSignal) {
+async function readDevToolsPort(profile: string, signal?: AbortSignal) {
+  const file = await open(join(profile, "DevToolsActivePort"));
+  try {
+    const { mtimeNs } = await file.stat({ bigint: true });
+    const contents = await file.readFile({ encoding: "utf8", signal });
+    return { contents, mtimeNs };
+  } finally {
+    await file.close();
+  }
+}
+
+const missingPort = {
+  ready: false,
+  hasPortFile: false,
+  reason: missingDevToolsPort,
+  websocket: undefined,
+} as const;
+
+async function probeDevTools(
+  profile: string,
+  signal?: AbortSignal,
+  previous?: Awaited<ReturnType<typeof readDevToolsPort>>,
+) {
   let contents: string;
   try {
-    contents = await readFile(join(profile, "DevToolsActivePort"), {
-      encoding: "utf8",
-      signal,
-    });
+    const portFile = await readDevToolsPort(profile, signal);
+    ({ contents } = portFile);
+    if (
+      previous?.contents === contents &&
+      previous.mtimeNs === portFile.mtimeNs
+    )
+      return missingPort;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT")
-      return {
-        ready: false,
-        hasPortFile: false,
-        reason: missingDevToolsPort,
-      } as const;
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return missingPort;
     return {
       ready: false,
       hasPortFile: true,
@@ -238,7 +258,6 @@ export async function startBrowser(
   if (!chrome)
     throw new JafError("BROWSER", "Could not find Chrome or Chromium.");
   await mkdir(workspace.browser, { recursive: true, mode: 0o700 });
-  requireBrowserActive(workspace);
   const deadline = performance.now() + 18_000;
   const launch = (retry: boolean) =>
     launchChrome(workspace, chrome, {
@@ -251,7 +270,6 @@ export async function startBrowser(
     return await launch(false);
   } catch (error) {
     if (!(error instanceof ChromeStartupStalled)) throw error;
-    requireBrowserActive(workspace);
     return launch(true);
   }
 }
@@ -271,6 +289,11 @@ async function launchChrome(
     retry: boolean;
   },
 ) {
+  // Chrome can leave the previous endpoint in the profile after exiting.
+  const previous = await readDevToolsPort(workspace.browser).catch(
+    () => undefined,
+  );
+  requireBrowserActive(workspace);
   const child = spawn(
     chrome,
     [
@@ -333,7 +356,11 @@ async function launchChrome(
   let ready = false;
   try {
     for (;;) {
-      const probe = await probeDevTools(workspace.browser, startup.signal);
+      const probe = await probeDevTools(
+        workspace.browser,
+        startup.signal,
+        previous,
+      );
       startup.signal.throwIfAborted();
       requireBrowserActive(workspace);
       if (probe.ready) {

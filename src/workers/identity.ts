@@ -10,6 +10,19 @@ const require = createRequire(import.meta.url);
 export const unknownIdentity = Symbol("unknown process identity");
 type Identity = string | typeof unknownIdentity | undefined;
 
+interface Koffi {
+  load(path: string): {
+    func<T extends (...args: never[]) => unknown>(declaration: string): T;
+  };
+}
+
+export function processIdentityError(message: string): JafError {
+  const hint = windows
+    ? " On Windows, install or repair the optional koffi dependency."
+    : "";
+  return new JafError("CONFLICT", `${message}${hint}`);
+}
+
 function signal(pid: number, value: NodeJS.Signals | 0): boolean {
   try {
     process.kill(pid, value);
@@ -30,19 +43,31 @@ function possiblyAlive(pid: number): boolean {
 
 function loadWindowsProcessApi() {
   try {
-    const koffi = require("koffi") as typeof import("koffi");
+    const koffi = require("koffi") as Koffi;
     const kernel = koffi.load(join(systemRoot, "System32", "kernel32.dll"));
     return {
-      open: kernel.func(
+      open: kernel.func<
+        (access: number, inherit: number, pid: number) => unknown
+      >(
         "void * __stdcall OpenProcess(uint32_t access, int inherit, uint32_t pid)",
       ),
-      wait: kernel.func(
+      wait: kernel.func<(handle: unknown, timeout: number) => number>(
         "uint32_t __stdcall WaitForSingleObject(void *handle, uint32_t timeout)",
       ),
-      times: kernel.func(
+      times: kernel.func<
+        (
+          handle: unknown,
+          created: Buffer,
+          exited: Buffer,
+          kernel: Buffer,
+          user: Buffer,
+        ) => number
+      >(
         "int __stdcall GetProcessTimes(void *handle, void *created, void *exited, void *kernel, void *user)",
       ),
-      close: kernel.func("int __stdcall CloseHandle(void *handle)"),
+      close: kernel.func<(handle: unknown) => number>(
+        "int __stdcall CloseHandle(void *handle)",
+      ),
     };
   } catch {
     return null;
@@ -51,15 +76,55 @@ function loadWindowsProcessApi() {
 
 let windowsProcessApi: ReturnType<typeof loadWindowsProcessApi> | undefined;
 
-function windowsIdentity(
-  pid: number,
-  onLive?: (identity: string) => void,
-): Identity {
+function powershellIdentity(pid: number, orphanIdentity?: string): Identity {
+  const canMatch = orphanIdentity !== undefined && /^\d+$/.test(orphanIdentity);
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    `$p = Get-Process -Id ${pid}`,
+    // Keep the process handle open across verification and taskkill.
+    ...(canMatch ? ["$null = $p.Handle"] : []),
+    "$identity = $p.StartTime.ToUniversalTime().Ticks.ToString([cultureinfo]::InvariantCulture)",
+    ...(canMatch
+      ? [
+          `if ($identity -ceq '${orphanIdentity}' -and !$p.HasExited) {`,
+          `  & (Join-Path ([Environment]::SystemDirectory) 'taskkill.exe') /pid ${pid} /t /f | Out-Null`,
+          "  if ($LASTEXITCODE -ne 0 -and !$p.HasExited) { exit 1 }",
+          "}",
+        ]
+      : []),
+    "$identity",
+  ].join("\n");
+  try {
+    const output = execFileSync(
+      join(
+        systemRoot,
+        "System32",
+        "WindowsPowerShell",
+        "v1.0",
+        "powershell.exe",
+      ),
+      ["-NoProfile", "-NonInteractive", "-Command", script],
+      {
+        encoding: "utf8",
+        timeout: 20_000,
+        windowsHide: true,
+        stdio: ["ignore", "pipe", "ignore"],
+      },
+    ).trim();
+    if (/^\d+$/.test(output)) return output;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ETIMEDOUT")
+      return unknownIdentity;
+  }
+  return possiblyAlive(pid) ? unknownIdentity : undefined;
+}
+
+function windowsIdentity(pid: number, orphanIdentity?: string): Identity {
   if (!possiblyAlive(pid)) return;
   if (windowsProcessApi === undefined)
     windowsProcessApi = loadWindowsProcessApi();
   const api = windowsProcessApi;
-  if (!api) return unknownIdentity;
+  if (!api) return powershellIdentity(pid, orphanIdentity);
 
   const processQueryLimitedInformation = 0x1000;
   const synchronize = 0x100000;
@@ -90,7 +155,22 @@ function windowsIdentity(
     const identity = String(
       created.readBigUInt64LE() + 504_911_232_000_000_000n,
     );
-    onLive?.(identity);
+    if (identity === orphanIdentity) {
+      try {
+        // Keep the verified process handle open until taskkill has finished.
+        execFileSync(
+          join(systemRoot, "System32", "taskkill.exe"),
+          ["/pid", String(pid), "/t", "/f"],
+          { timeout: 5_000, windowsHide: true, stdio: "ignore" },
+        );
+      } catch {
+        const current = processIdentity(pid);
+        if (current === identity || current === unknownIdentity)
+          throw processIdentityError(
+            `Could not stop orphaned worker PID ${pid}.`,
+          );
+      }
+    }
     return identity;
   } finally {
     api.close(handle);
@@ -116,10 +196,11 @@ export function processIdentity(pid: number): Identity {
 }
 
 export function killOrphan(pid: number, identity: string): void {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return;
+
   function requireKnown(live: Identity): void {
     if (live === unknownIdentity)
-      throw new JafError(
-        "CONFLICT",
+      throw processIdentityError(
         `Could not verify orphaned worker PID ${pid}.`,
       );
   }
@@ -132,19 +213,5 @@ export function killOrphan(pid: number, identity: string): void {
     return;
   }
 
-  const live = windowsIdentity(pid, (live) => {
-    if (live !== identity) return;
-    try {
-      // Keep the verified process handle open until taskkill has finished.
-      execFileSync(
-        join(systemRoot, "System32", "taskkill.exe"),
-        ["/pid", String(pid), "/t", "/f"],
-        { timeout: 5_000, windowsHide: true, stdio: "ignore" },
-      );
-    } catch (error) {
-      const current = processIdentity(pid);
-      if (current === identity || current === unknownIdentity) throw error;
-    }
-  });
-  requireKnown(live);
+  requireKnown(windowsIdentity(pid, identity));
 }

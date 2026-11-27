@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { startBrowser } from "../src/browser/index.js";
 import { temporaryWorkspace } from "./workspace.js";
@@ -32,6 +34,7 @@ vi.mock("node:child_process", async (importOriginal) => {
 afterEach(() => {
   scripts.length = 0;
   vi.clearAllMocks();
+  vi.unstubAllGlobals();
 });
 
 it("reports an early Chrome exit and recent stderr before the startup timeout", async () => {
@@ -60,18 +63,34 @@ it("reports an early Chrome exit and recent stderr before the startup timeout", 
   }
 }, 10_000);
 
-it("restarts a stalled headless launch with software rendering", async () => {
-  const { workspace, cleanup } = temporaryWorkspace();
-  scripts.push("setInterval(() => {}, 1_000)");
-  try {
-    await expect(startBrowser(workspace, true)).rejects.toMatchObject({
-      code: "BROWSER",
-      message: expect.stringContaining("exited with code 23"),
-    });
-    expect(spawn).toHaveBeenCalledTimes(2);
-    expect(vi.mocked(spawn).mock.calls[0]?.[1]).not.toContain("--disable-gpu");
-    expect(vi.mocked(spawn).mock.calls[1]?.[1]).toContain("--disable-gpu");
-  } finally {
-    cleanup();
-  }
-}, 20_000);
+it.each([false, true])(
+  "restarts a stalled headless launch with software rendering (reused profile: %s)",
+  async (reused) => {
+    const { workspace, cleanup } = temporaryWorkspace();
+    scripts.push("setInterval(() => {}, 1_000)");
+    const fetch = vi.fn().mockRejectedValue(new Error("Endpoint is closed"));
+    try {
+      if (reused) {
+        await mkdir(workspace.browser, { recursive: true });
+        await writeFile(
+          join(workspace.browser, "DevToolsActivePort"),
+          "49152\n/devtools/browser/old-browser\n",
+        );
+        vi.stubGlobal("fetch", fetch);
+      }
+      await expect(startBrowser(workspace, true)).rejects.toMatchObject({
+        code: "BROWSER",
+        message: expect.stringContaining("exited with code 23"),
+      });
+      expect(spawn).toHaveBeenCalledTimes(2);
+      if (reused) expect(fetch).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(spawn).mock.calls[0]?.[1]).not.toContain(
+        "--disable-gpu",
+      );
+      expect(vi.mocked(spawn).mock.calls[1]?.[1]).toContain("--disable-gpu");
+    } finally {
+      cleanup();
+    }
+  },
+  20_000,
+);
