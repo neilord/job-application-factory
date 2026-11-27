@@ -175,6 +175,10 @@ try {
   ]);
   assert.deepEqual(upload.files, ["cv.txt"]);
   assert.equal(upload.verified, true);
+  assert.equal(upload.attempt_id, attempt);
+  const expectedHash = createHash("sha256").update(cvContent).digest("hex");
+  assert.equal(upload.sha256, expectedHash);
+  await writeFile(cv, "Changed after attachment and before submit.");
 
   assert.equal(
     (await run(["form", "check", ...target, "--fields", edits])).verified,
@@ -214,6 +218,7 @@ try {
   assert.match(submissions[0].body, /filename="cv.txt"/);
   assert.ok(submissions[0].body.includes(cvContent));
 
+  await writeFile(cv, "Edited after the upload.");
   const answers = [
     { question: "Name", answer: "Alex Example", field_type: "text" },
     { question: "Region", answer: "Australia", field_type: "select" },
@@ -221,7 +226,7 @@ try {
   ];
   const answersFile = join(workspace, "answers.json");
   await writeFile(answersFile, JSON.stringify(answers));
-  const { attempt: recorded } = await run([
+  const { attempt: recorded, warnings } = await run([
     "record",
     String(attempt),
     "--status",
@@ -242,10 +247,8 @@ try {
   assert.equal(recorded.confirmation_url, url);
   assert.equal(recorded.cv_variant, "engineering");
   assert.equal(recorded.cv_path, cv);
-  assert.equal(
-    recorded.cv_sha256,
-    createHash("sha256").update(cvContent).digest("hex"),
-  );
+  assert.equal(recorded.cv_sha256, expectedHash);
+  assert.match(warnings?.[0] ?? "", /changed/i);
 
   const db = new DatabaseSync(join(workspace, "jaf.db"), { readOnly: true });
   try {

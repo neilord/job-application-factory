@@ -1,68 +1,173 @@
-import { accessSync, constants, statSync } from "node:fs";
+import { accessSync, constants, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, join } from "node:path";
+import { posix, win32 } from "node:path";
 
-function executable(path: string): boolean {
+interface ResolverOptions {
+  platform?: NodeJS.Platform;
+  env?: NodeJS.ProcessEnv;
+  home?: string;
+  node?: string | null;
+  isExecutable?: (path: string) => boolean;
+  readText?: (path: string) => string;
+}
+
+interface Executable {
+  path: string;
+  command: string;
+  args: string[];
+}
+
+const nativeExtensions = new Set([".exe", ".com"]);
+const batchExtensions = new Set([".cmd", ".bat"]);
+const nodeExtensions = new Set([".js", ".mjs", ".cjs"]);
+
+function isFile(path: string, mode: number): boolean {
   try {
     if (!statSync(path).isFile()) return false;
-    accessSync(
-      path,
-      process.platform === "win32" ? constants.F_OK : constants.X_OK,
-    );
+    accessSync(path, mode);
     return true;
   } catch {
     return false;
   }
 }
 
-export function findOnPath(names: string[]): string | undefined {
-  const directories = (process.env.PATH ?? "").split(delimiter).filter(Boolean);
-  const extensions =
-    process.platform === "win32"
-      ? (process.env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD").split(";")
-      : [""];
+function windowsEnv(env: NodeJS.ProcessEnv, name: string): string | undefined {
+  return Object.entries(env).find(
+    ([key]) => key.toUpperCase() === name.toUpperCase(),
+  )?.[1];
+}
+
+function shimRelative(shim: string, target: string): string | null {
+  const relative = /^%(?:dp0%|~dp0)[\\/]?([^%"\r\n]+)$/i.exec(target)?.[1];
+  return relative ? win32.resolve(win32.dirname(shim), relative) : null;
+}
+
+// Resolve the executable or script directly and pass arguments to it as argv.
+// Arbitrary batch scripts need cmd.exe, so only recognize simple forwarding shims.
+function resolveBatch(
+  path: string,
+  source: string,
+  node: string | null,
+  isExecutable: (path: string) => boolean,
+): Executable | undefined {
+  const direct = /(?:^|&)\s*@?"([^"\r\n]+)"[ \t]+%\*[ \t]*$/im.exec(
+    source,
+  )?.[1];
+  if (direct) {
+    const target =
+      shimRelative(path, direct) ??
+      (win32.isAbsolute(direct) && !direct.includes("%") ? direct : null);
+    if (
+      target &&
+      nativeExtensions.has(win32.extname(target).toLowerCase()) &&
+      isExecutable(target)
+    )
+      return { path, command: target, args: [] };
+  }
+  if (!node) return;
+  const target =
+    /(?:^|&)\s*@?(?:node(?:\.exe)?|"%_prog%"|"%(?:dp0%|~dp0)[\\/]?node\.exe")[ \t]+"([^"\r\n]+)"[ \t]+%\*[ \t]*$/im.exec(
+      source,
+    )?.[1];
+  const script = target && shimRelative(path, target);
+  if (
+    script &&
+    nodeExtensions.has(win32.extname(script).toLowerCase()) &&
+    isExecutable(script)
+  )
+    return { path, command: node, args: [script] };
+}
+
+export function resolveExecutable(
+  names: string[],
+  {
+    platform = process.platform,
+    env = process.env,
+    node = process.execPath,
+    isExecutable = (path) =>
+      isFile(path, platform === "win32" ? constants.R_OK : constants.X_OK),
+    readText = (path) => readFileSync(path, "utf8"),
+  }: ResolverOptions = {},
+): Executable | undefined {
+  const windows = platform === "win32";
+  const paths = windows ? win32 : posix;
+  const pathValue = windows ? windowsEnv(env, "PATH") : env.PATH;
+  const directories = (pathValue ?? "").split(paths.delimiter).filter(Boolean);
+  const pathext = (windowsEnv(env, "PATHEXT") ?? ".COM;.EXE;.BAT;.CMD")
+    .toLowerCase()
+    .split(";")
+    .map((extension) => extension.trim());
+  const extensions = windows
+    ? [
+        ...pathext.filter((extension) => nativeExtensions.has(extension)),
+        ...pathext.filter((extension) => batchExtensions.has(extension)),
+      ]
+    : [""];
   for (const directory of directories) {
     for (const name of names) {
       for (const extension of extensions) {
-        const path = join(
+        const path = paths.resolve(
           directory.replace(/^"(.*)"$/, "$1"),
           name + extension,
         );
-        if (executable(path)) return path;
+        if (!isExecutable(path)) continue;
+        if (!batchExtensions.has(extension))
+          return { path, command: path, args: [] };
+        try {
+          const resolved = resolveBatch(
+            path,
+            readText(path),
+            node,
+            isExecutable,
+          );
+          if (resolved) return resolved;
+        } catch {
+          // Continue if the wrapper cannot be read.
+        }
       }
     }
   }
 }
 
-export function findChrome(): string | undefined {
-  if (process.platform === "darwin") {
-    const bundle = join(
-      "Google Chrome.app",
-      "Contents",
-      "MacOS",
-      "Google Chrome",
-    );
-    const paths = [
-      join("/Applications", bundle),
-      join(homedir(), "Applications", bundle),
-    ];
-    return paths.find(executable) ?? findOnPath(["google-chrome", "chromium"]);
+export function findChrome(options: ResolverOptions = {}): string | undefined {
+  const {
+    platform = process.platform,
+    env = process.env,
+    home = homedir(),
+    isExecutable = (path) =>
+      isFile(path, platform === "win32" ? constants.R_OK : constants.X_OK),
+  } = options;
+  const lookup = (names: string[]) =>
+    resolveExecutable(names, { ...options, node: null })?.command;
+  if (platform === "darwin") {
+    const paths = ["Google Chrome", "Chromium"].flatMap((name) => [
+      posix.join("/Applications", `${name}.app`, "Contents", "MacOS", name),
+      posix.join(
+        home,
+        "Applications",
+        `${name}.app`,
+        "Contents",
+        "MacOS",
+        name,
+      ),
+    ]);
+    return paths.find(isExecutable) ?? lookup(["google-chrome", "chromium"]);
   }
-  if (process.platform === "win32") {
-    const roots = [
-      process.env.ProgramW6432,
-      process.env.ProgramFiles,
-      process.env["ProgramFiles(x86)"],
-      process.env.LOCALAPPDATA,
-    ];
-    const paths = roots
+  if (platform === "win32") {
+    const paths = [
+      "ProgramW6432",
+      "ProgramFiles",
+      "ProgramFiles(x86)",
+      "LOCALAPPDATA",
+    ]
+      .map((name) => windowsEnv(env, name))
       .filter((root): root is string => Boolean(root))
       .map((root) =>
-        join(root, "Google", "Chrome", "Application", "chrome.exe"),
+        win32.join(root, "Google", "Chrome", "Application", "chrome.exe"),
       );
-    return paths.find(executable) ?? findOnPath(["chrome", "chromium"]);
+    return paths.find(isExecutable) ?? lookup(["chrome", "chromium"]);
   }
-  return findOnPath([
+  return lookup([
     "google-chrome",
     "google-chrome-stable",
     "chromium",

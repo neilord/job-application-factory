@@ -184,7 +184,10 @@ class Store {
 
   claimNext(options: ClaimOptions): Claim | null;
   markClick(attemptId: number, formUrl?: string): Attempt;
-  record(attemptId: number, input: RecordInput): Promise<Attempt>;
+  record(
+    attemptId: number,
+    input: RecordInput,
+  ): Promise<Attempt & { warnings?: string[] }>;
   skip(attemptId: number, input: SkipInput): Attempt;
   reclaimStale(maxAgeMinutes: number): ReclaimResult;
   refreshAtsHolds(holdMinutes: number): { ats: string; until_at: string }[];
@@ -253,10 +256,13 @@ interface StatsRow {
   `first_seen_at`, then ascending ID. The company cap counts active
   reservations and all submissions.
   The optional daily cap counts all active reservations plus UTC-day
-  submissions. A matching active, `SUBMITTED`, or `SUBMIT_UNCERTAIN` attempt
-  blocks the fingerprint across ATSs. Selection, the UUID claim token, attempt
-  creation, job transition, reservation, and audit event commit together.
-  An empty eligible queue returns `null`.
+  submissions. Active attempts, any attempt with a click marker, and
+  `SUBMITTED` or `SUBMIT_UNCERTAIN` attempts block duplicates across ATSs.
+  Both the attempt's `claim_fingerprint` and the linked job's current
+  fingerprint are checked. The upgrade fills in older attempts using the
+  linked job's fingerprint at migration time. Selection, the UUID claim token,
+  attempt creation, job transition, reservation, and audit event commit
+  together. An empty eligible queue returns `null`.
 - `markClick` requires an active attempt and an absent STOP marker. It persists
   the pre-click timestamp once. If a form URL is provided, it checks the
   current posting and application URLs within the same transaction. A second
@@ -265,17 +271,22 @@ interface StatsRow {
   further action. `setStopped` serializes writes to STOP with claim and mark
   transactions. An already marked action can finish and outcomes can still be
   recorded while stopped.
-- Record and skip finalize a claim in one transaction. `record` hashes the
-  optional CV before taking the write lock and resolves CV and screenshot paths
-  from the current process directory. Submit evidence and skip notes go into
+- Record and skip finalize a claim in one transaction. After a click marker,
+  allowed outcomes are `SUBMITTED`, `SUBMIT_UNCERTAIN`, `ALREADY`, and
+  `AWAITING_CODE`. Other outcomes and `skip` return `CONFLICT` and leave the
+  attempt active. Use `SUBMIT_UNCERTAIN` when the result of the click is unclear.
+  `record` uses the attached CV hash when available and resolves CV and
+  screenshot paths from the current process directory. Evidence and skip notes go into
   `confirmation_text`. Answers retain their JSON values and zero-based input
   order. Every outcome releases the reservation. `SUBMITTED` also increments
   the company's submitted count and sets `submitted_at`. Finalized jobs are
   `done`. Finalizing a released attempt returns `CONFLICT`.
 - `reclaimStale` considers active attempts strictly older than the threshold.
   It releases the reservations, sets `released_at` and returns the IDs of the
-  attempts it changed. Unmarked jobs return to `ready` or to `new` if they have
-  screen results. Their attempt status stays null. Marked attempts become
+  attempts it changed. Unmarked jobs return to `ready` at their prior score.
+  If discovery changed the inputs to screening or ranking for a managed job
+  during the claim, the job returns to `new` for screening and ranking.
+  The released attempt status stays null. Marked attempts become
   `SUBMIT_UNCERTAIN` and the jobs become `done`.
   A continuing worker holding a released attempt ID receives `CONFLICT`.
 - `refreshAtsHolds` uses recent `BLOCKED` attempts with rate-limit evidence in
@@ -284,12 +295,13 @@ interface StatsRow {
   expiration at release time plus the configured window. The supervisor
   refreshes the holds each poll. `next --claim` and `queue` exclude held ATSs
   until the expiration, even when the supervisor is offline.
-- `requeueAwaitingCode` returns the attempt IDs whose jobs it made ready. It
+- `requeueAwaitingCode` returns the attempt IDs whose jobs it re-queued. It
   considers the latest, finalized, unmarked attempt on each open, done job.
-  The retry becomes eligible once that attempt has been `AWAITING_CODE` for at
-  least the configured delay. The original attempt and its answers stay in
-  the audit history. The next claim creates a fresh attempt and may need a
-  new application tab.
+  After the configured delay, these jobs return to `ready`, or to `new` if
+  discovery changed screening or ranking inputs. The original attempt and its
+  answers stay in the audit history. The next claim creates a fresh attempt
+  and may need a new application tab. A post-click code request keeps its
+  duplicate guard and requires manual follow-up on the existing attempt.
 - Events are appended in the same transaction as the change. `kind` is
   `job.added`, `attempt.claimed`, `attempt.click_marked`, `attempt.recorded`,
   `attempt.reclaimed`, `attempt.submit_uncertain`, or
@@ -337,9 +349,13 @@ Score defaults to zero, score breakdown to an empty object, and status to
 `ready`. Seeds accept `new`, `screened`, `ready`, and `parked`. The snapshot
 is optional and accepts an optional `fetched_at`. Missing first-seen and
 fetched times default to the current time. Snapshot hashes are SHA-256 of UTF-8
-descriptions. `normalizeIdentity` applies NFKC, lowercasing,
-and whitespace normalization. The fingerprint is the JSON-encoded pair
-`[company_norm, title_norm]`.
+descriptions. `normalizeIdentity` applies NFKC, lowercasing, and whitespace
+normalization. Company normalization also treats punctuation as separators
+and removes recognized trailing legal suffixes such as Inc, Ltd, GmbH,
+B.V., SAS, and LLC. The fingerprint is the JSON-encoded pair
+`[company_norm, title_norm]`. Companies that normalize to the same key share
+the company cap and the upgrade merges their existing counts. Screening
+exclusions and ranking favorites use the same normalized company keys.
 
 ### Status and reason values
 
@@ -392,9 +408,12 @@ entry. Variant selection preserves canonical section and entry order.
 
 The command returns `builds: Array<{ variant: string; path: string; sha256: string }>`.
 PDFs are saved under `cv/` with their SHA-256 in the filename. Build the
-`suggested_cv_variant` returned by `next`, then pass the actual variant and
-attached file to `record --cv-variant` and `--cv-path`. `record` hashes the file
-independently when finalizing the attempt. An unknown variant returns
+`suggested_cv_variant` returned by `next`, then pass the actual variant to
+`record --cv-variant`. With a verified `form attach`, `record` uses the stored
+source path and attachment hash, and `--cv-path` can be omitted. If the source
+has changed or is unreadable, `record` returns a warning with the original
+attachment hash. For manual uploads without attachment metadata, `--cv-path`
+records a hash of the file at record time. An unknown variant returns
 `NOT_FOUND`, and malformed YAML or references return `INVALID_CONFIG`.
 
 ## CLI output and errors
@@ -548,8 +567,8 @@ preferences. Use `jaf jobs add` with a `ready` seed to supply a manually
 scored job.
 
 `queue` previews up to 20 jobs by default. It uses the same eligibility
-checks as the next claim, including caps, active or submitted duplicates,
-ATS holds, and STOP. It orders jobs by score descending, first-seen time
+checks as the next claim, including caps, duplicate guards, ATS holds, and
+STOP. It orders jobs by score descending, first-seen time
 ascending, then job ID. Previewing creates no claims or cap reservations.
 
 ## M4 dedicated browser and application forms
@@ -569,6 +588,15 @@ All `form` subcommands require a tab ID and its exact current HTTP(S) URL.
 They run against the main document. See the
 [form helper guide](../skill/references/forms.md) for the edit format and
 supported controls. Each selector must identify one element.
+
+`form attach --selector <css> --file <path>` associates the attachment with an
+active unmarked attempt whose posting or application URL matches the tab URL,
+ignoring the fragment. Use `--attempt <id>` if more than one active attempt
+matches. Chrome receives a private workspace copy with the original filename.
+A verified attachment stores its SHA-256, its copy path as
+`cv_attachment_path`, and its source path as `cv_path`. The copy stays in
+`cv/.attachments/` for Chrome and the audit record. The attempt can be marked
+or finalized after the attachment operation finishes.
 
 `form submit <attempt>` requires an active unmarked attempt and a tab URL
 that matches its stored posting or application URL, ignoring the fragment.
@@ -597,6 +625,10 @@ It starts agents in the workspace, supplies an absolute path to the installed
 The CDP URL is the HTTP origin of the dedicated workspace profile. Codex
 uses the configured reasoning effort. Scout uses the same runner with its own
 research permissions.
+On Windows, doctor and the launchers look for native executables and can
+resolve forwarding batch shims to a native executable or an npm-style Node
+entry point. Chrome and Chromium use native browser executables. On macOS,
+both browser bundles are discovered in system and user Applications folders.
 
 | Setting                       | Default | Meaning                                                              |
 | ----------------------------- | ------- | -------------------------------------------------------------------- |

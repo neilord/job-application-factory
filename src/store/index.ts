@@ -5,6 +5,7 @@ import {
   lstatSync,
   openSync,
   rmSync,
+  statSync,
 } from "node:fs";
 import { resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -17,6 +18,11 @@ import {
 } from "../registry/schema.js";
 import { validate } from "../validation.js";
 import { checkDatabase, openDatabase, transaction } from "./database.js";
+import {
+  jobFingerprint,
+  normalizeCompany,
+  normalizeIdentity,
+} from "./identity.js";
 import {
   type AddJobInput,
   type Answer,
@@ -32,7 +38,6 @@ import {
   type JobRanking,
   type JobSnapshot,
   type JsonValue,
-  normalizeIdentity,
   type OutcomeStatus,
   type ReclaimResult,
   type RecordInput,
@@ -48,7 +53,17 @@ import {
 export * from "./types.js";
 
 type JobRow = Omit<Job, "score_breakdown"> & { score_breakdown: string };
-type ActiveAttempt = Attempt & { company_norm: string };
+type AttemptState = Attempt & {
+  needs_rescreen: number;
+  cv_attachment_pending: number;
+};
+
+type ActiveAttempt = AttemptState & { company_norm: string };
+
+interface CvAttachment {
+  path: string;
+  sha256: string;
+}
 
 interface Completion {
   status: OutcomeStatus;
@@ -60,6 +75,22 @@ interface Completion {
   cv_sha256?: string;
   confirmation_url?: string | undefined;
   screenshot_path?: string | undefined;
+  expected_attachment?: string | null;
+}
+
+function publicAttempt({
+  needs_rescreen: _rescreen,
+  cv_attachment_pending: _pending,
+  ...attempt
+}: AttemptState): Attempt {
+  return attempt;
+}
+
+async function hashFile(path: string): Promise<string> {
+  if (!statSync(path).isFile()) throw new Error("Expected a regular CV file.");
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(path)) hash.update(chunk);
+  return hash.digest("hex");
 }
 
 function unwrapJob(row: JobRow): Job {
@@ -87,6 +118,16 @@ function workerCutoff(now: Date, minutes: number): string {
 const managed = "EXISTS (SELECT 1 FROM screens WHERE job_id = jobs.id)";
 const rateLimitReason =
   /(?:\b429\b|\brate[ _-]+limit(?:ed|ing)?\b|\btoo many requests\b)/i;
+const protectsDuplicate = `(
+  a.released_at IS NULL OR a.click_marker_at IS NOT NULL
+  OR a.status IN ('SUBMITTED', 'SUBMIT_UNCERTAIN')
+)`;
+const postClickOutcomes = new Set<OutcomeStatus>([
+  "SUBMITTED",
+  "SUBMIT_UNCERTAIN",
+  "ALREADY",
+  "AWAITING_CODE",
+]);
 const readyJobs = `
   SELECT j.* FROM jobs j
   LEFT JOIN company_caps c ON c.company_norm = j.company_norm
@@ -94,9 +135,12 @@ const readyJobs = `
     AND COALESCE(c.reserved + c.submitted, 0) < ?
     AND NOT EXISTS (SELECT 1 FROM ats_holds h WHERE h.ats = j.ats AND h.until_at > ?)
     AND NOT EXISTS (
+      SELECT 1 FROM attempts a
+      WHERE a.claim_fingerprint = j.fingerprint AND ${protectsDuplicate}
+    )
+    AND NOT EXISTS (
       SELECT 1 FROM jobs other JOIN attempts a ON a.job_id = other.id
-      WHERE other.fingerprint = j.fingerprint
-        AND (a.released_at IS NULL OR a.status IN ('SUBMITTED', 'SUBMIT_UNCERTAIN'))
+      WHERE other.fingerprint = j.fingerprint AND ${protectsDuplicate}
     )
   ORDER BY j.score DESC, j.first_seen_at ASC, j.id ASC
   LIMIT ?
@@ -128,9 +172,9 @@ export class Store {
 
   addJob(input: AddJobInput): { job: Job; snapshot: JobSnapshot | null } {
     const { board, job, snapshot } = validate(addJobSchema, input, "job");
-    const company = normalizeIdentity(board.company);
+    const company = normalizeCompany(board.company);
     const title = normalizeIdentity(job.title);
-    const fingerprint = JSON.stringify([company, title]);
+    const fingerprint = jobFingerprint(company, title);
     const now = new Date().toISOString();
 
     return transaction(this.db, () => {
@@ -144,7 +188,7 @@ export class Store {
       const savedBoard = this.db
         .prepare("SELECT id, company FROM boards WHERE ats = ? AND slug = ?")
         .get(board.ats, board.slug) as { id: number; company: string };
-      if (normalizeIdentity(savedBoard.company) !== company) {
+      if (normalizeCompany(savedBoard.company) !== company) {
         throw new JafError(
           "CONFLICT",
           "Board already belongs to a different company.",
@@ -228,8 +272,7 @@ export class Store {
       const now = new Date().toISOString();
       if (previous) {
         if (
-          normalizeIdentity(previous.company) !==
-          normalizeIdentity(board.company)
+          normalizeCompany(previous.company) !== normalizeCompany(board.company)
         ) {
           throw new JafError(
             "CONFLICT",
@@ -291,7 +334,7 @@ export class Store {
           board.last_fetched_at ? Date.parse(board.last_fetched_at) + 1 : 0,
         ),
       ).toISOString();
-      const company = normalizeIdentity(board.company);
+      const company = normalizeCompany(board.company);
       const find = this.db.prepare(
         "SELECT * FROM jobs WHERE ats = ? AND ats_job_id = ?",
       );
@@ -309,6 +352,12 @@ export class Store {
         UPDATE jobs SET status = 'new', score = 0, score_breakdown = '{}'
         WHERE id = ? AND status IN ('screened', 'ready', 'parked') AND ${managed}
       `);
+      const invalidateDeferred = this.db.prepare(`
+        UPDATE attempts SET needs_rescreen = 1
+        WHERE id = (SELECT MAX(id) FROM attempts WHERE job_id = ?)
+          AND (released_at IS NULL OR (status = 'AWAITING_CODE' AND click_marker_at IS NULL))
+          AND EXISTS (SELECT 1 FROM screens WHERE job_id = attempts.job_id)
+      `);
       const track = this.db.prepare(
         "INSERT OR IGNORE INTO board_postings (board_id, job_id) VALUES (?, ?)",
       );
@@ -323,7 +372,7 @@ export class Store {
         const fields = [
           job.title,
           title,
-          JSON.stringify([company, title]),
+          jobFingerprint(company, title),
           job.url,
           job.apply_url,
           job.location,
@@ -369,8 +418,10 @@ export class Store {
             existing.work_mode !== job.work_mode ||
             existing.posted_at !== job.posted_at ||
             existing.closed_at !== null)
-        )
+        ) {
           invalidate.run(id);
+          invalidateDeferred.run(id);
+        }
       }
 
       const missing = this.db
@@ -451,7 +502,7 @@ export class Store {
     const row = this.db
       .prepare("SELECT * FROM attempts WHERE id = ?")
       .get(attemptId);
-    return (row as Attempt | undefined) ?? null;
+    return row ? publicAttempt(row as unknown as AttemptState) : null;
   }
 
   getAnswers(attemptId: number): Answer[] {
@@ -602,10 +653,10 @@ export class Store {
       const token = randomUUID();
       const inserted = this.db
         .prepare(`
-        INSERT INTO attempts (job_id, worker, claim_token, claimed_at, snapshot_id)
-        VALUES (?, ?, ?, ?, ?)
+        INSERT INTO attempts (job_id, worker, claim_token, claimed_at, snapshot_id, claim_fingerprint)
+        VALUES (?, ?, ?, ?, ?, ?)
       `)
-        .run(row.id, worker, token, now, snapshot?.id ?? null);
+        .run(row.id, worker, token, now, snapshot?.id ?? null, row.fingerprint);
       const attemptId = Number(inserted.lastInsertRowid);
       this.db
         .prepare("UPDATE jobs SET status = 'claimed' WHERE id = ?")
@@ -629,8 +680,8 @@ export class Store {
 
   markClick(attemptId: number, formUrl?: string): Attempt {
     return transaction(this.db, () => {
-      const { company_norm: _, ...attempt } =
-        this.requireActiveAttempt(attemptId);
+      const attempt = this.requireActiveAttempt(attemptId);
+      this.requireNoPendingAttachment(attempt);
       if (attempt.click_marker_at !== null) {
         throw new JafError(
           "CONFLICT",
@@ -638,50 +689,107 @@ export class Store {
         );
       }
       this.requireRunning();
-      if (formUrl !== undefined) {
-        const current = withoutFragment(formUrl);
-        const job = this.getJob(attempt.job_id);
-        if (
-          !current ||
-          !job ||
-          ![job.url, job.apply_url].some(
-            (candidate) => withoutFragment(candidate) === current,
-          )
-        )
-          throw new JafError(
-            "CONFLICT",
-            "The tab URL must match the claimed posting or application URL.",
-          );
-      }
+      if (formUrl !== undefined) this.requireFormUrl(attempt, formUrl);
       const now = new Date().toISOString();
-      this.db
-        .prepare("UPDATE attempts SET click_marker_at = ? WHERE id = ?")
-        .run(now, attemptId);
+      const updated = this.db
+        .prepare(
+          "UPDATE attempts SET click_marker_at = ? WHERE id = ? RETURNING *",
+        )
+        .get(now, attemptId) as unknown as AttemptState;
       this.event(now, attempt.worker, "attempt.click_marked", attemptId, {
         job_id: attempt.job_id,
       });
-      return { ...attempt, click_marker_at: now };
+      return publicAttempt(updated);
     });
   }
 
-  async record(attemptId: number, input: RecordInput): Promise<Attempt> {
+  async attachCv<T extends { attachment: CvAttachment | null }>(
+    formUrl: string,
+    path: string,
+    attach: (source: string) => Promise<T>,
+    attemptId?: number,
+  ): Promise<T & { attempt_id: number }> {
+    const file = resolve(path);
+    const id = transaction(this.db, () => {
+      const id = attemptId ?? this.findFormAttempt(formUrl);
+      const attempt = this.requireActiveAttempt(id);
+      this.requireNoPendingAttachment(attempt);
+      if (attempt.click_marker_at !== null)
+        throw new JafError(
+          "CONFLICT",
+          "Submit was already marked for this attempt.",
+        );
+      this.requireFormUrl(attempt, formUrl);
+      this.db
+        .prepare("UPDATE attempts SET cv_attachment_pending = 1 WHERE id = ?")
+        .run(id);
+      return id;
+    });
+
+    const finish = this.db.prepare(`
+      UPDATE attempts SET cv_attachment_pending = 0, cv_path = ?, cv_sha256 = ?, cv_attachment_path = ?
+      WHERE id = ? AND released_at IS NULL
+    `);
+    let result: T;
+    try {
+      result = await attach(file);
+    } catch (error) {
+      finish.run(null, null, null, id);
+      throw error;
+    }
+    const { attachment } = result;
+    const { changes } = finish.run(
+      attachment ? file : null,
+      attachment?.sha256 ?? null,
+      attachment?.path ?? null,
+      id,
+    );
+    if (changes !== 1)
+      throw new JafError(
+        "CONFLICT",
+        "The attempt was released during CV attachment.",
+      );
+    return { ...result, attempt_id: id };
+  }
+
+  async record(
+    attemptId: number,
+    input: RecordInput,
+  ): Promise<Attempt & { warnings?: string[] }> {
     const data = validate(recordSchema, input, "application record");
+    const current = this.requireActiveAttempt(attemptId);
+    this.requireRecordable(current, data.status);
     const cvPath =
       data.cv_path === undefined ? undefined : resolve(data.cv_path);
-    const screenshotPath =
-      data.screenshot_path === undefined
-        ? undefined
-        : resolve(data.screenshot_path);
     const completion: Completion = {
       ...data,
       cv_path: cvPath,
-      screenshot_path: screenshotPath,
+      screenshot_path:
+        data.screenshot_path === undefined
+          ? undefined
+          : resolve(data.screenshot_path),
+      expected_attachment: current.cv_attachment_path,
     };
+    if (current.cv_attachment_path !== null && current.cv_path !== null) {
+      if (cvPath !== undefined && cvPath !== current.cv_path)
+        throw new JafError(
+          "CONFLICT",
+          "Use the CV path recorded at attachment or omit --cv-path.",
+        );
+      const currentHash = await hashFile(current.cv_path).catch(() => null);
+      const attempt = this.complete(attemptId, completion);
+      return currentHash === current.cv_sha256
+        ? attempt
+        : {
+            ...attempt,
+            warnings: [
+              "The source CV changed or could not be read. The attachment hash was preserved.",
+            ],
+          };
+    }
     if (cvPath !== undefined) {
       try {
-        const hash = createHash("sha256");
-        for await (const chunk of createReadStream(cvPath)) hash.update(chunk);
-        completion.cv_sha256 = hash.digest("hex");
+        completion.cv_sha256 = await hashFile(cvPath);
       } catch (error) {
         throw new JafError("INVALID_INPUT", "Unable to hash CV file.", {
           path: cvPath,
@@ -723,10 +831,11 @@ export class Store {
       `)
         .all(cutoff) as unknown as ActiveAttempt[];
       const update = this.db.prepare(
-        "UPDATE attempts SET released_at = ?, status = ? WHERE id = ?",
+        "UPDATE attempts SET released_at = ?, status = ?, cv_attachment_pending = 0 WHERE id = ?",
       );
       const job = this.db.prepare(`
-        UPDATE jobs SET status = CASE WHEN ? THEN 'done' WHEN ${managed} THEN 'new' ELSE 'ready' END
+        UPDATE jobs SET status = ?, score = CASE WHEN ? THEN 0 ELSE score END,
+          score_breakdown = CASE WHEN ? THEN '{}' ELSE score_breakdown END
         WHERE id = ?
       `);
       const result: ReclaimResult = { requeued: [], uncertain: [] };
@@ -734,7 +843,13 @@ export class Store {
       for (const attempt of stale) {
         const marked = attempt.click_marker_at !== null;
         update.run(at, marked ? "SUBMIT_UNCERTAIN" : null, attempt.id);
-        job.run(Number(marked), attempt.job_id);
+        const rescreen = marked ? 0 : attempt.needs_rescreen;
+        job.run(
+          marked ? "done" : rescreen ? "new" : "ready",
+          rescreen,
+          rescreen,
+          attempt.job_id,
+        );
         this.releaseCap(attempt.company_norm, false);
         this.event(
           at,
@@ -799,18 +914,29 @@ export class Store {
     return transaction(this.db, () => {
       const attempts = this.db
         .prepare(`
-        SELECT a.id, a.job_id FROM attempts a JOIN jobs j ON j.id = a.job_id
+        SELECT a.id, a.job_id, a.needs_rescreen FROM attempts a JOIN jobs j ON j.id = a.job_id
         WHERE a.status = 'AWAITING_CODE' AND a.released_at <= ?
           AND a.click_marker_at IS NULL AND j.status = 'done' AND j.closed_at IS NULL
           AND NOT EXISTS (SELECT 1 FROM attempts newer WHERE newer.job_id = j.id AND newer.id > a.id)
         ORDER BY a.id
       `)
-        .all(cutoff) as { id: number; job_id: number }[];
-      const ready = this.db.prepare(
-        "UPDATE jobs SET status = 'ready' WHERE id = ?",
-      );
-      for (const { id, job_id } of attempts) {
-        ready.run(job_id);
+        .all(cutoff) as {
+        id: number;
+        job_id: number;
+        needs_rescreen: number;
+      }[];
+      const ready = this.db.prepare(`
+        UPDATE jobs SET status = ?, score = CASE WHEN ? THEN 0 ELSE score END,
+          score_breakdown = CASE WHEN ? THEN '{}' ELSE score_breakdown END
+        WHERE id = ?
+      `);
+      for (const { id, job_id, needs_rescreen } of attempts) {
+        ready.run(
+          needs_rescreen ? "new" : "ready",
+          needs_rescreen,
+          needs_rescreen,
+          job_id,
+        );
         this.event(
           now.toISOString(),
           "supervisor",
@@ -850,6 +976,15 @@ export class Store {
   private complete(attemptId: number, data: Completion): Attempt {
     return transaction(this.db, () => {
       const attempt = this.requireActiveAttempt(attemptId);
+      this.requireRecordable(attempt, data.status);
+      if (
+        data.expected_attachment !== undefined &&
+        attempt.cv_attachment_path !== data.expected_attachment
+      )
+        throw new JafError(
+          "CONFLICT",
+          "The CV attachment changed during recording. Run jaf record again.",
+        );
       const at = new Date().toISOString();
       const submitted = data.status === "SUBMITTED";
       const updated = this.db
@@ -865,14 +1000,14 @@ export class Store {
           data.status,
           data.reason ?? null,
           data.cv_variant ?? null,
-          data.cv_path ?? null,
-          data.cv_sha256 ?? null,
+          data.cv_path ?? attempt.cv_path,
+          data.cv_sha256 ?? attempt.cv_sha256,
           data.evidence,
           data.confirmation_url ?? null,
           data.screenshot_path ?? null,
           submitted ? at : null,
           attemptId,
-        ) as unknown as Attempt;
+        ) as unknown as AttemptState;
 
       if (data.answers?.length) {
         const insert = this.db.prepare(`
@@ -897,7 +1032,7 @@ export class Store {
         status: data.status,
         reason: data.reason ?? null,
       });
-      return updated;
+      return publicAttempt(updated);
     });
   }
 
@@ -935,6 +1070,67 @@ export class Store {
     if (row.released_at !== null)
       throw new JafError("CONFLICT", "Attempt has already been released.");
     return row;
+  }
+
+  private findFormAttempt(formUrl: string): number {
+    const current = withoutFragment(formUrl);
+    const rows = this.db
+      .prepare(`
+      SELECT a.id, j.url, j.apply_url FROM attempts a JOIN jobs j ON j.id = a.job_id
+      WHERE a.released_at IS NULL AND a.click_marker_at IS NULL
+    `)
+      .all() as { id: number; url: string; apply_url: string | null }[];
+    const matches = rows.filter(
+      ({ url, apply_url }) =>
+        current &&
+        [url, apply_url].some(
+          (candidate) => withoutFragment(candidate) === current,
+        ),
+    );
+    const [match] = matches;
+    if (!match || matches.length !== 1)
+      throw new JafError(
+        "CONFLICT",
+        "Expected one active attempt matching the tab URL. Use jaf form attach --attempt <id> to disambiguate.",
+      );
+    return match.id;
+  }
+
+  private requireFormUrl(attempt: Attempt, formUrl: string): void {
+    const current = withoutFragment(formUrl);
+    const job = this.getJob(attempt.job_id);
+    if (
+      !current ||
+      !job ||
+      ![job.url, job.apply_url].some(
+        (candidate) => withoutFragment(candidate) === current,
+      )
+    )
+      throw new JafError(
+        "CONFLICT",
+        "The tab URL must match the claimed posting or application URL.",
+      );
+  }
+
+  private requireNoPendingAttachment(attempt: AttemptState): void {
+    if (attempt.cv_attachment_pending)
+      throw new JafError(
+        "CONFLICT",
+        "A CV attachment is in progress for this attempt.",
+      );
+  }
+
+  private requireRecordable(
+    attempt: AttemptState,
+    status: OutcomeStatus,
+  ): void {
+    if (attempt.click_marker_at !== null && !postClickOutcomes.has(status)) {
+      throw new JafError(
+        "CONFLICT",
+        "Submit was already marked. Inspect the application and record SUBMIT_UNCERTAIN if the outcome is unclear.",
+      );
+    }
+    this.requireNoPendingAttachment(attempt);
   }
 
   private releaseCap(company: string, submitted: boolean): void {

@@ -1,7 +1,7 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { findAgentCli, resolveNodeShim, runAgent } from "../src/agents/run.js";
+import { findAgentCli, runAgent } from "../src/agents/run.js";
 import { fakeAgents } from "./fake-agent.js";
 import { temporaryWorkspace } from "./workspace.js";
 
@@ -109,17 +109,4 @@ it("kills an active process on abort and does not launch an already aborted run"
     run.kill();
     await run.done;
   }
-});
-
-it("resolves a relative npm shim target as a direct Node script", () => {
-  const directory = join(temp.workspace.root, "with spaces");
-  expect(
-    resolveNodeShim(
-      join(directory, "codex.cmd"),
-      '@ECHO off\r\nendLocal & "%_prog%" "%dp0%\\node_modules\\example\\cli.js" %*\r\n',
-    ),
-  ).toBe(join(directory, "node_modules", "example", "cli.js"));
-  expect(
-    resolveNodeShim(join(directory, "codex.cmd"), "echo unknown"),
-  ).toBeNull();
 });

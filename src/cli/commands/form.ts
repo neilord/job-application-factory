@@ -56,7 +56,7 @@ function formTarget(values: {
 export const command: CommandDefinition = {
   summary: "Inspect and fill application forms in the dedicated Chrome.",
   usage:
-    "jaf form inspect | fill/check --fields <json-file> | attach --selector <css> --file <path> | submit <attempt> --selector <css> [--fields <json-file>] (all require --tab <id> --url <url>) [--json]",
+    "jaf form inspect | fill/check --fields <json-file> | attach [--attempt <id>] --selector <css> --file <path> | submit <attempt> --selector <css> [--fields <json-file>] (all require --tab <id> --url <url>) [--json]",
   async run([subcommand, ...args], { workspace, withStore }) {
     if (subcommand === "inspect") {
       const { values } = parseOptions(args, target);
@@ -77,13 +77,22 @@ export const command: CommandDefinition = {
         ...target,
         ...selector,
         file: { type: "string" },
+        attempt: { type: "string" },
       });
-      return attachFile(
-        workspace,
-        ...formTarget(values),
-        required(values.selector, "selector"),
-        required(values.file, "file"),
-      );
+      const [tab, url] = formTarget(values);
+      const control = required(values.selector, "selector");
+      const file = required(values.file, "file");
+      const number =
+        values.attempt === undefined ? undefined : attemptId(values.attempt);
+      return withStore(async (store) => {
+        const { attachment, ...result } = await store.attachCv(
+          url,
+          file,
+          (source) => attachFile(workspace, tab, url, control, source),
+          number,
+        );
+        return { ...result, sha256: attachment?.sha256 ?? null };
+      });
     }
     if (subcommand === "submit") {
       const {

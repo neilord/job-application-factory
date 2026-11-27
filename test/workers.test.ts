@@ -84,6 +84,10 @@ it("re-queues only eligible pre-click code attempts and preserves the old outcom
   const marked = claim();
   store.markClick(marked);
   await store.record(marked, input);
+  store.addJob(
+    seed("marked-copy", { ats: "lever", title: "Catalog Engineer" }),
+  );
+  expect(store.previewQueue(caps, 5).jobs).toEqual([]);
 
   vi.setSystemTime(new Date("2026-01-01T00:29Z"));
   expect(store.requeueAwaitingCode(30)).toEqual([]);
@@ -92,6 +96,9 @@ it("re-queues only eligible pre-click code attempts and preserves the old outcom
   expect(store.getAttempt(attempt)?.status).toBe("AWAITING_CODE");
   expect(store.getJob(job.id)?.status).toBe("ready");
   expect(store.getJob(markedJob.id)?.status).toBe("done");
+  expect(store.previewQueue(caps, 5).jobs.map(({ id }) => id)).toEqual([
+    job.id,
+  ]);
   expect(store.requeueAwaitingCode(30)).toEqual([]);
 
   const retry = claim();

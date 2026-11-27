@@ -43,9 +43,9 @@ export const command: CommandDefinition = {
       },
       "application record",
     );
-    const attempt = await withStore((store) =>
+    const { warnings, ...attempt } = await withStore((store) =>
       store.record(attemptNumber, data),
     );
-    return { attempt };
+    return { attempt, ...(warnings ? { warnings } : {}) };
   },
 };

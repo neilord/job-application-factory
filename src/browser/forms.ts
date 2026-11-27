@@ -131,22 +131,44 @@ export async function attachFile(
   selector: string,
   path: string,
 ) {
+  const { createHash } = await import("node:crypto");
+  const { createReadStream } = await import("node:fs");
+  const { copyFile, mkdir, mkdtemp, rm } = await import("node:fs/promises");
+  const { join } = await import("node:path");
   const file = resolve(path);
   const info = await stat(file).catch(() => null);
   if (!info?.isFile())
     throw new JafError("INVALID_INPUT", "Expected an existing file to attach.");
-  return withForm(workspace, tab, url, async (evaluate, setFiles) => {
-    const { objectId } = await evaluate({ kind: "file", selector });
-    if (!objectId)
-      throw new JafError("BROWSER", "Chrome did not return the file input.");
-    await setFiles(objectId, [file]);
-    const { files } = (await evaluate({ kind: "filename", selector }))
-      .value as { files: string[] };
-    return {
-      files,
-      verified: files.length === 1 && files[0] === basename(file),
-    };
-  });
+
+  // Chrome can read the file when the form submits, after this command exits.
+  // Keep a private copy with the original filename and give Chrome that path.
+  const directory = join(workspace.cv, ".attachments");
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const snapshot = await mkdtemp(join(directory, "cv-"));
+  const staged = join(snapshot, basename(file));
+  let verified = false;
+  try {
+    await copyFile(file, staged);
+    const hash = createHash("sha256");
+    for await (const chunk of createReadStream(staged)) hash.update(chunk);
+    const sha256 = hash.digest("hex");
+    return await withForm(workspace, tab, url, async (evaluate, setFiles) => {
+      const { objectId } = await evaluate({ kind: "file", selector });
+      if (!objectId)
+        throw new JafError("BROWSER", "Chrome did not return the file input.");
+      await setFiles(objectId, [staged]);
+      const { files } = (await evaluate({ kind: "filename", selector }))
+        .value as { files: string[] };
+      verified = files.length === 1 && files[0] === basename(file);
+      return {
+        files,
+        verified,
+        attachment: verified ? { path: staged, sha256 } : null,
+      };
+    });
+  } finally {
+    if (!verified) await rm(snapshot, { recursive: true, force: true });
+  }
 }
 
 export async function submitForm(

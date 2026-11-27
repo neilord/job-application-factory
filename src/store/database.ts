@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { JafError } from "../errors.js";
+import { jobFingerprint, normalizeCompany } from "./identity.js";
 
 const migrations = new URL("../../migrations/", import.meta.url);
 const busyTimeout = 5000;
@@ -83,6 +84,14 @@ export function openDatabase(path: string, create: boolean): DatabaseSync {
             "Workspace schema is newer than this jaf build.",
           );
         }
+        db.function("normalize_company", { deterministic: true }, (value) =>
+          normalizeCompany(String(value)),
+        );
+        db.function(
+          "job_fingerprint",
+          { deterministic: true },
+          (company, title) => jobFingerprint(String(company), String(title)),
+        );
         for (const [index, file] of files.slice(version).entries()) {
           db.exec(readFileSync(new URL(file, migrations), "utf8"));
           db.exec(`PRAGMA user_version = ${version + index + 1}`);

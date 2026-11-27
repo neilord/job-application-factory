@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+export { normalizeIdentity } from "./identity.js";
+
 export const jobStatuses = [
   "new",
   "screened",
@@ -39,10 +41,6 @@ export type RecordStatus = (typeof recordStatuses)[number];
 export type OutcomeStatus = (typeof outcomeStatuses)[number];
 export type SkipReason = (typeof skipReasons)[number];
 export type JsonValue = z.output<ReturnType<typeof z.json>>;
-
-export function normalizeIdentity(value: string): string {
-  return value.normalize("NFKC").trim().toLowerCase().replace(/\s+/gu, " ");
-}
 
 const text = z.string().trim().min(1);
 export const httpUrl = z.url({ protocol: /^https?$/ });
@@ -142,6 +140,7 @@ export interface Attempt {
   job_id: number;
   worker: string;
   claim_token: string;
+  claim_fingerprint: string;
   claimed_at: string;
   released_at: string | null;
   status: OutcomeStatus | null;
@@ -150,6 +149,7 @@ export interface Attempt {
   cv_variant: string | null;
   cv_path: string | null;
   cv_sha256: string | null;
+  cv_attachment_path: string | null;
   confirmation_text: string | null;
   confirmation_url: string | null;
   screenshot_path: string | null;

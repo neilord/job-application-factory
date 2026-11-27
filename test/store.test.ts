@@ -54,7 +54,7 @@ describe("Store", () => {
   }
 
   it("opens a WAL database with the complete migration", () => {
-    expect(Store.check(temp.workspace)).toEqual({ schema_version: 3 });
+    expect(Store.check(temp.workspace)).toEqual({ schema_version: 4 });
     expect(
       inspect((db) => db.prepare("PRAGMA journal_mode").get()),
     ).toMatchObject({ journal_mode: "wal" });
@@ -152,6 +152,74 @@ describe("Store", () => {
     expect(store.claimNext({ worker, caps: openCap })).toBeNull();
     await store.record(first.attempt_id, submitted);
     expect(store.claimNext({ worker, caps: openCap })).toBeNull();
+  });
+
+  it.each(["BLOCKED", "MANUAL", "DRAFTED", "NEEDS_USER"] as const)(
+    "refuses %s after a click marker and retains the duplicate guard",
+    async (status) => {
+      store.addJob(seed("marked", { score: 2 }));
+      store.addJob(seed("copy", { ats: "lever" }));
+      const { attempt_id } = claim();
+      store.markClick(attempt_id);
+
+      await expect(
+        store.record(attempt_id, { ...submitted, status }),
+      ).rejects.toMatchObject({
+        code: "CONFLICT",
+        message: expect.stringContaining("SUBMIT_UNCERTAIN"),
+      });
+      expect(store.getAttempt(attempt_id)?.released_at).toBeNull();
+      expect(store.claimNext({ worker, caps: { per_company: 3 } })).toBeNull();
+      await store.record(attempt_id, {
+        ...submitted,
+        status: "SUBMIT_UNCERTAIN",
+      });
+      expect(store.claimNext({ worker, caps: { per_company: 3 } })).toBeNull();
+    },
+  );
+
+  it("refuses to skip a marked attempt and treats post-click ALREADY as deduplicating", async () => {
+    store.addJob(seed("marked", { score: 2 }));
+    store.addJob(seed("copy", { ats: "lever" }));
+    const { attempt_id } = claim();
+    store.markClick(attempt_id);
+
+    expect(() =>
+      store.skip(attempt_id, { reason: "FIT", note: "Test note" }),
+    ).toThrow(
+      expect.objectContaining({
+        code: "CONFLICT",
+        message: expect.stringContaining("SUBMIT_UNCERTAIN"),
+      }),
+    );
+    await store.record(attempt_id, { ...submitted, status: "ALREADY" });
+    expect(store.claimNext({ worker, caps: { per_company: 3 } })).toBeNull();
+  });
+
+  it.each([
+    "Inc.",
+    "Ltd",
+    "GmbH",
+    "B.V.",
+    "SAS",
+    "L.L.C.",
+    "Corp.",
+    "plc",
+    "AB",
+    "AG",
+    "Oy",
+    "SA",
+    "SRL",
+  ])("deduplicates a company alias ending in %s", (suffix) => {
+    const first = store.addJob(
+      seed("original", { company: "Example-Labs", score: 2 }),
+    ).job;
+    const alias = store.addJob(
+      seed("copy", { ats: "lever", company: `Example Labs, ${suffix}` }),
+    ).job;
+    expect(alias.company_norm).toBe(first.company_norm);
+    claim();
+    expect(store.claimNext({ worker, caps: { per_company: 3 } })).toBeNull();
   });
 
   it("rolls back the job state, reservation, and attempt if appending the claim event fails", () => {
@@ -261,6 +329,41 @@ describe("Store", () => {
       "attempt.click_marked",
       "attempt.recorded",
     ]);
+  });
+
+  it("serializes CV attachment with marking and uses its hash without --cv-path", async () => {
+    const { job } = store.addJob(seed("one"));
+    const { attempt_id } = claim();
+    const original = join(temp.workspace.root, "cv.pdf");
+    writeFileSync(original, "Original CV contents");
+    const attachment = {
+      path: join(temp.workspace.root, "attachment.pdf"),
+      sha256: createHash("sha256").update("Original CV contents").digest("hex"),
+    };
+    const upload = Promise.withResolvers<{ attachment: typeof attachment }>();
+    const attaching = store.attachCv(
+      job.url,
+      original,
+      () => upload.promise,
+      attempt_id,
+    );
+
+    expect(() => store.markClick(attempt_id)).toThrow(
+      "attachment is in progress",
+    );
+    await expect(store.record(attempt_id, submitted)).rejects.toThrow(
+      "attachment is in progress",
+    );
+    upload.resolve({ attachment });
+    await attaching;
+    writeFileSync(original, "Replacement CV contents");
+    store.markClick(attempt_id);
+    expect(await store.record(attempt_id, submitted)).toMatchObject({
+      cv_path: original,
+      cv_sha256: attachment.sha256,
+      cv_attachment_path: attachment.path,
+      warnings: [expect.stringContaining("source CV changed")],
+    });
   });
 
   it("leaves the claim active after a CV read error and releases its cap on skip", async () => {

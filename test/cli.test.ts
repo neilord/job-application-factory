@@ -364,6 +364,40 @@ describe("compiled jaf CLI", () => {
     }
   }, 20_000);
 
+  it("preserves configured company exclusions and favorites after alias normalization", () => {
+    run(["init"]);
+    const preferences = readFileSync(temp.workspace.preferences, "utf8")
+      .replace("companies: []", 'companies: ["Example Labs, Inc."]')
+      .replace("favorites: []", 'favorites: ["Other Example Ltd."]')
+      .replace("  freshness: 1", "  freshness: 1\n  favorite: 5");
+    writeFileSync(temp.workspace.preferences, preferences);
+    const store = Store.open(temp.workspace);
+    try {
+      const excluded = seed("excluded", { company: "Example Labs, Inc." });
+      const favorite = seed("favorite", { company: "Other Example Ltd." });
+      excluded.job.status = "new";
+      favorite.job.status = "new";
+      const { job } = store.addJob(excluded);
+      store.addJob(favorite);
+      const screened = run(["screen"]);
+      run(["rank"]);
+      expect({
+        screened,
+        queue: run(["queue"]),
+      }).toMatchObject({
+        screened: {
+          screened: 1,
+          parked: [{ job_id: job.id, findings: [{ gate: "companies" }] }],
+        },
+        queue: {
+          jobs: [{ ats_job_id: "favorite", score_breakdown: { favorite: 5 } }],
+        },
+      });
+    } finally {
+      store.close();
+    }
+  }, 20_000);
+
   it("reports errors and preserves the STOP marker and edited configuration across init", () => {
     expect(run(["stats"], 1)).toMatchObject({
       ok: false,
@@ -451,7 +485,7 @@ describe("compiled jaf CLI", () => {
       true,
       true,
     ]);
-    expect(Store.check(temp.workspace)).toEqual({ schema_version: 3 });
+    expect(Store.check(temp.workspace)).toEqual({ schema_version: 4 });
   }, 20_000);
 
   it("allows only one of two independent processes racing to claim a job", async () => {

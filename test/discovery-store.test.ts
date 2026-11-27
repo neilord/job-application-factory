@@ -93,6 +93,77 @@ describe("discovery storage", () => {
     });
   });
 
+  it("blocks both the original and refreshed titles while claimed and after submission", async () => {
+    const board = register(spec);
+    const original = store.addJob(
+      seed(posting.ats_job_id, { title: posting.title, score: 9 }),
+    ).job;
+    const renamed = "Library Engineer";
+    store.addJob(seed("old-title", { ats: "lever", title: posting.title }));
+    store.addJob(seed("new-title", { ats: "lever", title: renamed }));
+    const options = { worker: "w1", caps: { per_company: 5 } };
+    const claim = store.claimNext(options);
+    if (!claim) throw new Error("Expected a claim");
+    expect(claim.job.id).toBe(original.id);
+
+    store.refreshBoard(board, [{ ...posting, title: renamed }], src);
+    expect(store.getJob(original.id)?.fingerprint).not.toBe(
+      original.fingerprint,
+    );
+    expect(store.previewQueue(options.caps, 5).jobs).toEqual([]);
+    expect(store.claimNext(options)).toBeNull();
+
+    await store.record(claim.attempt_id, {
+      status: "SUBMITTED",
+      evidence: "Application received",
+      answers: [],
+    });
+    expect(store.claimNext(options)).toBeNull();
+  });
+
+  it.each([false, true])(
+    "restores the appropriate state when a screened claim is reclaimed (posting changed: %s)",
+    (changed) => {
+      const board = register(spec);
+      store.refreshBoard(board, [posting], src);
+      store.screenJobs(() => [
+        { gate: "test", result: "pass", evidence: "Eligible" },
+      ]);
+      store.rankJobs(() => ({ score: 9, score_breakdown: { test: 9 } }));
+      const options = { worker: "w1", caps: { per_company: 3 } };
+      const claim = store.claimNext(options);
+      if (!claim) throw new Error("Expected a claim");
+      const db = new DatabaseSync(temp.workspace.db);
+      try {
+        db.prepare("UPDATE attempts SET claimed_at = ? WHERE id = ?").run(
+          "2000-01-01T00:00:00.000Z",
+          claim.attempt_id,
+        );
+      } finally {
+        db.close();
+      }
+      if (changed)
+        store.refreshBoard(
+          reload(board),
+          [{ ...posting, location: "Osaka" }],
+          src,
+        );
+      expect(store.reclaimStale(30).requeued).toEqual([claim.attempt_id]);
+      if (changed) {
+        expect(store.getJob(claim.job.id)).toMatchObject({
+          status: "new",
+          score: 0,
+        });
+        expect(store.claimNext(options)).toBeNull();
+      } else {
+        expect(store.claimNext(options)?.job).toMatchObject({
+          id: claim.job.id,
+          score: 9,
+        });
+      }
+    },
+  );
+
   it("rejects stale board refreshes and rolls back an ATS ID assigned to another company", () => {
     const board = register(spec);
     store.refreshBoard(board, [posting], src);
@@ -162,12 +233,78 @@ it("migrates a version-one database with a manually seeded job", () => {
         added_by: "test",
       });
       expect(store.refreshBoard(board, [], src).closed).toBe(0);
-      expect(Store.check(temp.workspace)).toEqual({ schema_version: 3 });
+      expect(Store.check(temp.workspace)).toEqual({ schema_version: 4 });
       expect(store.getJob(1)).toMatchObject({
         status: "ready",
         score: 3,
         closed_at: null,
       });
+    } finally {
+      store.close();
+    }
+  } finally {
+    temp.cleanup();
+  }
+});
+
+it("migrates alias fingerprints, cap reservations and submissions from schema three", async () => {
+  const temp = temporaryWorkspace();
+  try {
+    const db = new DatabaseSync(temp.workspace.db);
+    try {
+      for (const filename of [
+        "001_initial.sql",
+        "002_discovery.sql",
+        "003_workers.sql",
+      ]) {
+        db.exec(
+          readFileSync(
+            new URL(`../migrations/${filename}`, import.meta.url),
+            "utf8",
+          ),
+        );
+      }
+      db.exec(`
+        PRAGMA user_version = 3;
+        INSERT INTO boards (id, ats, slug, company, url, added_by) VALUES
+          (1, 'ashby', 'example', 'Example, Inc.', 'https://example.com/ashby', 'test'),
+          (2, 'lever', 'example', 'Example B.V.', 'https://example.com/lever', 'test'),
+          (3, 'workable', 'example', 'Example', 'https://example.com/workable', 'test');
+        INSERT INTO jobs (id, board_id, ats, ats_job_id, company_norm, title, title_norm,
+            fingerprint, url, first_seen_at, score, score_breakdown, status) VALUES
+          (1, 1, 'ashby', 'catalog', 'example, inc.', 'Catalog', 'catalog',
+            '["example, inc.","catalog"]', 'https://example.com/a', '2026-01-01T00:00:00.000Z', 4, '{}', 'done'),
+          (2, 2, 'lever', 'curator', 'example b.v.', 'Curator', 'curator',
+            '["example b.v.","curator"]', 'https://example.com/b', '2026-01-01T00:00:00.000Z', 3, '{}', 'claimed'),
+          (3, 3, 'workable', 'catalog', 'example', 'Catalog', 'catalog',
+            '["example","catalog"]', 'https://example.com/c', '2026-01-01T00:00:00.000Z', 2, '{}', 'ready'),
+          (4, 3, 'workable', 'researcher', 'example', 'Researcher', 'researcher',
+            '["example","researcher"]', 'https://example.com/d', '2026-01-01T00:00:00.000Z', 1, '{}', 'ready');
+        INSERT INTO attempts (id, job_id, worker, claim_token, claimed_at, released_at, status, submitted_at) VALUES
+          (1, 1, 'test', 'token-1', '2026-01-01T00:00:00.000Z', '2026-01-01T00:01:00.000Z', 'SUBMITTED', '2026-01-01T00:01:00.000Z'),
+          (2, 2, 'test', 'token-2', '2026-01-01T00:00:00.000Z', NULL, NULL, NULL);
+        INSERT INTO company_caps VALUES ('example, inc.', 0, 1), ('example b.v.', 1, 0);
+      `);
+    } finally {
+      db.close();
+    }
+    const store = Store.open(temp.workspace);
+    try {
+      expect(store.getJob(1)?.company_norm).toBe("example");
+      expect(store.getAttempt(1)?.claim_fingerprint).toBe(
+        '["example","catalog"]',
+      );
+      expect(store.getAttempt(2)?.claim_fingerprint).toBe(
+        '["example","curator"]',
+      );
+      const options = { worker: "w1", caps: { per_company: 2 } };
+      expect(store.claimNext(options)).toBeNull();
+      await store.record(2, {
+        status: "BLOCKED",
+        evidence: "Application closed",
+        answers: [],
+      });
+      expect(store.claimNext(options)?.job.id).toBe(4);
     } finally {
       store.close();
     }

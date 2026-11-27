@@ -1,14 +1,7 @@
 import { spawn } from "node:child_process";
-import {
-  accessSync,
-  closeSync,
-  constants,
-  openSync,
-  readFileSync,
-  statSync,
-  writeSync,
-} from "node:fs";
-import { delimiter, dirname, extname, resolve } from "node:path";
+import { closeSync, openSync, writeSync } from "node:fs";
+import { resolve } from "node:path";
+import { resolveExecutable } from "../browser/executable.js";
 import { JafError } from "../errors.js";
 
 export type AgentKind = "codex" | "claude";
@@ -43,54 +36,11 @@ const usageLimits = {
 };
 const outputLimit = 5 * 1024 * 1024;
 
-function onPath(kind: AgentKind, env: NodeJS.ProcessEnv): string | null {
-  const path = windows
-    ? Object.entries(env).find(([key]) => key.toLowerCase() === "path")?.[1]
-    : env.PATH;
-  const extensions = windows ? [".exe", ".com", ".cmd"] : [""];
-  for (const directory of (path ?? "").split(delimiter).filter(Boolean)) {
-    for (const extension of extensions) {
-      const candidate = resolve(
-        directory.replace(/^"(.*)"$/, "$1"),
-        kind + extension,
-      );
-      try {
-        if (!statSync(candidate).isFile()) continue;
-        accessSync(candidate, windows ? constants.F_OK : constants.X_OK);
-        return candidate;
-      } catch {
-        // Continue searching PATH.
-      }
-    }
-  }
-  return null;
-}
-
-export function findAgentCli(kind: AgentKind): string | null {
-  return onPath(kind, process.env);
-}
-
-// npm and pnpm shims pass %* to Node with a script relative to the shim.
-export function resolveNodeShim(shim: string, source: string): string | null {
-  const target = /"%(?:dp0%|~dp0)[\\/]?([^"\r\n]+)"[ \t]+%\*\s*$/im.exec(
-    source,
-  )?.[1];
-  return target ? resolve(dirname(shim), target.replaceAll("\\", "/")) : null;
-}
-
-function invocation(binary: string, args: string[]): [string, string[]] {
-  if (!windows || extname(binary).toLowerCase() !== ".cmd")
-    return [binary, args];
-  const script = resolveNodeShim(binary, readFileSync(binary, "utf8"));
-  if (!script || !statSync(script, { throwIfNoEntry: false })?.isFile()) {
-    throw new JafError(
-      "INVALID_CONFIG",
-      "Unsupported agent .cmd shim. Install a native executable or an npm-compatible Node shim.",
-    );
-  }
-  if ([".exe", ".com"].includes(extname(script).toLowerCase()))
-    return [script, args];
-  return [process.execPath, [script, ...args]];
+export function findAgentCli(
+  kind: AgentKind,
+  env = process.env,
+): string | null {
+  return resolveExecutable([kind], { env })?.path ?? null;
 }
 
 export function runAgent(o: RunAgentOptions): AgentRun {
@@ -104,9 +54,12 @@ export function runAgent(o: RunAgentOptions): AgentRun {
       }
     }
   }
-  const binary = onPath(o.agent, env);
+  const binary = resolveExecutable([o.agent], { env });
   if (!binary)
-    throw new JafError("NOT_FOUND", `Could not find ${o.agent} on PATH.`);
+    throw new JafError(
+      "NOT_FOUND",
+      `Could not find a launchable ${o.agent} on PATH.`,
+    );
   const unattended = o.permission === "unattended";
   const extra = o.extraArgs ?? [];
   const args =
@@ -131,12 +84,11 @@ export function runAgent(o: RunAgentOptions): AgentRun {
           ...extra,
         ];
 
-  const [command, commandArgs] = invocation(binary, args);
   const log =
     o.logFile === undefined ? undefined : openSync(o.logFile, "a", 0o600);
   const child = (() => {
     try {
-      return spawn(command, commandArgs, {
+      return spawn(binary.command, [...binary.args, ...args], {
         cwd: o.cwd,
         env,
         stdio: "pipe",

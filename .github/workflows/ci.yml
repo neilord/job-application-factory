@@ -51,8 +51,18 @@ jobs:
             trap 'rm -f "$patterns"' EXIT
             printf '%s\n' "$JAF_PRIVACY_DENYLIST" | sed '/^[[:space:]]*$/d' > "$patterns"
             status=0
-            git grep -qiE -f "$patterns" || status=$?
+            git grep -qiE -f "$patterns" 2>/dev/null || status=$?
             if [[ "$status" != 1 ]]; then
+              echo "Privacy denylist matched or the scan failed."
+              exit 1
+            fi
+            set +e
+            git log --all --full-history --diff-merges=separate --no-ext-diff --no-textconv \
+              --no-color --format=fuller --text -p 2>/dev/null |
+              grep -aiE -f "$patterns" >/dev/null 2>&1
+            history_status=("${PIPESTATUS[@]}")
+            set -e
+            if [[ "${history_status[0]}" != 0 || "${history_status[1]}" != 1 ]]; then
               echo "Privacy denylist matched or the scan failed."
               exit 1
             fi
