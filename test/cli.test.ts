@@ -5,6 +5,7 @@ import {
   fork,
   spawnSync,
 } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -69,7 +70,7 @@ describe("compiled jaf CLI", () => {
   it("initializes, doctors, seeds, claims, marks, records, and reports stats", () => {
     expect(run(["init"])).toMatchObject({
       ok: true,
-      copied: ["answers.yaml", "preferences.yaml", "profile.yaml"],
+      copied: ["answers.yaml", "cv.yaml", "preferences.yaml", "profile.yaml"],
     });
     expect(run(["init"])).toMatchObject({ ok: true, copied: [] });
     const checks = run(["doctor"], 0, { ...temp.env, PATH: "" }).checks;
@@ -97,6 +98,27 @@ describe("compiled jaf CLI", () => {
       suggested_cv_variant: "engineering",
     });
     const id = String(claim.attempt_id);
+    const cvBuild = run([
+      "cv",
+      "build",
+      "--variant",
+      claim.suggested_cv_variant,
+    ]);
+    const [cv] = cvBuild.builds;
+    const pdf = readFileSync(cv.path);
+    expect(pdf.subarray(0, 5).toString()).toBe("%PDF-");
+    expect(cv).toMatchObject({
+      variant: "engineering",
+      sha256: createHash("sha256").update(pdf).digest("hex"),
+    });
+    expect(run(["cv", "build"]).builds).toEqual([
+      {
+        variant: "default",
+        path: expect.any(String),
+        sha256: expect.any(String),
+      },
+      cv,
+    ]);
     expect(run(["mark-click", id])).toMatchObject({
       attempt: { click_marker_at: expect.any(String) },
     });
@@ -121,12 +143,19 @@ describe("compiled jaf CLI", () => {
         "answers.json",
         "--evidence",
         "Example confirmation",
+        "--cv-variant",
+        cv.variant,
+        "--cv-path",
+        cv.path,
       ]),
     ).toMatchObject({
       ok: true,
       attempt: {
         status: "SUBMITTED",
         confirmation_text: "Example confirmation",
+        cv_variant: cv.variant,
+        cv_path: cv.path,
+        cv_sha256: cv.sha256,
       },
     });
     expect(run(["stats", "--by", "ats"])).toEqual({
@@ -137,6 +166,36 @@ describe("compiled jaf CLI", () => {
     expect(run(["next", "--claim", "--worker", "cli-worker"])).toMatchObject({
       ok: true,
       attempt_id: null,
+    });
+  }, 20_000);
+
+  it("preserves previous CVs across revisions and validates variant selections", () => {
+    run(["init"]);
+    const [original] = run(["cv", "build", "--variant", "engineering"]).builds;
+    const pdf = readFileSync(original.path);
+    const source = join(temp.workspace.root, "cv.yaml");
+    const yaml = readFileSync(source, "utf8");
+    writeFileSync(
+      source,
+      yaml.replace("Software Engineer", "Application Developer"),
+    );
+    const [revised] = run(["cv", "build", "--variant", "engineering"]).builds;
+    expect(revised.path).not.toBe(original.path);
+    expect(readFileSync(original.path)).toEqual(pdf);
+    expect(run(["cv", "build", "--variant", "../missing"], 3)).toMatchObject({
+      ok: false,
+      error: { code: "NOT_FOUND" },
+    });
+    writeFileSync(
+      source,
+      yaml.replace("include: [library-catalog]", "include: [missing]"),
+    );
+    expect(run(["cv", "build"], 2)).toMatchObject({
+      ok: false,
+      error: {
+        code: "INVALID_CONFIG",
+        details: [{ path: "variants.engineering.include.0" }],
+      },
     });
   }, 20_000);
 

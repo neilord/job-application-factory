@@ -35,6 +35,20 @@ Run `node dist/cli/index.js scout --count 10` to find boards that match
 available to claim. The [CLI and Store contracts](docs/CONTRACTS.md) describe
 the gates, ranking signals, and how to claim jobs and record applications.
 
+## Build CV variants
+
+Edit `cv.yaml` with your verified experience. Give each entry a unique ID and
+list the IDs each variant should include. Match each variant name to
+`role_families[].cv_variant` in `preferences.yaml`.
+
+```sh
+node dist/cli/index.js cv build --variant engineering
+```
+
+Omit `--variant` to build every variant, including the full `default` CV. Review
+the PDF at the returned path before using it. When the PDF changes, the build
+writes a new file so past applications can still reference the CV they used.
+
 ## Apply with the dedicated browser
 
 Run `jaf browser start` to launch Chrome with its own profile in the workspace.

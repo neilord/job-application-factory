@@ -22,3 +22,5 @@ jaf record <attempt> --status SUBMITTED --answers <answers.json> \
 ```
 
 The answers file contains an array of objects with `question`, `answer`, and `field_type`. Record the question as displayed and the value the form accepted. Use an empty array for an attempt with no answers. Keep transient edit and answer files in the workspace and remove them after recording.
+
+If the candidate uses CV generation, run `jaf cv build --variant <suggested_cv_variant> --json` before attaching the PDF. Use `default` for the full CV if the candidate has approved it for this role. Review the returned file and keep its path and variant for `jaf record`.

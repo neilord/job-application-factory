@@ -360,6 +360,21 @@ The root handles output and errors. `withStore` manages the connection lifetime.
 Commands can use `parseOptions`, `required`, and `readJson` from
 `src/cli/command.ts`.
 
+## CV generation
+
+`jaf cv build [--variant <name>]` reads the path in
+`profile.yaml` → `canonical_cv_source`, resolving relative paths against the
+workspace. The canonical YAML defines ordered sections of entries and optional
+named variants that select entries by ID. The `default` variant includes every
+entry. Variant selection preserves canonical section and entry order.
+
+The command returns `builds: Array<{ variant: string; path: string; sha256: string }>`.
+PDFs are saved under `cv/` with their SHA-256 in the filename. Build the
+`suggested_cv_variant` returned by `next`, then pass the actual variant and
+attached file to `record --cv-variant` and `--cv-path`. `record` hashes the file
+independently when finalizing the attempt. An unknown variant returns
+`NOT_FOUND`, and malformed YAML or references return `INVALID_CONFIG`.
+
 ## CLI output and errors
 
 All commands accept `--json` and write a single compact JSON object to stdout.

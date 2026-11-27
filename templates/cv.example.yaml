@@ -1,0 +1,19 @@
+headline: Software Developer
+summary: I build tools that make public information easier to find.
+sections:
+  - heading: Projects
+    entries:
+      - id: library-catalog
+        title: Community Library Catalog
+        detail: Independent project
+        highlights:
+          - Built a searchable prototype to help visitors find books.
+      - id: trail-guide
+        title: Neighborhood Trail Guide
+        detail: Volunteer project
+        highlights:
+          - Wrote accessible route descriptions for a community walking group.
+variants:
+  engineering:
+    headline: Software Engineer
+    include: [library-catalog]

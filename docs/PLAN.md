@@ -2,6 +2,8 @@
 
 M0–M3 are implemented locally. The M4 application skill, dedicated browser,
 and form helpers are implemented. The five-application pilot is pending.
+M5 can build named CV variants from canonical YAML and record the PDF's hash
+with an application attempt.
 
 ---
 

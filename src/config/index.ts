@@ -62,6 +62,19 @@ function loadFile<T>(
   }
 }
 
+export function loadYamlConfig<T>(file: string, schema: z.ZodType<T>): T {
+  const issues: ConfigIssue[] = [];
+  const value = loadFile(file, schema, issues);
+  if (value === undefined) {
+    throw new JafError(
+      "INVALID_CONFIG",
+      "Configuration file is invalid.",
+      issues,
+    );
+  }
+  return value;
+}
+
 export function loadConfig(workspace: WorkspacePaths): Config {
   const issues: ConfigIssue[] = [];
   const profile = loadFile(workspace.profile, profileSchema, issues);
