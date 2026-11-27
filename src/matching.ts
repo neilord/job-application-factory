@@ -111,7 +111,10 @@ export function locationCountries(location: string): string[] {
   for (const value of location.split(/\s*[;|/]\s*/u)) {
     const parts = value
       .trim()
-      .replace(/^(remote|hybrid|on[- ]?site)\s+(?:[-–—]|in)\s+/iu, "$1, ")
+      .replace(
+        /^(remote|hybrid|on[- ]?site)\s+(?:(?:[-–—]|in)\s+|(?=\p{L}))/iu,
+        "$1, ",
+      )
       .replace(/\s*\(([^()]*)\)\s*$/u, ", $1")
       .split(/\s*,\s*/u);
     const places = /^(?:remote|hybrid|on[- ]?site)$/iu.test(parts[0] ?? "")
@@ -139,6 +142,7 @@ export function locationCountries(location: string): string[] {
         : places.length > 1 && canadianProvinces.has(tail)
           ? "CA"
           : countryCode(tail)) ??
+      leadingCountry(places.join(", "))?.code ??
       leadingCountry(value)?.code;
     if (code) matches.add(code);
   }

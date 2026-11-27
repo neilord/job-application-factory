@@ -500,6 +500,11 @@ it.each([
   ["Vancouver, BC, CA", ["CA"]],
   ["Remote (CA)", ["CA"]],
   ["Remote - United States", ["US"]],
+  ["Remote Spain", ["ES"]],
+  ["Hybrid Netherlands", ["NL"]],
+  ["Remote Spain or Portugal", ["ES"]],
+  ["Spain Remote", ["ES"]],
+  ["Remote", []],
   ["Germany, Canada", ["DE", "CA"]],
   ["San Francisco, CA; Berlin, Germany", ["US", "DE"]],
 ])("resolves location country scope for %s", (location, expected) => {
