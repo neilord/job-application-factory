@@ -4,7 +4,8 @@
     "includes": ["**", "!**/dist", "!**/coverage", "!**/.jaf", "!docs/PLAN.md"]
   },
   "formatter": {
-    "indentStyle": "space"
+    "indentStyle": "space",
+    "lineEnding": "lf"
   },
   "linter": {
     "rules": {

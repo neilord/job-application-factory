@@ -76,7 +76,8 @@ async function main(raw: string[]): Promise<void> {
   const leadingJson = raw[0] === "--json";
   try {
     while (raw[0] === "--json") raw.shift();
-    const name = raw.shift();
+    const requested = raw.shift();
+    const name = requested === "--version" ? "version" : requested;
     const names = commandNames();
     if (
       name === undefined ||

@@ -94,6 +94,25 @@ export function loadConfig(workspace: WorkspacePaths): Config {
   return { profile, answers, preferences };
 }
 
+export function assertRealProfile(
+  workspace: WorkspacePaths,
+  profile = loadYamlConfig(workspace.profile, profileSchema),
+): void {
+  if (profile.identity.email.toLowerCase().endsWith("@example.com")) {
+    throw new JafError(
+      "INVALID_CONFIG",
+      "Replace the fictional profile in profile.yaml with your own information, then run jaf doctor.",
+      [
+        {
+          file: workspace.profile,
+          path: "identity.email",
+          message: "The example.com address is a placeholder.",
+        },
+      ] satisfies ConfigIssue[],
+    );
+  }
+}
+
 export function loadPreferences(
   workspace: WorkspacePaths,
 ): Config["preferences"] {

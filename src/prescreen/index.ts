@@ -1,6 +1,13 @@
 import type { Config } from "../config/index.js";
 import { seniorityLevels } from "../config/schema.js";
-import { hasPhrase, leadingCountry, locationCountries } from "../matching.js";
+import {
+  hasPhrase,
+  leadingCountry,
+  locationCountries,
+  matchesGeography,
+  roleFamily,
+  unrestrictedRemote,
+} from "../matching.js";
 import {
   type Job,
   normalizeIdentity,
@@ -181,26 +188,19 @@ function postingClauses(description: string) {
   return clauses;
 }
 
-function explicitSeniority(
-  title: string,
-): (typeof seniorityLevels)[number] | undefined {
-  const level = title
-    .match(
-      /^(?:\W*)(intern(?:ship)?|jr\.?|junior|mid(?:[- ]level)?|sr\.?|senior|staff|principal|lead|director|executive)(?=\W|$)/iu,
-    )?.[1]
-    ?.toLowerCase();
-  if (level?.startsWith("jr")) return "junior";
-  if (level?.startsWith("sr")) return "senior";
-  if (level?.startsWith("mid")) return "mid";
-  if (level?.startsWith("intern")) return "intern";
-  const exact = seniorityLevels.find((entry) => entry === level);
-  if (exact) return exact;
-  if (
-    /\b(?:engineering|product|people|sales|marketing) manager\b/iu.test(title)
-  )
-    return "manager";
-  return undefined;
-}
+const seniorityTokens: Record<(typeof seniorityLevels)[number], RegExp> = {
+  intern: /\bintern(?:ship)?\b/iu,
+  junior: /\b(?:junior|jr)\b/iu,
+  mid: /\bmid(?:[- ]level)?\b/iu,
+  senior: /\b(?:senior|sr)\b/iu,
+  staff: /\bstaff\b/iu,
+  principal: /\bprincipal\b/iu,
+  lead: /\blead\b/iu,
+  manager: /\bmanager\b/iu,
+  director: /\b(?:director|head\s+of)\b/iu,
+  executive:
+    /\b(?:executive|chief|(?:[es]vp|vp)|(?:vice[- ]president)|c[efimost]o|cto)\b/iu,
+};
 
 function yearsRequired(clause: string): number {
   if (
@@ -341,7 +341,9 @@ export function screenJob(
   ) {
     block("work_mode", `Posting lists ${job.work_mode}.`);
   }
-  const level = explicitSeniority(job.title);
+  const level = seniorityLevels.findLast((candidate) =>
+    seniorityTokens[candidate].test(job.title),
+  );
   const { min, max } = preferences.seniority;
   const levelIndex = level === undefined ? -1 : seniorityLevels.indexOf(level);
   if (
@@ -350,6 +352,43 @@ export function screenJob(
       (max && levelIndex > seniorityLevels.indexOf(max)))
   ) {
     block("seniority", `Title indicates ${level} seniority: ${job.title}`);
+  }
+
+  if (
+    !preferences.allow_unmatched_roles &&
+    !roleFamily(job.title, preferences.role_families)
+  ) {
+    block("FIT/no_role_family", "The title matches no configured role family.");
+  }
+
+  const location = job.location ?? "";
+  const countriesAtLocation = locationCountries(location);
+  const remoteAnywhere = unrestrictedRemote(location, job.work_mode);
+  const authorizationFor = (country: string) =>
+    profile.work_authorization[country] ??
+    (country === "GB" ? profile.work_authorization.UK : undefined);
+  if (!remoteAnywhere && countriesAtLocation.length) {
+    const statuses = countriesAtLocation.map(authorizationFor);
+    if (!statuses.some((status) => status?.authorized)) {
+      const evidence = `No work authorization on file for the posting location: ${location}.`;
+      const hasAuthorizationDetails =
+        Object.keys(profile.work_authorization).length > 0;
+      const canDetermineSponsorship =
+        hasAuthorizationDetails &&
+        statuses.every((status) => status?.requires_sponsorship !== false);
+      add("authorization", evidence, canDetermineSponsorship ? "fail" : "flag");
+    }
+  }
+  if (
+    preferences.geography_mode === "require" &&
+    preferences.geographies.length &&
+    !remoteAnywhere &&
+    !preferences.geographies.some((place) => matchesGeography(location, place))
+  ) {
+    block(
+      "geography",
+      `Posting location does not match a required geography: ${location || "unspecified"}.`,
+    );
   }
 
   const languages = [
@@ -387,13 +426,9 @@ export function screenJob(
         : [];
       if (!explicit.length)
         explicit.push(...authorizationCountries(clause, restriction));
-      const countries = explicit.length
-        ? explicit
-        : locationCountries(job.location ?? "");
+      const countries = explicit.length ? explicit : countriesAtLocation;
       const gate = sponsorship ? "sponsorship" : "authorization";
-      const statuses = countries.map(
-        (country) => profile.work_authorization[country],
-      );
+      const statuses = countries.map(authorizationFor);
       const eligible = statuses.some(
         (status) =>
           status?.authorized && (!sponsorship || !status.requires_sponsorship),

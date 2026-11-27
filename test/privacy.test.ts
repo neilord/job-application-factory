@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+import { parse } from "yaml";
 import { temporaryWorkspace } from "./workspace.js";
 
 it.skipIf(process.platform === "win32")(
@@ -29,10 +30,15 @@ it.skipIf(process.platform === "win32")(
       new URL("../.github/workflows/ci.yml", import.meta.url),
       "utf8",
     );
-    const script = workflow
-      .split("Check private denylist when configured")[1]
-      ?.split("run: |\n")[1]
-      ?.replace(/^ {10}/gm, "");
+    const steps: { name?: string; run?: string }[] = parse(
+      workflow.replace(/\r?\n/g, "\r\n"),
+    ).jobs.gitleaks.steps;
+    expect(steps.some(({ run }) => run?.includes("git --redact /repo"))).toBe(
+      true,
+    );
+    const script = steps.find(
+      ({ name }) => name === "Check private denylist when configured",
+    )?.run;
     if (!script) throw new Error("Privacy check is missing from CI.");
     const scan = (patterns: string) =>
       spawnSync("bash", ["-e", "-o", "pipefail", "-c", script], {
@@ -51,6 +57,10 @@ it.skipIf(process.platform === "win32")(
       git("add", "-u");
       git("commit", "-m", "Remove fixture");
       git("checkout", "test-main");
+      const unconfigured = scan("");
+      expect(unconfigured.status).toBe(0);
+      expect(unconfigured.stdout).toContain("::warning");
+      expect(unconfigured.stdout).toContain("JAF_PRIVACY_DENYLIST");
       expect(scan("unrelated-pattern").status).toBe(0);
       const blocked = scan(marker);
       expect(blocked.status).toBe(1);

@@ -164,6 +164,11 @@ async function beforeCommand(matches, expression, runOperation) {
 
 try {
   await run(["init"]);
+  const profile = await readFile(paths.profile, "utf8");
+  await writeFile(
+    paths.profile,
+    profile.replace("alex@example.com", "fixture@example.test"),
+  );
   await run(["browser", "start", "--headless"]);
   const { targetId } = await run(["browser", "open", url]);
   const target = ["--tab", targetId, "--url", url];

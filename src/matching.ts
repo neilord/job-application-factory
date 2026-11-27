@@ -1,3 +1,4 @@
+import type { PreferencesConfig } from "./config/index.js";
 import { normalizeIdentity } from "./store/types.js";
 
 function words(value: string): string {
@@ -80,9 +81,34 @@ const canadianProvinces = new Set(
   "AB BC MB NB NL NS NT NU ON PE QC SK YT".split(" "),
 );
 
+const euCountries =
+  "AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE".split(
+    " ",
+  );
+
+function isEuropeanUnion(value: string): boolean {
+  return /^(?:eu|european union)$/iu.test(value.trim());
+}
+
+export function unrestrictedRemote(
+  location: string,
+  workMode: string | null,
+): boolean {
+  const scope = location
+    .trim()
+    .replace(/^remote(?:\s*[-–—,:()]\s*|\s+)|\s+remote$/iu, "")
+    .replace(/\)$/u, "");
+  return (
+    (workMode === "remote" || /\bremote\b/iu.test(location)) &&
+    /^(?:worldwide|global(?:ly)?|anywhere(?: in the world)?|work from anywhere)$/iu.test(
+      scope,
+    )
+  );
+}
+
 export function locationCountries(location: string): string[] {
   const matches = new Set<string>();
-  for (const value of location.split(/\s*(?:;|\||\s+\/\s+)\s*/u)) {
+  for (const value of location.split(/\s*[;|/]\s*/u)) {
     const parts = value
       .trim()
       .replace(/^(remote|hybrid|on[- ]?site)\s+(?:[-–—]|in)\s+/iu, "$1, ")
@@ -91,6 +117,11 @@ export function locationCountries(location: string): string[] {
     const places = /^(?:remote|hybrid|on[- ]?site)$/iu.test(parts[0] ?? "")
       ? parts.slice(1)
       : parts;
+    for (const place of places) {
+      if (isEuropeanUnion(place)) {
+        for (const member of euCountries) matches.add(member);
+      }
+    }
     const explicit = places.map(countryCode);
     if (explicit.every((code) => code !== undefined)) {
       for (const code of explicit) matches.add(code);
@@ -115,8 +146,34 @@ export function locationCountries(location: string): string[] {
 }
 
 export function matchesGeography(location: string, geography: string): boolean {
+  if (isEuropeanUnion(geography)) {
+    return locationCountries(location).some((code) =>
+      euCountries.includes(code),
+    );
+  }
   const country = countryCode(geography.trim());
   return country
     ? locationCountries(location).includes(country)
     : hasPhrase(location, geography);
+}
+
+type RoleFamily = PreferencesConfig["role_families"][number];
+
+export function roleFamily(
+  title: string,
+  families: readonly RoleFamily[],
+): RoleFamily | undefined {
+  const normalized = normalizeIdentity(title);
+  return (
+    families.find((family) =>
+      [...family.titles, ...family.synonyms].some(
+        (term) => normalizeIdentity(term) === normalized,
+      ),
+    ) ??
+    families.find((family) =>
+      [...family.titles, ...family.synonyms].some((term) =>
+        hasPhrase(title, term),
+      ),
+    )
+  );
 }

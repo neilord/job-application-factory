@@ -1,7 +1,16 @@
+import { resolve } from "node:path";
 import { findAgentCli } from "../agents/run.js";
 import { findChrome } from "../browser/executable.js";
 import { browserStatus } from "../browser/index.js";
-import { loadConfig, type WorkspacePaths } from "../config/index.js";
+import {
+  assertRealProfile,
+  type ConfigIssue,
+  loadConfig,
+  loadYamlConfig,
+  type WorkspacePaths,
+} from "../config/index.js";
+import { cvSchema } from "../cv/schema.js";
+import { JafError } from "../errors.js";
 import { asJafError } from "./command.js";
 
 interface Check {
@@ -53,7 +62,27 @@ export async function checkWorkspace(
         message: `Node.js 24 or newer is required (found ${process.versions.node}).`,
       };
   const config = await runCheck(() => {
-    loadConfig(workspace);
+    const { profile, preferences } = loadConfig(workspace);
+    const source = resolve(workspace.root, profile.canonical_cv_source);
+    const { variants } = loadYamlConfig(source, cvSchema);
+    const issues: ConfigIssue[] = [];
+    for (const [index, { cv_variant }] of preferences.role_families.entries()) {
+      if (cv_variant === "default" || Object.hasOwn(variants, cv_variant))
+        continue;
+      issues.push({
+        file: workspace.preferences,
+        path: `role_families.${index}.cv_variant`,
+        message: `Unknown CV variant "${cv_variant}". Available variants: ${["default", ...Object.keys(variants)].join(", ")}.`,
+      });
+    }
+    if (issues.length) {
+      throw new JafError(
+        "INVALID_CONFIG",
+        "Role families reference unknown CV variants.",
+        issues,
+      );
+    }
+    assertRealProfile(workspace, profile);
   }, "Workspace configuration is valid.");
   const database: Check = supported
     ? await runCheck(async () => {

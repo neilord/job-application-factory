@@ -46,7 +46,9 @@ jobs:
           JAF_PRIVACY_DENYLIST: ${{ secrets.JAF_PRIVACY_DENYLIST }}
         shell: bash
         run: |
-          if [[ -n "$JAF_PRIVACY_DENYLIST" ]]; then
+          if [[ -z "${JAF_PRIVACY_DENYLIST//[[:space:]]/}" ]]; then
+            echo "::warning::JAF_PRIVACY_DENYLIST is unavailable. The private denylist scan was skipped."
+          else
             patterns="$(mktemp)"
             trap 'rm -f "$patterns"' EXIT
             printf '%s\n' "$JAF_PRIVACY_DENYLIST" | sed '/^[[:space:]]*$/d' > "$patterns"

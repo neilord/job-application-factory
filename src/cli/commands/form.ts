@@ -5,6 +5,7 @@ import {
   inspectForm,
   submitForm,
 } from "../../browser/forms.js";
+import { assertRealProfile } from "../../config/index.js";
 import { JafError } from "../../errors.js";
 import { httpUrl } from "../../store/types.js";
 import { validate } from "../../validation.js";
@@ -102,6 +103,7 @@ export const command: CommandDefinition = {
       const number = attemptId(id);
       const [tab, url] = formTarget(values);
       const control = required(values.selector, "selector");
+      assertRealProfile(workspace);
       const edits = values.fields === undefined ? [] : readEdits(values.fields);
       return withStore(async (store) => {
         const conflict = () =>

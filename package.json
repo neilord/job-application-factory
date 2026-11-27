@@ -12,7 +12,8 @@
     "templates",
     "migrations",
     "data",
-    "skill"
+    "skill",
+    "LICENSE"
   ],
   "engines": {
     "node": ">=24"
@@ -23,7 +24,8 @@
     "format": "biome check --write .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "build": "tsc -p tsconfig.build.json"
+    "build": "tsc -p tsconfig.build.json",
+    "prepare": "node scripts/prepare.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",

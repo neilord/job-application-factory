@@ -8,6 +8,8 @@ exclusions:
   companies: []
   specialties: []
 geographies: [US]
+geography_mode: rank
+allow_unmatched_roles: false
 work_modes: [remote, hybrid]
 seniority:
   min: mid

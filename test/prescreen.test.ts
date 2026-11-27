@@ -84,6 +84,88 @@ describe("prescreen gates", () => {
     ).toMatchObject([{ gate: "eligibility", result: "pass" }]);
   });
 
+  it.each(["Paris, France", "Remote - UK", "Remote - European Union"])(
+    "parks jobs scoped to countries where the candidate needs sponsorship (%s)",
+    (location) => {
+      expect(
+        screenJob({ ...job, location }, "Maintain the catalog.", {
+          profile: profiles,
+          preferences,
+        }),
+      ).toMatchObject([{ gate: "authorization", result: "fail" }]);
+    },
+  );
+
+  it.each(["Remote - Worldwide", "Remote - UK / US"])(
+    "passes remote scope that includes the candidate (%s)",
+    (location) => {
+      expect(
+        screenJob(
+          { ...job, location, work_mode: "remote" },
+          "Maintain the catalog.",
+          {
+            profile: profiles,
+            preferences: { ...preferences, geography_mode: "require" as const },
+          },
+        ),
+      ).toMatchObject([{ gate: "eligibility", result: "pass" }]);
+    },
+  );
+
+  it("can require a configured geography and keeps ranking as the default", () => {
+    const elsewhere = { ...job, location: "Seattle, WA" };
+    const config = {
+      profile: profiles,
+      preferences: { ...preferences, geographies: ["New York"] },
+    };
+    expect(screenJob(elsewhere, "Maintain the catalog.", config)).toMatchObject(
+      [{ gate: "eligibility", result: "pass" }],
+    );
+    expect(
+      screenJob(elsewhere, "Maintain the catalog.", {
+        ...config,
+        preferences: {
+          ...config.preferences,
+          geography_mode: "require" as const,
+        },
+      }),
+    ).toMatchObject([{ gate: "geography", result: "fail" }]);
+  });
+
+  it("parks unmatched roles by default and can allow them explicitly", () => {
+    const unmatched = { ...job, title: "Indexer" };
+    expect(
+      screenJob(unmatched, "Maintain the catalog.", {
+        profile: profiles,
+        preferences,
+      }),
+    ).toMatchObject([{ gate: "FIT/no_role_family", result: "fail" }]);
+    expect(
+      screenJob(unmatched, "Maintain the catalog.", {
+        profile: profiles,
+        preferences: { ...preferences, allow_unmatched_roles: true },
+      }),
+    ).toMatchObject([{ gate: "eligibility", result: "pass" }]);
+  });
+
+  it.each([
+    "Senior Director, Software Engineer",
+    "Software Engineer – VP",
+    "Software Engineer, Vice President",
+    "Software Engineer / Head of Engineering",
+    "Senior Software Engineer Manager",
+    "Software Engineer II (Principal)",
+    "Software Engineer, Staff",
+    "Software Engineer, Junior",
+  ])("enforces the configured seniority band for %s", (title) => {
+    expect(
+      screenJob({ ...job, title }, "Maintain the catalog.", {
+        profile: profiles,
+        preferences,
+      }),
+    ).toMatchObject([{ gate: "seniority", result: "fail" }]);
+  });
+
   it("checks sponsorship and authorization against the country in the posting", () => {
     const profile = {
       ...profiles,
@@ -166,6 +248,7 @@ describe("prescreen gates", () => {
       const fixture = { ...job, ats, ...fields };
       const configured = {
         ...preferences,
+        allow_unmatched_roles: true,
         geographies: ["Tokyo"],
         ranking_terms: { stack: [], domain: ["catalog"] },
         ranking_weights: { role_family: 3, domain: 1, geography: 2 },
@@ -173,7 +256,13 @@ describe("prescreen gates", () => {
       const expectedGate = ats === "workable" ? "work_mode" : "eligibility";
       expect(
         screenJob(fixture, description ?? "", {
-          profile: profiles,
+          profile: {
+            ...profiles,
+            work_authorization: {
+              ...profiles.work_authorization,
+              JP: { authorized: true, requires_sponsorship: false },
+            },
+          },
           preferences: configured,
         }),
       ).toMatchObject([{ gate: expectedGate }]);
