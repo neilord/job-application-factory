@@ -1,6 +1,6 @@
 # job-application-factory: project plan (v0.1)
 
-Status: planning. Nothing has been migrated yet. Repo: https://github.com/neilord/job-application-factory (public, empty).
+M0–M2 are implemented locally. M3 adds prescreening and ranking for discovered postings.
 
 ---
 

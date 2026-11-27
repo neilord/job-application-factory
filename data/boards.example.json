@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "boards": [
+    { "ats": "ashby", "slug": "ashby", "company": "Ashby" },
+    { "ats": "greenhouse", "slug": "datadog", "company": "Datadog" },
+    { "ats": "lever", "slug": "applydigital", "company": "Apply Digital" },
+    { "ats": "recruitee", "slug": "accso", "company": "Accso" }
+  ]
+}

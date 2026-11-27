@@ -1,0 +1,16 @@
+{
+  "jobs": [
+    {
+      "title": "Catalog Engineer",
+      "location": "Tokyo",
+      "secondaryLocations": [{ "location": "Osaka" }],
+      "isListed": true,
+      "workplaceType": "Hybrid",
+      "publishedAt": "2026-01-02T01:00:00+01:00",
+      "jobUrl": "https://jobs.ashbyhq.com/example/ashby-id?utm_source=board",
+      "applyUrl": "https://jobs.ashbyhq.com/example/ashby-id/application",
+      "descriptionPlain": "Maintain the catalog."
+    },
+    { "title": "Unlisted role", "isListed": false }
+  ]
+}

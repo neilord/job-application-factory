@@ -186,3 +186,25 @@ export interface StatsRow {
   status: OutcomeStatus | "claimed";
   count: number;
 }
+
+export interface Board {
+  id: number;
+  ats: string;
+  slug: string;
+  company: string;
+  url: string;
+  added_by: string;
+  last_fetched_at: string | null;
+  status: string;
+}
+
+export interface DiscoveredJob {
+  ats_job_id: string;
+  title: string;
+  url: string;
+  apply_url: string | null;
+  location: string | null;
+  work_mode: "remote" | "hybrid" | "onsite" | null;
+  posted_at: string | null;
+  description: string | null;
+}

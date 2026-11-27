@@ -1,0 +1,333 @@
+import { decodeHTML } from "entities";
+import { convert } from "html-to-text";
+import { JafError } from "../errors.js";
+import type { BoardSpec } from "../registry/schema.js";
+import type { DiscoveredJob } from "../store/types.js";
+import type { PublicHttp } from "./http.js";
+
+type Row = Record<string, unknown>;
+type JobFields = {
+  id: unknown;
+  title: unknown;
+  url: unknown;
+  apply?: unknown;
+  location?: unknown;
+  secondary?: unknown;
+  mode?: unknown;
+  date?: unknown;
+  plain?: unknown;
+  html?: unknown[];
+};
+
+function text(value: unknown): string | null {
+  return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
+function row(value: unknown): Row {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Row)
+    : {};
+}
+
+function location(value: unknown): string | null {
+  const fields = row(value);
+  return (
+    text(value) ??
+    text(fields.name ?? fields.location_str ?? fields.location) ??
+    ([
+      text(fields.city),
+      text(fields.region ?? fields.state_name),
+      text(fields.country ?? fields.country_name),
+    ]
+      .filter(Boolean)
+      .join(", ") ||
+      null)
+  );
+}
+
+function workMode(value: unknown): DiscoveredJob["work_mode"] {
+  switch (
+    text(value)
+      ?.toLowerCase()
+      .replace(/[\s_-]+/gu, "")
+  ) {
+    case "remote":
+      return "remote";
+    case "hybrid":
+      return "hybrid";
+    case "onsite":
+      return "onsite";
+    default:
+      return null;
+  }
+}
+
+function timestamp(value: unknown): string | null {
+  const ms = typeof value === "number" ? value : Date.parse(text(value) ?? "");
+  const date = new Date(ms);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+}
+
+function htmlToText(value: string): string {
+  return convert(value, {
+    wordwrap: false,
+    selectors: [
+      { selector: "a", options: { ignoreHref: true } },
+      { selector: "img", format: "skip" },
+    ],
+    limits: { maxInputLength: 32 * 1024 * 1024 },
+  }).trim();
+}
+
+function greenhouseHtml(content: unknown): string | null {
+  const value = text(content);
+  // Greenhouse often wraps the entire HTML body in an extra layer of entities.
+  return value &&
+    /&lt;\/?[a-z][^&]*&gt;/iu.test(value) &&
+    !/<\/?[a-z]/iu.test(value)
+    ? decodeHTML(value)
+    : value;
+}
+
+function httpUrl(value: unknown): URL | null {
+  const href = text(value);
+  const url = href && URL.parse(href);
+  if (
+    !url ||
+    !["http:", "https:"].includes(url.protocol) ||
+    url.username ||
+    url.password
+  )
+    return null;
+  url.hash = "";
+  for (const key of [...url.searchParams.keys()]) {
+    if (/^(utm_|gh_src$|lever-source$|fbclid$|gclid$)/iu.test(key))
+      url.searchParams.delete(key);
+  }
+  return url;
+}
+
+function fields(board: BoardSpec, job: Row): JobFields | null {
+  switch (board.ats) {
+    case "ashby":
+      if (job.isListed === false) return null;
+      return {
+        id:
+          job.id ?? httpUrl(job.jobUrl)?.pathname.split("/").filter(Boolean)[1],
+        title: job.title,
+        url: job.jobUrl,
+        apply: job.applyUrl,
+        location: job.location,
+        secondary: job.secondaryLocations,
+        mode: job.workplaceType ?? (job.isRemote === true ? "remote" : null),
+        date: job.publishedAt,
+        plain: job.descriptionPlain,
+        html: [job.descriptionHtml],
+      };
+    case "greenhouse":
+      if (job.internal_job_id === null) return null; // Prospect post.
+      return {
+        id: job.id,
+        title: job.title,
+        url: job.absolute_url,
+        location: job.location,
+        date: job.first_published,
+        html: [greenhouseHtml(job.content)],
+      };
+    case "lever":
+      return {
+        id: job.id,
+        title: job.text,
+        url: job.hostedUrl,
+        apply: job.applyUrl,
+        location: row(job.categories).location,
+        secondary: row(job.categories).allLocations,
+        mode: job.workplaceType,
+        date: job.createdAt,
+        plain:
+          job.descriptionBodyPlain && !Array.isArray(job.lists)
+            ? job.descriptionBodyPlain
+            : null,
+        html: [
+          job.description,
+          ...(Array.isArray(job.lists)
+            ? job.lists.flatMap((list) => [row(list).text, row(list).content])
+            : []),
+          job.additional,
+        ],
+      };
+    case "recruitee":
+      return {
+        id: job.id,
+        title: job.title,
+        url: job.careers_url,
+        apply: job.careers_apply_url,
+        location: job.location,
+        secondary: job.locations,
+        mode:
+          job.hybrid === true
+            ? "hybrid"
+            : job.remote === true
+              ? "remote"
+              : job.on_site === true
+                ? "onsite"
+                : null,
+        date: job.published_at,
+        html: [job.description, job.requirements],
+      };
+    case "workable": {
+      const id = text(job.shortcode) ?? text(job.id);
+      return {
+        id,
+        title: job.title,
+        url:
+          job.url ??
+          job.shortlink ??
+          (id
+            ? `https://apply.workable.com/${board.slug}/j/${encodeURIComponent(id)}/`
+            : null),
+        apply: job.application_url,
+        location: job.location,
+        secondary: job.locations,
+        mode:
+          job.workplace_type ??
+          row(job.location).workplace_type ??
+          (job.telecommuting === true ||
+          row(job.location).telecommuting === true
+            ? "remote"
+            : null),
+        date: job.published_at ?? job.created_at,
+        html: [job.description, job.requirements, job.benefits],
+      };
+    }
+  }
+}
+
+function normalize(job: JobFields, source: URL, index: number): DiscoveredJob {
+  const id =
+    typeof job.id === "number" && Number.isSafeInteger(job.id) && job.id > 0
+      ? String(job.id)
+      : text(job.id);
+  const title = text(job.title);
+  const url = httpUrl(job.url);
+  const apply = httpUrl(job.apply ?? job.url);
+  if (!id || !title || !url || !apply) {
+    throw new JafError(
+      "DISCOVERY",
+      "Feed contains a posting without a valid ID, title, or URL.",
+      { url: source.href, row: index },
+    );
+  }
+  const secondary = Array.isArray(job.secondary)
+    ? job.secondary.map(location)
+    : [];
+  const description =
+    text(job.plain) ??
+    job.html
+      ?.map(text)
+      .filter((value): value is string => value !== null)
+      .map(htmlToText)
+      .filter(Boolean)
+      .join("\n\n") ??
+    "";
+  return {
+    ats_job_id: id,
+    title,
+    url: url.href,
+    apply_url: apply.href,
+    location:
+      [...new Set([location(job.location), ...secondary].filter(Boolean))].join(
+        "; ",
+      ) || null,
+    work_mode: workMode(job.mode),
+    posted_at: timestamp(job.date),
+    description: description || null,
+  };
+}
+
+export function feedUrl({ ats, slug, region }: BoardSpec): URL {
+  switch (ats) {
+    case "ashby":
+      return new URL(`https://api.ashbyhq.com/posting-api/job-board/${slug}`);
+    case "greenhouse":
+      return new URL(
+        `https://boards-api.greenhouse.io/v1/boards/${slug}/jobs?content=true`,
+      );
+    case "lever":
+      return new URL(
+        `https://api${region === "eu" ? ".eu" : ""}.lever.co/v0/postings/${slug}?mode=json`,
+      );
+    case "recruitee":
+      return new URL(`https://${slug}.recruitee.com/api/offers/`);
+    case "workable":
+      return new URL(
+        `https://apply.workable.com/api/v1/widget/accounts/${slug}?details=true`,
+      );
+  }
+}
+
+export async function fetchBoard(
+  board: BoardSpec,
+  http: Pick<PublicHttp, "json">,
+) {
+  const source = feedUrl(board);
+  const jobs = new Map<string, DiscoveredJob>();
+  const pageSize = 100;
+  for (let offset = 0; offset < 20_000; offset += pageSize) {
+    const url = new URL(source);
+    if (board.ats === "lever") {
+      url.searchParams.set("limit", String(pageSize));
+      url.searchParams.set("skip", String(offset));
+    }
+    const response = await http.json(url);
+    const rows: unknown =
+      board.ats === "lever"
+        ? response
+        : row(response)[board.ats === "recruitee" ? "offers" : "jobs"];
+    const total = row(row(response).meta).total;
+    if (
+      !Array.isArray(rows) ||
+      (board.ats === "greenhouse" &&
+        total !== undefined &&
+        total !== rows.length)
+    ) {
+      throw new JafError(
+        "DISCOVERY",
+        "Feed returned an invalid or incomplete posting list.",
+        { url: url.href },
+      );
+    }
+    for (const [index, raw] of rows.entries()) {
+      const posting = fields(board, row(raw));
+      if (!posting) continue;
+      const normalized = normalize(posting, url, offset + index);
+      const existing = jobs.get(normalized.ats_job_id);
+      if (existing) {
+        if (
+          board.ats === "lever" ||
+          existing.title !== normalized.title ||
+          existing.url !== normalized.url
+        ) {
+          throw new JafError(
+            "DISCOVERY",
+            "Feed returned conflicting or repeated posting IDs.",
+            { url: url.href },
+          );
+        }
+        existing.location =
+          [
+            ...new Set(
+              [existing.location, normalized.location].filter(Boolean),
+            ),
+          ].join("; ") || null;
+      } else {
+        jobs.set(normalized.ats_job_id, normalized);
+      }
+    }
+    if (board.ats !== "lever" || rows.length < pageSize)
+      return { source: source.href, jobs: [...jobs.values()] };
+  }
+  throw new JafError("DISCOVERY", "Feed exceeded the pagination limit.", {
+    url: source.href,
+  });
+}

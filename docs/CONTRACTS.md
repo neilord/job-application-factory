@@ -1,4 +1,4 @@
-# M1 contracts
+# CLI and Store contracts
 
 ## Workspace and configuration
 
@@ -391,7 +391,63 @@ Errors in JSON mode are written to stdout with this shape. The optional
 | 3         | `NOT_FOUND`, `CONFLICT`                    | Missing attempt or state conflict                                    |
 | 4         | `STOPPED`                                  | STOP prevented the claim or click marker                             |
 | 5         | `DOCTOR_FAILED`                            | Required health checks failed. `details.checks` contains the results |
+| 6         | `DISCOVERY`                                | A public feed or scout operation failed                              |
 
 Store business errors are instances of `JafError` from `src/errors.ts`.
 Underlying SQLite and filesystem operations may throw native errors. The CLI
 maps those to its error shape and exit code.
+
+## M2 board registry and discovery
+
+```sh
+jaf boards add lever example --company "Example" --region eu
+jaf boards list [--ats <ats>]
+jaf boards validate [<ats> <slug>]
+jaf boards import <pack.json|example>
+jaf scout [--count <1–100>]
+jaf discover [--ats <ats> [--slug <slug>]]
+```
+
+A board pack has `version: 1` and a `boards` array of objects with `ats`,
+`slug`, `company`, and optional `region`. Supported ATS values are
+`ashby`, `greenhouse`, `lever`, `recruitee`, and `workable`. Lever
+defaults to the global region and accepts `eu` for an EU-hosted board.
+The [example pack](../data/boards.example.json) shows the JSON format.
+
+`boards add`, `boards import`, and `scout` register a board after a
+successful public feed read. Empty feeds are accepted. `boards validate`
+checks the feed again and reports its posting count. `discover` refreshes
+registered active boards. Untargeted discovery reports how many manually
+seeded or unsupported boards it skipped. Register a supported seed board by
+using the same ATS, slug, and company with `boards add`.
+
+Scout reads `preferences.yaml` and uses its configured Codex CLI or Claude
+Code agent. The prompt contains role, location, work mode, seniority, company,
+and exclusion preferences. The result carries an evidence URL for each
+proposal, and the registry independently validates the ATS feed. The count is
+an upper limit and defaults to 100.
+
+Successful discovery reports `fetched`, `added`, `refreshed`, `closed`, and
+`snapshots` per board. Jobs are upserted by ATS and posting ID. Newly discovered
+jobs start in `new`, and updates preserve the score and queue state of existing
+jobs. Snapshots store description text and are appended when that text changes.
+An empty or missing description yields no new snapshot. Open postings are
+tracked per board. Discovery sets `closed_at` only when a complete refresh
+omits a previously seen posting and no other tracked board still lists it.
+A returning posting clears `closed_at`. Attempts keep their pinned snapshots.
+
+The feed client honors robots rules and crawl delays, limits response sizes
+and redirects, and backs off on transient errors and rate limits. Robots
+policies are cached within the command. Each discovery run fetches live jobs.
+Provider references are linked below.
+
+- [Ashby public posting API](https://developers.ashbyhq.com/docs/public-job-posting-api)
+- [Greenhouse Job Board API](https://docs.greenhouse.io/job-board.html)
+- [Lever Postings API](https://github.com/lever/postings-api)
+- [Recruitee public offers API](https://docs.recruitee.com/reference/offers)
+- [Workable public published-jobs endpoint](https://help.workable.com/hc/en-us/articles/115012771647-Using-the-Workable-API-to-create-a-careers-page)
+
+Batch commands report individual failures with successful results. A batch
+with any failed board exits with `DISCOVERY` (6). For JSON output, the results
+and failures are in `error.details`. Successful boards in the same batch are
+persisted. A failed refresh leaves that board's prior jobs and timestamp intact.

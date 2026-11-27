@@ -8,6 +8,7 @@ export const exitCodes = {
   CONFLICT: 3,
   STOPPED: 4,
   DOCTOR_FAILED: 5,
+  DISCOVERY: 6,
 } as const;
 
 export type ErrorCode = keyof typeof exitCodes;

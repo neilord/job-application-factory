@@ -80,3 +80,22 @@ export function loadConfig(workspace: WorkspacePaths): Config {
   }
   return { profile, answers, preferences };
 }
+
+export function loadPreferences(
+  workspace: WorkspacePaths,
+): Config["preferences"] {
+  const issues: ConfigIssue[] = [];
+  const preferences = loadFile(
+    workspace.preferences,
+    preferencesSchema,
+    issues,
+  );
+  if (!preferences) {
+    throw new JafError(
+      "INVALID_CONFIG",
+      "Workspace preferences are invalid.",
+      issues,
+    );
+  }
+  return preferences;
+}

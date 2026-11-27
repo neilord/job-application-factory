@@ -10,6 +10,11 @@ import { resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { WorkspacePaths } from "../config/workspace.js";
 import { JafError } from "../errors.js";
+import {
+  boardFromRow,
+  type RegistryBoard,
+  registeredSpec,
+} from "../registry/schema.js";
 import { validate } from "../validation.js";
 import { checkDatabase, openDatabase, transaction } from "./database.js";
 import {
@@ -18,8 +23,10 @@ import {
   type AnswerInput,
   type Attempt,
   addJobSchema,
+  type Board,
   type Claim,
   type ClaimOptions,
+  type DiscoveredJob,
   type Job,
   type JobSnapshot,
   type JsonValue,
@@ -141,18 +148,12 @@ export class Store {
       }
 
       if (snapshot) {
-        this.db
-          .prepare(`
-          INSERT INTO job_snapshots (job_id, description, source, hash, fetched_at)
-          VALUES (?, ?, ?, ?, ?)
-        `)
-          .run(
-            inserted.id,
-            snapshot.description,
-            snapshot.source,
-            createHash("sha256").update(snapshot.description).digest("hex"),
-            snapshot.fetched_at ?? now,
-          );
+        this.saveSnapshot(
+          inserted.id,
+          snapshot.description,
+          snapshot.source,
+          snapshot.fetched_at ?? now,
+        );
       }
 
       this.event(now, board.added_by, "job.added", inserted.id, {
@@ -163,6 +164,211 @@ export class Store {
         snapshot: this.getLatestSnapshot(inserted.id),
       };
     });
+  }
+
+  listBoards(ats?: string): Board[] {
+    return this.db
+      .prepare(
+        "SELECT * FROM boards WHERE (? IS NULL OR ats = ?) ORDER BY ats, slug",
+      )
+      .all(ats ?? null, ats ?? null) as unknown as Board[];
+  }
+
+  getBoard(ats: string, slug: string): Board | null {
+    return (
+      (this.db
+        .prepare("SELECT * FROM boards WHERE ats = ? AND slug = ?")
+        .get(ats, slug) as Board | undefined) ?? null
+    );
+  }
+
+  registerBoard(board: RegistryBoard): Board {
+    boardFromRow(board);
+    return transaction(this.db, () => {
+      const previous = this.getBoard(board.ats, board.slug);
+      const now = new Date().toISOString();
+      if (previous) {
+        if (
+          normalizeIdentity(previous.company) !==
+          normalizeIdentity(board.company)
+        ) {
+          throw new JafError(
+            "CONFLICT",
+            "Board already belongs to a different company.",
+          );
+        }
+        if (previous.url === board.url) return previous;
+        // A board seeded through jobs add may have an arbitrary URL.
+        if (registeredSpec(previous))
+          throw new JafError(
+            "CONFLICT",
+            "Board is already registered in a different region.",
+          );
+        this.db
+          .prepare("UPDATE boards SET url = ? WHERE id = ?")
+          .run(board.url, previous.id);
+        this.event(now, board.added_by, "board.registered", previous.id, {
+          ats: board.ats,
+        });
+        return { ...previous, url: board.url };
+      }
+
+      const saved = this.db
+        .prepare(`
+        INSERT INTO boards (ats, slug, company, url, added_by)
+        VALUES (?, ?, ?, ?, ?) RETURNING *
+      `)
+        .get(
+          board.ats,
+          board.slug,
+          board.company,
+          board.url,
+          board.added_by,
+        ) as unknown as Board;
+      this.event(now, board.added_by, "board.registered", saved.id, {
+        ats: board.ats,
+      });
+      return saved;
+    });
+  }
+
+  refreshBoard(board: Board, jobs: DiscoveredJob[], source: string) {
+    return transaction(this.db, () => {
+      const current = this.getBoard(board.ats, board.slug);
+      if (
+        !current ||
+        current.id !== board.id ||
+        current.url !== board.url ||
+        current.last_fetched_at !== board.last_fetched_at
+      ) {
+        throw new JafError(
+          "CONFLICT",
+          "Board changed during discovery. Run discovery again for a fresh listing.",
+        );
+      }
+      const now = new Date(
+        Math.max(
+          Date.now(),
+          board.last_fetched_at ? Date.parse(board.last_fetched_at) + 1 : 0,
+        ),
+      ).toISOString();
+      const company = normalizeIdentity(board.company);
+      const find = this.db.prepare(
+        "SELECT id, company_norm FROM jobs WHERE ats = ? AND ats_job_id = ?",
+      );
+      const insert = this.db.prepare(`
+        INSERT INTO jobs (board_id, ats, ats_job_id, company_norm, title, title_norm, fingerprint,
+          url, apply_url, location, work_mode, posted_at, first_seen_at, score, score_breakdown, status)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '{}', 'new') RETURNING id
+      `);
+      const update = this.db.prepare(`
+        UPDATE jobs SET title = ?, title_norm = ?, fingerprint = ?,
+          url = ?, apply_url = ?, location = ?, work_mode = ?, posted_at = ?, closed_at = NULL
+        WHERE id = ?
+      `);
+      const track = this.db.prepare(
+        "INSERT OR IGNORE INTO board_postings (board_id, job_id) VALUES (?, ?)",
+      );
+      const seen: number[] = [];
+      let added = 0;
+      let snapshots = 0;
+      for (const job of jobs) {
+        const existing = find.get(board.ats, job.ats_job_id) as
+          | { id: number; company_norm: string }
+          | undefined;
+        const title = normalizeIdentity(job.title);
+        const fields = [
+          job.title,
+          title,
+          JSON.stringify([company, title]),
+          job.url,
+          job.apply_url,
+          job.location,
+          job.work_mode,
+          job.posted_at,
+        ] as const;
+        let id: number;
+        if (existing) {
+          if (existing.company_norm !== company) {
+            throw new JafError(
+              "CONFLICT",
+              "An ATS posting ID is already assigned to another company.",
+              { ats: board.ats, ats_job_id: job.ats_job_id },
+            );
+          }
+          id = existing.id;
+          update.run(...fields, id);
+        } else {
+          id = Number(
+            insert.get(
+              board.id,
+              board.ats,
+              job.ats_job_id,
+              company,
+              ...fields,
+              now,
+            )?.id,
+          );
+          added++;
+        }
+        seen.push(id);
+        track.run(board.id, id);
+        if (
+          job.description !== null &&
+          this.saveSnapshot(id, job.description, source, now)
+        )
+          snapshots++;
+      }
+
+      const missing = this.db
+        .prepare(`
+        DELETE FROM board_postings WHERE board_id = ?
+          AND job_id NOT IN (SELECT value FROM json_each(?))
+        RETURNING job_id
+      `)
+        .all(board.id, JSON.stringify(seen));
+      const closed = this.db
+        .prepare(`
+        UPDATE jobs SET closed_at = ? WHERE closed_at IS NULL
+          AND id IN (SELECT value FROM json_each(?))
+          AND NOT EXISTS (SELECT 1 FROM board_postings WHERE job_id = jobs.id)
+      `)
+        .run(now, JSON.stringify(missing.map(({ job_id }) => job_id))).changes;
+      this.db
+        .prepare("UPDATE boards SET last_fetched_at = ? WHERE id = ?")
+        .run(now, board.id);
+      const result = {
+        fetched: jobs.length,
+        added,
+        refreshed: seen.length - added,
+        closed: Number(closed),
+        snapshots,
+      };
+      this.event(now, "discover", "board.fetched", board.id, result);
+      return result;
+    });
+  }
+
+  private saveSnapshot(
+    jobId: number,
+    description: string,
+    source: string,
+    at: string,
+  ): boolean {
+    const hash = createHash("sha256").update(description).digest("hex");
+    const latest = this.db
+      .prepare(
+        "SELECT hash FROM job_snapshots WHERE job_id = ? ORDER BY fetched_at DESC, id DESC LIMIT 1",
+      )
+      .get(jobId);
+    if (latest?.hash === hash) return false;
+    this.db
+      .prepare(`
+      INSERT INTO job_snapshots (job_id, description, source, hash, fetched_at)
+      VALUES (?, ?, ?, ?, ?)
+    `)
+      .run(jobId, description, source, hash, at);
+    return true;
   }
 
   getJob(jobId: number): Job | null {

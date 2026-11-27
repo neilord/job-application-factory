@@ -1,0 +1,181 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it, vi } from "vitest";
+import { fetchBoard } from "../src/discovery/adapters.js";
+import { robotsPolicy } from "../src/discovery/robots.js";
+import { type Ats, boardSchema } from "../src/registry/schema.js";
+import { parseProposals } from "../src/scout/index.js";
+
+function fixture(ats: Ats): unknown {
+  return JSON.parse(
+    readFileSync(
+      new URL(`./fixtures/discovery/${ats}.json`, import.meta.url),
+      "utf8",
+    ),
+  );
+}
+
+const spec = (ats: Ats) =>
+  boardSchema.parse({ ats, slug: "example", company: "Example" });
+
+describe("ATS adapters", () => {
+  it.each([
+    [
+      "ashby",
+      "ashby-id",
+      "hybrid",
+      "Tokyo; Osaka",
+      "Maintain the catalog.",
+      "jobs.ashbyhq.com/example/ashby-id",
+    ],
+    [
+      "greenhouse",
+      "152",
+      null,
+      "Tokyo",
+      "Maintain the catalog & its index.",
+      "example.com/jobs?gh_jid=152",
+    ],
+    [
+      "lever",
+      "lever-id",
+      "remote",
+      "Tokyo; Osaka",
+      "Index maintenance",
+      "jobs.lever.co/example/lever-id",
+    ],
+    [
+      "recruitee",
+      "305",
+      "remote",
+      "Tokyo; Osaka, Japan",
+      "Index maintenance",
+      "example.recruitee.com/o/catalog-engineer",
+    ],
+    [
+      "workable",
+      "CATALOG22",
+      "onsite",
+      "Tokyo",
+      "Maintain the catalog.",
+      "apply.workable.com/example/j/CATALOG22/",
+    ],
+  ] as const)(
+    "normalizes %s postings",
+    async (ats, id, mode, location, description, url) => {
+      const { jobs } = await fetchBoard(spec(ats), {
+        json: async () => fixture(ats),
+      });
+      expect(jobs).toHaveLength(1);
+      expect(jobs[0]).toMatchObject({
+        ats_job_id: id,
+        title: "Catalog Engineer",
+        work_mode: mode,
+        location,
+        url: `https://${url}`,
+        posted_at: "2026-01-02T00:00:00.000Z",
+      });
+      expect(jobs[0]?.description).toContain(description);
+    },
+  );
+
+  it("finishes Lever pagination on the regional host", async () => {
+    const posting = (fixture("lever") as Record<string, unknown>[])[0];
+    const json = vi.fn(async (url: URL) =>
+      url.searchParams.get("skip") === "0"
+        ? Array.from({ length: 100 }, (_, index) => ({
+            ...posting,
+            id: String(index),
+          }))
+        : [{ ...posting, id: "100" }],
+    );
+    const { jobs } = await fetchBoard(
+      { ...spec("lever"), region: "eu" },
+      { json },
+    );
+    expect(jobs).toHaveLength(101);
+    expect(
+      json.mock.calls.map(([url]) => [
+        url.hostname,
+        url.searchParams.get("skip"),
+      ]),
+    ).toEqual([
+      ["api.eu.lever.co", "0"],
+      ["api.eu.lever.co", "100"],
+    ]);
+  });
+
+  it("rejects incomplete feeds and unsafe posting URLs", async () => {
+    await expect(
+      fetchBoard(spec("greenhouse"), {
+        json: async () => ({ jobs: [], meta: { total: 1 } }),
+      }),
+    ).rejects.toThrow("incomplete");
+    await expect(
+      fetchBoard(spec("greenhouse"), {
+        json: async () => ({
+          jobs: [
+            {
+              id: 1,
+              title: "Catalog Engineer",
+              absolute_url: "javascript:alert(1)",
+            },
+          ],
+        }),
+      }),
+    ).rejects.toThrow("valid ID, title, or URL");
+  });
+});
+
+describe("public HTTP policy", () => {
+  it("uses specific groups, longest rules, wildcard and end anchors", () => {
+    const robots = `User-agent: *
+Disallow: /
+User-agent: JobApplicationFactory
+Crawl-delay: 2
+Disallow: /api/*
+Allow: /api/%6Aobs?mode=json$
+User-agent: JobApplicationFactory
+Disallow: /private`;
+    const url = new URL("https://example.test/api/jobs?mode=json");
+    expect(robotsPolicy(robots, url, "JobApplicationFactory")).toEqual({
+      allowed: true,
+      delay: 2000,
+    });
+    expect(
+      robotsPolicy(
+        robots,
+        new URL("/api/jobs?mode=json&x=1", url),
+        "JobApplicationFactory",
+      ).allowed,
+    ).toBe(false);
+    expect(
+      robotsPolicy(robots, new URL("/private", url), "JobApplicationFactory")
+        .allowed,
+    ).toBe(false);
+    expect(robotsPolicy(robots, url, "AnotherCrawler").allowed).toBe(false);
+  });
+});
+
+it("accepts only distinct well-formed scout candidates with HTTPS evidence", () => {
+  const valid = {
+    ...spec("ashby"),
+    region: null,
+    evidence_url: "https://example.com/careers",
+  };
+  const output = JSON.stringify({
+    boards: [
+      { ...valid, slug: ".." },
+      { ...valid, evidence_url: "http://example.com/careers" },
+      valid,
+      valid,
+      { ...valid, ats: "lever", region: "eu" },
+    ],
+  });
+  expect(parseProposals(output, 2)).toEqual([
+    { spec: spec("ashby"), evidence_url: valid.evidence_url },
+    {
+      spec: { ...spec("lever"), region: "eu" },
+      evidence_url: valid.evidence_url,
+    },
+  ]);
+});

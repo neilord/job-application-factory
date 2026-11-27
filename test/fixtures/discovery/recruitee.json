@@ -1,0 +1,16 @@
+{
+  "offers": [
+    {
+      "id": 305,
+      "title": "Catalog Engineer",
+      "location": "Tokyo",
+      "locations": [{ "city": "Osaka", "country": "Japan" }],
+      "careers_url": "https://example.recruitee.com/o/catalog-engineer",
+      "careers_apply_url": "https://example.recruitee.com/o/catalog-engineer/c/new",
+      "remote": true,
+      "published_at": "2026-01-02T00:00:00Z",
+      "description": "<p>Maintain the catalog.</p>",
+      "requirements": "<p>Index maintenance</p>"
+    }
+  ]
+}

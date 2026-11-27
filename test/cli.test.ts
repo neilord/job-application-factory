@@ -224,7 +224,7 @@ describe("compiled jaf CLI", () => {
       true,
       true,
     ]);
-    expect(Store.check(temp.workspace)).toEqual({ schema_version: 1 });
+    expect(Store.check(temp.workspace)).toEqual({ schema_version: 2 });
   }, 20_000);
 
   it("allows only one of two independent processes racing to claim a job", async () => {

@@ -17,9 +17,20 @@ node dist/cli/index.js doctor
 ```
 
 Edit the sample YAML files in `~/.jaf` or the directory set by `JAF_HOME`.
-Use `jaf jobs add` to seed the queue during development. The
+Import the example boards and fetch their current postings.
+
+```sh
+node dist/cli/index.js boards import example
+node dist/cli/index.js discover
+```
+
+Run `node dist/cli/index.js scout --count 10` to find boards that match
+`preferences.yaml` using the configured agent.
+
+Discovery stores postings as `new` for the planned prescreen step. Use
+`jaf jobs add` to seed the claim queue during development. The
 [CLI and Store contracts](docs/CONTRACTS.md) describe the seed format and
-how to claim and record applications.
+how to manage boards, claim jobs, and record applications.
 
 ## Is this allowed?
 

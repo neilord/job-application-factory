@@ -1,0 +1,16 @@
+[
+  {
+    "id": "lever-id",
+    "text": "Catalog Engineer",
+    "categories": { "location": "Tokyo", "allLocations": ["Tokyo", "Osaka"] },
+    "hostedUrl": "https://jobs.lever.co/example/lever-id",
+    "applyUrl": "https://jobs.lever.co/example/lever-id/apply",
+    "workplaceType": "remote",
+    "createdAt": 1767312000000,
+    "description": "<p>Maintain the catalog.</p>",
+    "lists": [
+      { "text": "Requirements", "content": "<li>Index maintenance</li>" }
+    ],
+    "additional": "<p>Catalog training provided.</p>"
+  }
+]
