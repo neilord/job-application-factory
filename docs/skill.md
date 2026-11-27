@@ -1,6 +1,9 @@
 # Application skill
 
-The [application skill](../skill/SKILL.md) guides workers through reviewing,
+The repository has two skills. The [setup skill](../skill/setup/SKILL.md)
+guides the operator, the agent talking to the user, through setup and daily
+operation, driven by `jaf setup status`. The
+[application skill](../skill/SKILL.md) guides workers through reviewing,
 filling, and recording a claimed job. Its [form guide](../skill/references/forms.md)
 covers the guarded submit helper and verified ATS redirects. Its
 [email guide](../skill/references/email.md) covers opt-in mail access,
@@ -11,8 +14,10 @@ security codes, verified links, and email-only drafts.
 `jaf cv build` embeds DejaVu Sans in regular and bold. The fonts cover Latin,
 Greek, and Cyrillic. If the selected CV contains characters absent from the
 font used to render them, the build fails and lists the characters and their
-Unicode code points. For text the fonts cannot cover, use a candidate-approved
-PDF or a candidate-approved spelling that the fonts support.
+Unicode code points. For text the fonts cannot cover, use the candidate's own
+PDF as a `file:` variant in `cv.yaml`, or a candidate-approved spelling that
+the fonts support. `jaf cv build` validates and hashes file variants without
+rendering them. See the [configuration reference](configuration.md).
 
 ## Dedicated browser status
 
@@ -48,8 +53,9 @@ wait. Close them before the next claim.
 
 Use the `submit_controls` selectors returned by `form inspect` with
 `jaf form submit`. Pass `--claim-token <token>` or set `JAF_CLAIM_TOKEN` from
-`jaf next --claim`. An agent with a CDP browser tool can connect via
-`JAF_CDP_URL` and use its own tagged tabs. In an interactive session, find
+`jaf next --claim`. These commands need only a shell. An agent that also
+has its own CDP browser tool can optionally connect via `JAF_CDP_URL` and use
+its own tagged tabs. In an interactive session, find
 the endpoint with `jaf browser status --json`.
 
 On Linux, Chrome startup errors include the exit cause and recent stderr.

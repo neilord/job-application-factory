@@ -1,5 +1,10 @@
 # How it works
 
+An operator agent sets up the workspace with the user and runs the pipeline
+below, following the [setup skill](../skill/setup/SKILL.md) and
+`jaf setup status`. The [operating manual](operating.md) lists the same steps
+as commands. Workers handle the claim-to-record part of the loop.
+
 ```mermaid
 flowchart TD
     P[Profile, standing answers, preferences] --> R[Scout employers]
@@ -32,8 +37,9 @@ flowchart TD
    and ATS holds when reserving a claim. The attempt pins the description it
    received even if discovery refreshes the posting later. The agent uses the
    dedicated Chrome profile to review the live application, read grounded
-   answers, and select a candidate-approved CV. The form attachment helper
-   stages and hashes the file assigned to Chrome.
+   answers, and select a candidate-approved CV: a variant generated from
+   `cv.yaml` or the candidate's own PDF. The form attachment helper stages
+   and hashes the file assigned to Chrome.
 4. **Submit and record.** A successful click marker precedes the submit click.
    The agent checks for evidence and records the outcome and ordered answers.
    A stale attempt with a marker becomes `SUBMIT_UNCERTAIN` for manual review.
