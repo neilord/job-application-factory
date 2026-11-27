@@ -202,7 +202,10 @@ class Store {
   skip(attemptId: number, input: SkipInput, owner?: ClaimOwner): Attempt;
   reclaimStale(maxAgeMinutes: number): ReclaimResult;
   refreshAtsHolds(holdMinutes: number): { ats: string; until_at: string }[];
-  requeueAwaitingCode(delayMinutes: number, maxRetries?: number): {
+  requeueAwaitingCode(
+    delayMinutes: number,
+    maxRetries?: number,
+  ): {
     requeued: number[];
     uncertain: number[];
     needs_user: number[];
@@ -676,21 +679,21 @@ supervisor also tracks a private session ID for claims made by its agents.
 Codex uses the configured reasoning effort. Scout uses the same runner
 with its own research permissions.
 
-| Setting                         | Default  | Meaning |
-| ------------------------------- | -------- | ------- |
-| `agent`                         | `codex`  | Agent CLI on PATH, either `codex` or `claude` |
-| `model`                         | `null`   | Use the CLI's model default |
-| `effort`                        | `null`   | Use the CLI's reasoning default |
-| `count`                         | `1`      | Worker slots |
-| `permission`                    | `scoped` | Headless permissions for the built-in application commands |
-| `poll_seconds`                  | `15`     | Time between supervisor checks |
-| `usage_backoff_minutes`         | `180`    | Pause launches after the agent reports a usage limit |
-| `rate_limit_hold_minutes`       | `30`     | ATS claim hold duration. Zero disables holds |
-| `awaiting_code_retry_minutes`   | `30`     | Time before a pending verification outcome is processed |
-| `awaiting_code_max_retries`     | `2`      | Maximum pre-click requeues per job |
-| `drain_grace_minutes`           | `10`     | Time for an in-flight marked attempt to finish during shutdown or browser recovery |
-| `log_transcripts`                | `false`  | Include scrubbed agent output in worker logs. It may contain secrets |
-| `max_pages`                     | `45`     | Start tab cleanup when the dedicated browser exceeds this count |
+| Setting                       | Default  | Meaning                                                                            |
+| ----------------------------- | -------- | ---------------------------------------------------------------------------------- |
+| `agent`                       | `codex`  | Agent CLI on PATH, either `codex` or `claude`                                      |
+| `model`                       | `null`   | Use the CLI's model default                                                        |
+| `effort`                      | `null`   | Use the CLI's reasoning default                                                    |
+| `count`                       | `1`      | Worker slots                                                                       |
+| `permission`                  | `scoped` | Headless permissions for the built-in application commands                         |
+| `poll_seconds`                | `15`     | Time between supervisor checks                                                     |
+| `usage_backoff_minutes`       | `180`    | Pause launches after the agent reports a usage limit                               |
+| `rate_limit_hold_minutes`     | `30`     | ATS claim hold duration. Zero disables holds                                       |
+| `awaiting_code_retry_minutes` | `30`     | Time before a pending verification outcome is processed                            |
+| `awaiting_code_max_retries`   | `2`      | Maximum pre-click requeues per job                                                 |
+| `drain_grace_minutes`         | `10`     | Time for an in-flight marked attempt to finish during shutdown or browser recovery |
+| `log_transcripts`             | `false`  | Include scrubbed agent output in worker logs. It may contain secrets               |
+| `max_pages`                   | `45`     | Start tab cleanup when the dedicated browser exceeds this count                    |
 
 A stop request, terminal hangup, or browser recovery drains workers.
 The supervisor terminates unmarked workers, allows marked attempts to
