@@ -285,12 +285,12 @@ describe("compiled jaf CLI", () => {
           expect(
             existsSync(fake.log) && readFileSync(fake.log, "utf8"),
           ).toContain("example model");
+          expect(workers(["logs"]).output).toContain("Started w2");
+          expect(workers(["logs", "--worker", "w1"]).output).toContain(
+            "Started w1",
+          );
         },
         { timeout: 10_000, interval: 100 },
-      );
-      expect(workers(["logs"]).output).toContain("Started w2");
-      expect(workers(["logs", "--worker", "w1"]).output).toContain(
-        "Started w1",
       );
       expect(workers(["logs", "--worker", "w1"]).output).not.toContain(
         "example model",

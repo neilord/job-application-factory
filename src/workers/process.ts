@@ -18,7 +18,7 @@ import type { WorkspacePaths } from "../config/index.js";
 import { type exitCodes, JafError } from "../errors.js";
 import { openDatabase, transaction } from "../store/database.js";
 import { type ClaimCaps, Store } from "../store/index.js";
-import { killOrphan, processIdentity } from "./identity.js";
+import { killOrphan, processIdentity, unknownIdentity } from "./identity.js";
 import type { WorkerSettings } from "./settings.js";
 import {
   backoffUntil,
@@ -64,8 +64,10 @@ function readState(workspace: WorkspacePaths): SupervisorState | undefined {
 }
 
 function isCurrent(state: SupervisorState | undefined): boolean {
-  return Boolean(
-    state?.identity && processIdentity(state.pid) === state.identity,
+  if (!state) return false;
+  const live = processIdentity(state.pid);
+  return (
+    live === unknownIdentity || (live !== undefined && live === state.identity)
   );
 }
 
@@ -168,10 +170,16 @@ export async function runSupervisor(
   caps: ClaimCaps,
   ready: (pid: number) => void,
 ) {
+  const identity = processIdentity(process.pid);
+  if (typeof identity !== "string")
+    throw new JafError(
+      "CONFLICT",
+      "Could not verify the worker supervisor process identity.",
+    );
   const store = Store.open(workspace);
   const state: SupervisorState = {
     pid: process.pid,
-    identity: processIdentity(process.pid) ?? "",
+    identity,
     session: randomUUID(),
     agent: settings.agent,
     permission: settings.permission,
@@ -207,11 +215,6 @@ export async function runSupervisor(
           "STOPPED",
           "Workspace is stopped. Run jaf resume to continue.",
         );
-      if (!state.identity)
-        throw new JafError(
-          "INTERNAL",
-          "Could not identify the worker supervisor process.",
-        );
       rmSync(stopFile(workspace), { force: true });
       state.workers = previous?.workers ?? [];
       writeState(workspace, state);
@@ -222,7 +225,9 @@ export async function runSupervisor(
       if (worker.identity) {
         killOrphan(worker.pid, worker.identity);
         const deadline = performance.now() + 5_000;
-        while (processIdentity(worker.pid) === worker.identity) {
+        for (;;) {
+          const live = processIdentity(worker.pid);
+          if (live !== worker.identity && live !== unknownIdentity) break;
           if (performance.now() >= deadline)
             throw new JafError(
               "CONFLICT",
@@ -274,9 +279,9 @@ export async function runSupervisor(
             );
             if (registered) return registered;
             const identity = processIdentity(pid);
-            if (!identity)
+            if (typeof identity !== "string")
               throw new JafError(
-                "INTERNAL",
+                "CONFLICT",
                 `Could not identify worker ${name} (PID ${pid}).`,
               );
             return { name, pid, identity, session: state.session };
