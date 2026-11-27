@@ -166,6 +166,35 @@ with `"Decline to answer"` as the fallback. Each sensitive standing answer
 requires an opt-in for its category. Caps default to `{ per_company: 3, daily:
 null }`. Zero disables claims under the corresponding cap.
 
+### Setup status
+
+`jaf setup status [--json]` is read-only. It does not initialize a workspace,
+apply migrations, build CVs, launch Chrome, or claim jobs. SQLite opens in
+read-only mode and may maintain its WAL coordination files. The status command
+exits 0 for both complete and incomplete setup. Its JSON fields are
+`{ ok: true, complete: boolean, next, steps }`. Each step is
+`{ id: string, status: "done" | "todo" | "optional", detail: string }`.
+`next` is `{ step: string, detail: string, command?: string }` for the first
+`todo` step, or `null` when `complete` is true. If the workspace is absent,
+`next` points to `workspace` with `command: "jaf init"`, even with missing
+prerequisites. Interactive setup decisions are handled by the caller.
+
+| Step in order       | Condition for `done`                                                                  |
+| ------------------- | ------------------------------------------------------------------------------------- |
+| `prerequisites`     | Doctor's Node, Chrome, and agent checks pass.                                         |
+| `workspace`         | The initialized workspace database is readable.                                       |
+| `profile`           | The profile is valid and passes the same placeholder check as claims.                 |
+| `answers`           | Standing answers are valid.                                                           |
+| `preferences`       | Preferences are valid and at least one role family differs from the shipped template. |
+| `cv`                | At least one current generated PDF or usable supplied PDF is available.               |
+| `browser`           | The dedicated browser profile directory exists. Otherwise optional.                   |
+| `email`             | Email is disabled or enabled with a provider. Otherwise optional.                     |
+| `boards`            | At least one public ATS board is registered.                                          |
+| `postings`          | At least one posting has been discovered.                                             |
+| `queue`             | At least one screened and ranked job is claimable now.                                |
+| `first_application` | At least one released attempt has a recorded outcome, including skips.                |
+| `workers`           | Optional.                                                                             |
+
 ## Store API
 
 Import from `src/store/index.ts` using a `.js` extension in TypeScript
@@ -450,12 +479,21 @@ Commands can use `parseOptions`, `required`, and `readJson` from
 `jaf cv build [--variant <name>]` reads the path in
 `profile.yaml` → `canonical_cv_source`, resolving relative paths against the
 workspace. The canonical YAML defines ordered sections of entries and optional
-named variants that select entries by ID. The `default` variant includes every
-entry. Variant selection preserves canonical section and entry order.
+named variants. A variant either selects entries by ID with `include` and an
+optional `headline`, or supplies a PDF with `file`. File paths resolve from the
+workspace root. Generated variants preserve canonical section and entry order.
+The implicit `default` includes every canonical entry when sections exist. A
+`variants.default.file` entry supplies the default explicitly. File-only YAML
+can omit `sections` or set it to `[]` and has a default only if explicitly
+defined. Role-family mappings may name any configured or implicit variant.
 
-The command returns `builds: Array<{ variant: string; path: string; sha256: string }>`.
-PDFs are saved under `cv/` with their SHA-256 in the filename. Build the
-`suggested_cv_variant` returned by `next`, then pass the actual variant to
+A build returns `builds: Array<{ variant: string; path: string; sha256: string }>`.
+Generated PDFs are saved under `cv/` with their SHA-256 in the filename. Supplied
+PDFs must be readable regular files, start with `%PDF-`, and be at most 5 MiB.
+Build reports the supplied file's absolute path and SHA-256. `jaf cv list`
+returns `variants` with the same item shape and lists valid supplied PDFs and
+generated PDFs whose on-disk bytes match the current inputs. Listing is read-only.
+Build the `suggested_cv_variant` returned by `next`, then pass the actual variant to
 `record --cv-variant`. With a verified `form attach`, `record` uses the stored
 source path and attachment hash, and `--cv-path` can be omitted. If the source
 has changed or is unreadable, `record` returns a warning with the original
@@ -466,7 +504,8 @@ records a hash of the file at record time. An unknown variant returns
 ## CLI output and errors
 
 All commands accept `--json` and write a single compact JSON object to stdout.
-The default success output is indented JSON, with text for help. For
+The default success output is indented JSON, with text for help, `doctor`, and
+`setup status`. For
 `jobs add --json <file>`, the flag takes the seed file and enables compact
 output. The global form `jaf --json jobs add --json <file>` is also supported.
 
@@ -477,8 +516,20 @@ An exact normalized title or synonym wins before a whole-phrase match.
 Within either match type, configuration order breaks ties. On an empty queue, all five
 `next` result fields are null and exit code is zero. `record` reads a JSON
 array of `AnswerInput` and returns the finalized `attempt`. Use `[]` when
-no questions were answered. `doctor` reports `node`, `config`, `database`,
-`codex`, `claude`, `chrome`, and `browser` checks. Missing programs are warnings.
+no questions were answered.
+
+`doctor` always checks `node` (24 or newer), `chrome` (a Chrome or Chromium
+executable), and `agents` (at least one of `codex` and `claude` on PATH).
+Each check has `status: "ok" | "warn" | "missing" | "invalid" |
+"not_initialized"` and optional `detail` and `fix` fields. Chrome reports
+`detail: { path }` when found. Agents report
+`detail: { codex: { found, path }, claude: { found, path } }`, with `null` for
+missing paths. Before init, the workspace check is
+`{ "status": "not_initialized", "fix": "jaf init" }`. Once workspace files
+exist, doctor checks `config`, `database`, and the dedicated `browser`.
+Configuration issues are reported in `detail.issues` when available. A stopped
+dedicated browser is a warning. Required check failures exit 5 with complete
+results in `error.details.checks`. On success, results are in `checks`.
 
 Errors in JSON mode are written to stdout with this shape. The optional
 `details` is a JSON value. Without `--json`, errors are written to stderr.

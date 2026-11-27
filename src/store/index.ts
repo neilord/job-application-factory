@@ -24,7 +24,12 @@ import {
   registeredSpec,
 } from "../registry/schema.js";
 import { validate } from "../validation.js";
-import { checkDatabase, openDatabase, transaction } from "./database.js";
+import {
+  checkDatabase,
+  openDatabase,
+  openReadOnlyDatabase,
+  transaction,
+} from "./database.js";
 import {
   jobFingerprint,
   normalizeCompany,
@@ -167,7 +172,12 @@ const readyJobFilter = `
     )
 `;
 const queueOrder = "score DESC, first_seen_at, id";
-const readyJobs = `SELECT j.* ${readyJobFilter} ORDER BY ${queueOrder} LIMIT ?`;
+function readyJobs(screenedOnly: boolean): string {
+  const screening = screenedOnly
+    ? "AND EXISTS (SELECT 1 FROM screens WHERE job_id = j.id)"
+    : "";
+  return `SELECT j.* ${readyJobFilter} ${screening} ORDER BY ${queueOrder} LIMIT ?`;
+}
 
 export class Store {
   private constructor(
@@ -187,6 +197,10 @@ export class Store {
 
   static check(workspace: WorkspacePaths): { schema_version: number } {
     return checkDatabase(workspace.db);
+  }
+
+  static openReadOnly(workspace: WorkspacePaths): Store {
+    return new Store(workspace, openReadOnlyDatabase(workspace.db));
   }
 
   close(): void {
@@ -681,6 +695,39 @@ export class Store {
     );
   }
 
+  setupProgress(caps?: ClaimCaps) {
+    return transaction(
+      this.db,
+      () => {
+        const history = this.db
+          .prepare(`
+        SELECT (EXISTS (SELECT 1 FROM board_postings) OR EXISTS (
+          SELECT 1 FROM events WHERE kind = 'board.fetched'
+            AND json_extract(payload, '$.fetched') > 0
+        )) AS postings, EXISTS (
+          SELECT 1 FROM attempts WHERE released_at IS NOT NULL AND status IS NOT NULL
+        ) AS first_application
+      `)
+          .get();
+        const stopped = this.isStopped();
+        const queued =
+          !stopped &&
+          caps !== undefined &&
+          this.eligibleJobs(caps, 1, new Date().toISOString(), true).length > 0;
+        return {
+          boards: this.listBoards().some(
+            (board) => registeredSpec(board) !== null,
+          ),
+          postings: Boolean(history?.postings),
+          first_application: Boolean(history?.first_application),
+          queued,
+          stopped,
+        };
+      },
+      "DEFERRED",
+    );
+  }
+
   claimableSlots(caps: ClaimCaps, limit: number): number {
     return transaction(
       this.db,
@@ -714,10 +761,15 @@ export class Store {
     );
   }
 
-  private eligibleJobs(caps: ClaimCaps, limit: number, now: string): JobRow[] {
+  private eligibleJobs(
+    caps: ClaimCaps,
+    limit: number,
+    now: string,
+    screenedOnly = false,
+  ): JobRow[] {
     if (caps.daily != null && this.dailyUsage(now) >= caps.daily) return [];
     return this.db
-      .prepare(readyJobs)
+      .prepare(readyJobs(screenedOnly))
       .all(caps.per_company, now, limit) as unknown as JobRow[];
   }
 

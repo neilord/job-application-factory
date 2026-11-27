@@ -206,6 +206,21 @@ try {
     paths.profile,
     profile.replace("alex@example.com", "fixture@example.test"),
   );
+  const supplied = join(workspace, "fixture-cv.pdf");
+  const cvContent = "%PDF-1.7\nFictional CV for smoke testing.\n";
+  await writeFile(supplied, cvContent);
+  await writeFile(
+    join(workspace, "cv.yaml"),
+    "variants:\n  engineering:\n    file: fixture-cv.pdf\n",
+  );
+  const {
+    builds: [{ path: cv, sha256: expectedHash }],
+  } = await run(["cv", "build"]);
+  assert.equal(cv, supplied);
+  assert.equal(
+    expectedHash,
+    createHash("sha256").update(cvContent).digest("hex"),
+  );
   await run(["browser", "start", "--headless"]);
   const { origin: browserOrigin } = await run(["browser", "status"]);
   const port = Number(new URL(browserOrigin).port);
@@ -310,11 +325,11 @@ try {
     job,
     JSON.stringify({
       board: { ats: "ashby", slug: "example", company: "Example Co", url },
-      job: { ats_job_id: "test-job", title: "Test role", url },
+      job: { ats_job_id: "test-job", title: "Software Engineer", url },
     }),
   );
   await run(["jobs", "add", "--json", job]);
-  const { attempt_id, claim_token } = await run([
+  const { attempt_id, claim_token, suggested_cv_variant } = await run([
     "next",
     "--claim",
     "--worker",
@@ -323,6 +338,7 @@ try {
   attempt = attempt_id;
   assert.ok(attempt);
   assert.ok(claim_token);
+  assert.equal(suggested_cv_variant, "engineering");
   const submit = [
     "form",
     "submit",
@@ -416,9 +432,6 @@ try {
     true,
   );
 
-  const cv = join(workspace, "cv.txt");
-  const cvContent = "Fictional CV for smoke testing.";
-  await writeFile(cv, cvContent);
   await beforeCommand(
     (method) => method === "DOM.setFileInputFiles",
     "history.replaceState(null, '', '?review-changed')",
@@ -483,18 +496,17 @@ try {
     }, { once: true })`,
   );
   const substituted = await run(attach);
-  assert.deepEqual(substituted.files, ["cv.txt"]);
+  assert.deepEqual(substituted.files, ["fixture-cv.pdf"]);
   assert.equal(substituted.verified, false);
   assert.equal(substituted.sha256, null);
   assert.equal(stagedCv(), null);
 
   const upload = await run(attach);
-  assert.deepEqual(upload.files, ["cv.txt"]);
+  assert.deepEqual(upload.files, ["fixture-cv.pdf"]);
   assert.equal(upload.verified, true);
   assert.equal(upload.attempt_id, attempt);
-  const expectedHash = createHash("sha256").update(cvContent).digest("hex");
   assert.equal(upload.sha256, expectedHash);
-  assert.equal(await inPage(targetId, "window.uploadedFile"), "cv.txt");
+  assert.equal(await inPage(targetId, "window.uploadedFile"), "fixture-cv.pdf");
 
   assert.equal(
     (await run(["form", "check", ...target, "--fields", edits])).verified,
@@ -621,6 +633,7 @@ try {
   assert.equal(successes.length, 1, JSON.stringify(duplicate));
   assert.equal(successes[0].clicked, true);
   assert.equal(successes[0].attempt.click_marker_at, clickMarker());
+  assert.equal(successes[0].attempt.cv_sha256, expectedHash);
   assert.equal(duplicate.find(({ ok }) => !ok).error.code, "CONFLICT");
   assert.equal((await run(submit, 3)).error.code, "CONFLICT");
   await waitForTitle(targetId, confirmation);
@@ -649,7 +662,7 @@ try {
   assert.match(submissions[0].body, /received:Alex Example/);
   assert.match(submissions[0].body, /name="region"\r\n\r\nau\r\n/);
   assert.match(submissions[0].body, /name="terms"\r\n\r\non\r\n/);
-  assert.match(submissions[0].body, /filename="cv.txt"/);
+  assert.match(submissions[0].body, /filename="fixture-cv\.pdf"/);
   assert.ok(submissions[0].body.includes(cvContent));
 
   await writeFile(cv, "Edited after the upload.");
@@ -692,6 +705,11 @@ try {
   assert.equal(recorded.cv_attachment_path, finalStagedCv);
   assert.equal(await readFile(finalStagedCv, "utf8"), cvContent);
   assert.match(warnings?.[0] ?? "", /changed/i);
+  const {
+    packs: [{ cv: exported }],
+  } = await run(["export", String(attempt)]);
+  assert.equal(exported.sha256, expectedHash);
+  assert.equal(await readFile(exported.path, "utf8"), cvContent);
 
   const db = new DatabaseSync(join(workspace, "jaf.db"), {
     readOnly: true,

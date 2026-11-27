@@ -20,8 +20,9 @@ function fieldPaths(
     return Object.entries(schema.properties).flatMap(([name, field]) =>
       fieldPaths(field, prefix ? `${prefix}.${name}` : name),
     );
-  if (schema.oneOf?.some((variant) => variant.properties))
-    return schema.oneOf.flatMap((variant) => fieldPaths(variant, prefix));
+  const variants = schema.oneOf ?? schema.anyOf;
+  if (variants?.some((variant) => variant.properties))
+    return variants.flatMap((variant) => fieldPaths(variant, prefix));
   if (
     typeof schema.items === "object" &&
     !Array.isArray(schema.items) &&

@@ -1,5 +1,10 @@
 # Configuration
 
+Run `jaf doctor` to check for Node.js 24 or newer, Chrome or Chromium, and at
+least one of Codex and Claude Code on `PATH`. Before initialization, doctor
+also reports `not_initialized` and points to `jaf init`. Use `--json` to read
+the full report programmatically, including when doctor exits with code 5.
+
 Run `jaf init` to create the YAML templates in `JAF_HOME`. The default workspace
 is `~/.jaf`. Relative `JAF_HOME` paths resolve from the invoking directory.
 Replace the fictional profile, answers, and CV with your own information.
@@ -7,6 +12,14 @@ An `example.com` profile email blocks `jaf next --claim` and `jaf form submit`.
 Run `jaf doctor` after editing. It reports placeholder identities and YAML or
 validation errors with the affected file and field path. It also validates the
 canonical CV at `canonical_cv_source` and every role family's CV variant.
+
+Run `jaf setup status` for the next setup step. With `--json`, the report
+includes all step states and the next command when one is available. It checks
+that the profile has been personalized, the standing answers are valid, at
+least one role family is customized, and a usable CV is available. It also
+checks board registration, discovery, the claimable queue, and a recorded
+application outcome. The dedicated browser profile, email integration, and
+worker supervisor are optional for setup completion.
 
 The [workspace schemas](../src/config/schema.ts) and
 [canonical CV schema](../src/cv/schema.ts) define accepted keys and defaults.
@@ -155,7 +168,7 @@ previously screened postings are reevaluated.
 | --------------------------------- | ---------------------------------------------------------------------------------------- |
 | `headline`                        | Optional default headline.                                                               |
 | `summary`                         | Optional summary.                                                                        |
-| `sections[].heading`              | Section heading. Include at least one section.                                           |
+| `sections[].heading`              | Section heading. Include at least one section for generated CVs.                         |
 | `sections[].entries[].id`         | Unique entry ID. Include at least one entry per section.                                 |
 | `sections[].entries[].title`      | Entry title.                                                                             |
 | `sections[].entries[].detail`     | Optional detail.                                                                         |
@@ -163,12 +176,26 @@ previously screened postings are reevaluated.
 | `sections[].entries[].highlights` | List of achievements or details. Defaults to `[]`.                                       |
 | `variants.<name>.headline`        | Optional override of the default headline. Defaults to the CV's headline when available. |
 | `variants.<name>.include`         | At least one existing entry ID, each used at most once.                                  |
+| `variants.<name>.file`            | PDF path, absolute or relative to `JAF_HOME`. Use this by itself for a supplied PDF.     |
 
 Entry IDs and variant names use lowercase letters and digits separated by
 single hyphens and are at most 48 characters. The `variants` map defaults to
-`{}`. The name `default` is reserved for the built-in full CV. Variants keep
-the source order of sections and entries. Run `jaf cv build` for all variants
-or `jaf cv build --variant engineering` for a configured variant.
+`{}`. Generated variants keep the source order of sections and entries. With
+sections, the implicit `default` includes the full CV. To supply the default
+PDF explicitly, set `variants.default.file`. For a file-only CV, omit `sections`
+or set it to `[]`. Define a named PDF variant and use its name for the role
+family's `cv_variant`.
+
+```yaml
+variants:
+  engineering:
+    file: resumes/fictional-engineering.pdf
+```
+
+Run `jaf cv build` for all variants or `jaf cv build --variant engineering` for
+one. Supplied PDFs must be regular files with a `%PDF-` header and a maximum
+size of 5 MiB. Build returns the path and SHA-256 for each PDF. Run `jaf cv list`
+to see usable supplied PDFs and current generated builds.
 
 ## Installing the CLI from source
 

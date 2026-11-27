@@ -7,9 +7,17 @@ import {
 } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  truncateSync,
+  writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -86,6 +94,15 @@ describe("compiled jaf CLI", () => {
     );
   }
 
+  function prerequisiteEnv() {
+    const fake = fakeAgents(temp.workspace.root);
+    const chrome = process.platform === "win32" ? "chrome.exe" : "chromium";
+    writeFileSync(join(dirname(fake.cli("codex")), chrome), "fixture", {
+      mode: 0o700,
+    });
+    return { ...temp.env, ...fake.env };
+  }
+
   it("reports the package version and runtime from both spellings", () => {
     const manifest = JSON.parse(
       readFileSync(join(project, "package.json"), "utf8"),
@@ -99,6 +116,226 @@ describe("compiled jaf CLI", () => {
     expect(run(["version"])).toMatchObject(expected);
     expect(run(["--version"])).toMatchObject(expected);
   });
+
+  it("reports prerequisites and one workspace check before init", () => {
+    const root = join(temp.workspace.root, "absent");
+    const env = { ...temp.env, JAF_HOME: root, PATH: "" };
+    const outcome = run(["doctor"], 5, env);
+    expect(outcome).toMatchObject({
+      ok: false,
+      error: {
+        code: "DOCTOR_FAILED",
+        details: {
+          workspace: root,
+          checks: {
+            node: {
+              status: "ok",
+              detail: expect.stringContaining(process.versions.node),
+            },
+            chrome: { status: expect.stringMatching(/^(ok|missing)$/) },
+            agents: {
+              status: "missing",
+              detail: {
+                codex: { found: false, path: null },
+                claude: { found: false, path: null },
+              },
+              fix: expect.stringContaining("PATH"),
+            },
+            workspace: { status: "not_initialized", fix: "jaf init" },
+          },
+        },
+      },
+    });
+    expect(Object.keys(outcome.error.details.checks)).toEqual([
+      "node",
+      "chrome",
+      "agents",
+      "workspace",
+    ]);
+    const human = spawnSync(process.execPath, [cli, "doctor"], {
+      env,
+      encoding: "utf8",
+    });
+    expect(human.status).toBe(5);
+    expect(human.stderr).toContain("workspace: not_initialized · jaf init");
+    expect(human.stderr).not.toContain("ENOENT");
+    expect(existsSync(root)).toBe(false);
+  });
+
+  it("prioritizes init in setup status on an empty or missing workspace", () => {
+    const env = { ...temp.env, PATH: "" };
+    const expected = {
+      ok: true,
+      complete: false,
+      next: {
+        step: "workspace",
+        detail: "Initialize the workspace.",
+        command: "jaf init",
+      },
+      steps: expect.arrayContaining([
+        expect.objectContaining({ id: "prerequisites", status: "todo" }),
+        expect.objectContaining({ id: "workspace", status: "todo" }),
+      ]),
+    };
+    expect(run(["setup", "status"], 0, env)).toMatchObject(expected);
+    expect(readdirSync(temp.workspace.root)).toEqual([]);
+    const absent = join(temp.workspace.root, "absent");
+    expect(
+      run(["setup", "status"], 0, { ...env, JAF_HOME: absent }),
+    ).toMatchObject(expected);
+    expect(existsSync(absent)).toBe(false);
+    const human = spawnSync(process.execPath, [cli, "setup", "status"], {
+      env,
+      encoding: "utf8",
+    });
+    expect(human.status).toBe(0);
+    expect(human.stdout).toContain("Next: jaf init");
+  });
+
+  it("reports setup progress from init to a recorded outcome", () => {
+    const env = prerequisiteEnv();
+    rmSync(
+      join(env.PATH, process.platform === "win32" ? "claude.cmd" : "claude"),
+    );
+    const status = () => run(["setup", "status"], 0, env);
+    const next = (step: string, command?: string) => {
+      const progress = status();
+      expect(progress).toMatchObject({ complete: false, next: { step } });
+      expect(progress.next.command).toBe(command);
+      return progress.steps;
+    };
+    const { root, answers, preferences, profile, browser, cv } = temp.workspace;
+    const cvSource = join(root, "cv.yaml");
+    run(["init"]);
+    expect(
+      next("profile").map(({ id, status }: { id: string; status: string }) => [
+        id,
+        status,
+      ]),
+    ).toEqual([
+      ["prerequisites", "done"],
+      ["workspace", "done"],
+      ["profile", "todo"],
+      ["answers", "done"],
+      ["preferences", "todo"],
+      ["cv", "todo"],
+      ["browser", "optional"],
+      ["email", "done"],
+      ["boards", "todo"],
+      ["postings", "todo"],
+      ["queue", "todo"],
+      ["first_application", "todo"],
+      ["workers", "optional"],
+    ]);
+    configureCandidate();
+    const originalAnswers = readFileSync(answers);
+    writeFileSync(answers, "answers: [");
+    next("answers");
+    writeFileSync(answers, originalAnswers);
+    const originalPreferences = readFileSync(preferences, "utf8");
+    writeFileSync(
+      preferences,
+      originalPreferences.replace(
+        "favorites: []",
+        "favorites: [Fictional Books]",
+      ),
+    );
+    next("preferences");
+    const customized = originalPreferences.replace(
+      "software-engineering",
+      "catalog-engineering",
+    );
+    writeFileSync(
+      preferences,
+      customized.replace("enabled: false", "enabled: true"),
+    );
+    expect(next("preferences")).toContainEqual(
+      expect.objectContaining({ id: "email", status: "optional" }),
+    );
+    writeFileSync(
+      preferences,
+      customized
+        .replace("enabled: false", "enabled: true")
+        .replace("provider: null", "provider: fixture"),
+    );
+    mkdirSync(browser);
+    expect(next("cv", "jaf cv build")).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: "browser", status: "done" }),
+        expect.objectContaining({ id: "email", status: "done" }),
+      ]),
+    );
+    expect(readdirSync(cv)).toEqual([]);
+    run(["cv", "build"]);
+    next("boards", "jaf scout");
+    writeFileSync(
+      profile,
+      readFileSync(profile, "utf8").replace("Alex Example", "Alex Fixture"),
+    );
+    next("cv", "jaf cv build");
+    writeFileSync(
+      cvSource,
+      "variants:\n  engineering: { file: fixture.pdf }\n",
+    );
+    next("cv", "jaf cv build");
+    writeFileSync(join(root, "fixture.pdf"), "%PDF-1.7\nFictional CV\n");
+    next("boards", "jaf scout");
+
+    const store = Store.open(temp.workspace);
+    try {
+      const seeded = seed("setup-seeded", { title: "Software Engineer" });
+      store.addJob(seeded);
+      next("boards", "jaf scout");
+      const spec = {
+        ats: "ashby",
+        slug: seeded.board.slug,
+        company: seeded.board.company,
+      } as const;
+      const board = store.registerBoard({
+        ...spec,
+        url: boardUrl(spec),
+        added_by: "test",
+      });
+      next("postings", "jaf discover");
+      store.refreshBoard(
+        board,
+        ["Software Engineer", "Software Developer"].map((title, index) => ({
+          ats_job_id: `setup-discovered-${index}`,
+          title,
+          url: `https://example.test/jobs/${index}`,
+          apply_url: null,
+          location: "US",
+          work_mode: "remote",
+          posted_at: null,
+          description: "Develop a fictional library catalog.",
+        })),
+        "fixture",
+      );
+      next("queue", "jaf screen && jaf rank");
+      run(["screen"]);
+      next("queue", "jaf screen && jaf rank");
+      run(["rank"]);
+      next("first_application", "jaf next --claim --worker setup");
+      const claim = run(["next", "--claim", "--worker", "fixture"]);
+      expect(claim.attempt_id).toBeGreaterThan(0);
+      next("first_application", "jaf next --claim --worker setup");
+      run([
+        "skip",
+        String(claim.attempt_id),
+        "--reason",
+        "FIT",
+        "--note",
+        "Fictional outcome",
+        "--claim-token",
+        claim.claim_token,
+      ]);
+      expect(status()).toMatchObject({ complete: true, next: null });
+      run(["stop"]);
+      next("queue", "jaf resume");
+    } finally {
+      store.close();
+    }
+  }, 35_000);
 
   it("refuses to doctor, claim, or submit with the fictional profile", () => {
     run(["init"]);
@@ -116,8 +353,8 @@ describe("compiled jaf CLI", () => {
           details: {
             checks: {
               config: {
-                status: "error",
-                message: expect.stringContaining("fictional"),
+                status: "invalid",
+                detail: { message: expect.stringContaining("fictional") },
               },
             },
           },
@@ -161,6 +398,7 @@ describe("compiled jaf CLI", () => {
 
   it("validates a custom canonical CV source and all requested role variants", () => {
     run(["init"]);
+    const env = prerequisiteEnv();
     const { profile, preferences, root } = temp.workspace;
     const cv = join(root, "cv.yaml");
     const custom = join(root, "custom cv.yaml");
@@ -174,15 +412,17 @@ describe("compiled jaf CLI", () => {
         ),
     );
     const cvError = (file: string, path: string) =>
-      expect(run(["doctor"], 5)).toMatchObject({
+      expect(run(["doctor"], 5, env)).toMatchObject({
         error: {
           details: {
             checks: {
               config: {
-                status: "error",
-                details: expect.arrayContaining([
-                  expect.objectContaining({ file, path }),
-                ]),
+                status: "invalid",
+                detail: {
+                  issues: expect.arrayContaining([
+                    expect.objectContaining({ file, path }),
+                  ]),
+                },
               },
             },
           },
@@ -207,7 +447,11 @@ describe("compiled jaf CLI", () => {
         "cv_variant: default",
       ),
     );
-    expect(run(["doctor"]).checks.config.status).toBe("ok");
+    expect(run(["doctor"], 0, env).checks.config.status).toBe("ok");
+    writeFileSync(custom, "variants:\n  supplied: { file: supplied.pdf }\n");
+    cvError(preferences, "role_families.0.cv_variant");
+    writeFileSync(custom, "variants:\n  default: { file: supplied.pdf }\n");
+    expect(run(["doctor"], 0, env).checks.config.status).toBe("ok");
   }, 20_000);
 
   it("starts one detached supervisor, reports workers and logs, and stops cleanly", async () => {
@@ -428,13 +672,31 @@ describe("compiled jaf CLI", () => {
     });
     expect(run(["init"])).toMatchObject({ ok: true, copied: [] });
     configureCandidate();
-    const checks = run(["doctor"], 0, { ...temp.env, PATH: "" }).checks;
+    expect(run(["doctor"], 5, { ...temp.env, PATH: "" })).toMatchObject({
+      error: {
+        code: "DOCTOR_FAILED",
+        details: {
+          checks: {
+            agents: { status: "missing" },
+            config: { status: "ok" },
+            database: { status: "ok" },
+          },
+        },
+      },
+    });
+    const checks = run(["doctor"], 0, prerequisiteEnv()).checks;
     expect(checks).toMatchObject({
       config: { status: "ok" },
       database: { status: "ok" },
       node: { status: "ok" },
-      codex: { status: "warning" },
-      claude: { status: "warning" },
+      chrome: { status: "ok", detail: { path: expect.any(String) } },
+      agents: {
+        status: "ok",
+        detail: {
+          codex: { found: true, path: expect.any(String) },
+          claude: { found: true, path: expect.any(String) },
+        },
+      },
     });
 
     writeFileSync(
@@ -543,6 +805,63 @@ describe("compiled jaf CLI", () => {
     });
   }, 20_000);
 
+  it("validates supplied PDFs and resolves explicit and implicit defaults", () => {
+    run(["init"]);
+    const yaml = join(temp.workspace.root, "cv.yaml");
+    const template = readFileSync(yaml, "utf8");
+    const pdf = join(temp.workspace.root, "supplied.pdf");
+    writeFileSync(
+      yaml,
+      "sections: []\nvariants:\n  supplied: { file: supplied.pdf }\n",
+    );
+    expect(
+      run(["cv", "build", "--variant", "default"], 3).error.details.available,
+    ).toEqual(["supplied"]);
+    const unusable = (message: RegExp) =>
+      expect(run(["cv", "build"], 2).error).toMatchObject({
+        code: "INVALID_CONFIG",
+        details: [
+          {
+            file: yaml,
+            path: "variants.supplied.file",
+            message: expect.stringMatching(message),
+          },
+        ],
+      });
+    unusable(/ENOENT/);
+    writeFileSync(pdf, "Fictional text file");
+    unusable(/%PDF-/);
+    writeFileSync(pdf, "%PDF-1.7\nFictional PDF\n");
+    truncateSync(pdf, 5 * 1024 * 1024 + 1);
+    unusable(/exceeds/);
+    writeFileSync(yaml, "variants:\n  supplied: { file: cv }\n");
+    unusable(/regular file|EISDIR/);
+
+    writeFileSync(pdf, "%PDF-1.7\nFictional PDF\n");
+    writeFileSync(
+      yaml,
+      `variants:\n  default: { file: ${JSON.stringify(pdf)} }\n`,
+    );
+    const [supplied] = run(["cv", "build"]).builds;
+    expect(supplied).toMatchObject({ path: pdf, variant: "default" });
+    writeFileSync(yaml, `${template}  supplied: { file: supplied.pdf }\n`);
+    expect(run(["cv", "list"]).variants).toEqual([
+      { ...supplied, variant: "supplied" },
+    ]);
+    const { builds } = run(["cv", "build"]);
+    expect(builds.map(({ variant }: { variant: string }) => variant)).toEqual([
+      "default",
+      "engineering",
+      "supplied",
+    ]);
+    expect(run(["cv", "list"]).variants).toEqual(builds);
+    writeFileSync(
+      yaml,
+      `${template}  supplied: { file: supplied.pdf, include: [library-catalog] }\n`,
+    );
+    expect(run(["cv", "build"], 2).error.code).toBe("INVALID_CONFIG");
+  }, 20_000);
+
   it("exports the pinned application, verified staged CV, and company history", async () => {
     run(["init"]);
     writeFileSync(
@@ -561,6 +880,13 @@ describe("compiled jaf CLI", () => {
     const sha256 = createHash("sha256").update(original).digest("hex");
     writeFileSync(source, original);
     writeFileSync(staged, original);
+    writeFileSync(
+      join(temp.workspace.root, "cv.yaml"),
+      "variants:\n  engineering:\n    file: cv/source.pdf\n",
+    );
+    const [built] = run(["cv", "build"]).builds;
+    expect(built).toEqual({ variant: "engineering", path: source, sha256 });
+    expect(run(["cv", "list"]).variants).toEqual([built]);
     const store = Store.open(temp.workspace);
     let first: number;
     let second: number;
@@ -585,10 +911,11 @@ describe("compiled jaf CLI", () => {
       first = claim();
       await store.attachCv(
         job.url,
-        source,
-        async () => ({
-          attachment: { path: staged, sha256 },
-        }),
+        built.path,
+        async (path) => {
+          expect(readFileSync(path)).toEqual(original);
+          return { attachment: { path: staged, sha256: built.sha256 } };
+        },
         first,
       );
       store.markClick(first, undefined, undefined, { worker: "fixture" });
@@ -1072,7 +1399,7 @@ describe("compiled jaf CLI", () => {
       ok: false,
       error: {
         code: "DOCTOR_FAILED",
-        details: { checks: { config: { status: "error" } } },
+        details: { checks: { config: { status: "invalid" } } },
       },
     });
   }, 20_000);
