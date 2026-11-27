@@ -258,7 +258,7 @@ export async function startBrowser(
   if (!chrome)
     throw new JafError("BROWSER", "Could not find Chrome or Chromium.");
   await mkdir(workspace.browser, { recursive: true, mode: 0o700 });
-  const deadline = performance.now() + 18_000;
+  const deadline = performance.now() + 25_000;
   const launch = (retry: boolean) =>
     launchChrome(workspace, chrome, {
       headless,

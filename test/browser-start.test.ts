@@ -92,5 +92,5 @@ it.each([false, true])(
       cleanup();
     }
   },
-  20_000,
+  30_000,
 );
