@@ -1,6 +1,6 @@
 import type { Config } from "../config/index.js";
 import { seniorityLevels } from "../config/schema.js";
-import { hasPhrase, namedCountries } from "../matching.js";
+import { hasPhrase, leadingCountry, locationCountries } from "../matching.js";
 import {
   type Job,
   normalizeIdentity,
@@ -92,48 +92,90 @@ function languageRequirement(
     })
   )
     return false;
-  const meets = (language: string) =>
-    profile.languages.some(
+  const pieces = clause.split(/\s*(?:,|\band\b|\bor\b)\s*/iu);
+  const meets = (language: string) => {
+    const ownPiece = pieces.find((piece) => hasPhrase(piece, language));
+    const requiredLevel = (ownPiece && languageLevel(ownPiece)) || level;
+    return profile.languages.some(
       (entry) =>
         normalizeIdentity(entry.language) === normalizeIdentity(language) &&
-        (level === 0 || languageLevel(entry.level) >= level),
+        languageLevel(entry.level) >= requiredLevel,
     );
+  };
   return /\b(?:or|either)\b/iu.test(clause)
     ? !mentioned.some(meets)
     : !mentioned.every(meets);
 }
 
+const applicationHeading =
+  /^(?:how to apply|apply|applying|(?:the )?application(?: (?:instructions|process|guidelines|requirements|policy))?|(?:candidate|applicant) (?:instructions|guidelines)|(?:hiring|recruitment|interview|selection) process|(?:technical |take-home )?assessments?)$/iu;
+const optionalHeading =
+  /^(?:nice to haves?|preferred(?: qualifications| skills)?|bonus(?: points)?|desirable(?: skills)?)$/iu;
+const standardHeading =
+  /^(?:requirements|(?:minimum|required) qualifications|qualifications|what you bring|what you(?:'|’)ll (?:do|bring)|must haves?|(?:key |job )?responsibilities|(?:about (?:the role|us|you)|benefits|perks|equal opportunity|job description))$/iu;
+const organizationSubject =
+  /^(?:(?:(?:join|meet|work with) )?(?:our|the) (?:[\p{L}-]+ ){0,3}(?:team|company|organization|business|client|founders?)\b|we (?:have|bring|boast|offer)\b)/iu;
+const newQualification =
+  /^(?:an? |the )?(?:(?:ability|eligibility) to obtain|(?:must|you (?:must|need|have|bring|possess)|we require)\b)/iu;
+
 function postingClauses(description: string) {
-  let optionalSection = false;
-  const clauses: { text: string; optional: boolean }[] = [];
+  let section = "";
+  const clauses: {
+    text: string;
+    optional: boolean;
+    applicationSection: boolean;
+  }[] = [];
   for (const line of description.split(/\r?\n/u)) {
-    const heading = line.trim().replace(/:\s*$/u, "");
+    const value = line.trim().replace(/^(?:[-*•]\s+|#+\s+)/u, "");
+    const colon = value.indexOf(":");
+    const heading = (colon < 0 ? value : value.slice(0, colon)).trim();
+    const recognized =
+      applicationHeading.test(heading) ||
+      optionalHeading.test(heading) ||
+      standardHeading.test(heading);
     if (
-      /^(?:nice to have|preferred(?: qualifications| skills)?|bonus(?: points)?|desirable(?: skills)?)$/iu.test(
-        heading,
-      )
+      recognized ||
+      (colon === value.length - 1 &&
+        /^[\p{L}][\p{L} &/-]{1,60}$/u.test(heading))
     ) {
-      optionalSection = true;
-      continue;
+      section = heading;
+      if (colon < 0 || colon === value.length - 1) continue;
     }
-    if (
-      /^(?:requirements|(?:minimum|required) qualifications|qualifications|what you bring|must haves?|responsibilities|benefits)$/iu.test(
-        heading,
-      )
-    ) {
-      optionalSection = false;
-      continue;
-    }
-    for (const clause of line.split(
-      /(?<!\b[UA]\.[SK]\.)(?<=[.!?;])\s+(?=[\p{Lu}\d])/u,
+    const content = recognized && colon >= 0 ? value.slice(colon + 1) : value;
+    for (const sentence of content.split(
+      /(?<!\b[UA]\.[SK]\.)(?<=[.!?])\s+(?=[\p{Lu}\d])|;\s*/u,
     )) {
-      const value = clause.trim().replace(/^[-*•]\s+/u, "");
-      if (value)
-        clauses.push({
-          text: value,
-          optional:
-            optional.test(value) || (optionalSection && !mandatory.test(value)),
-        });
+      const parts = sentence.split(/(,?\s+\b(?:and|but)\s+|,\s+)/iu);
+      let clause = parts[0] ?? "";
+      const push = () => {
+        const text = clause.trim();
+        if (text)
+          clauses.push({
+            text,
+            optional:
+              optional.test(text) ||
+              (optionalHeading.test(section) && !mandatory.test(text)),
+            applicationSection: applicationHeading.test(section),
+          });
+      };
+      for (let i = 1; i < parts.length; i += 2) {
+        const separator = parts[i] ?? "";
+        const part = parts[i + 1] ?? "";
+        // Keep lists together but isolate clauses with their own qualification.
+        if (
+          newQualification.test(part) ||
+          organizationSubject.test(part) ||
+          ((mandatory.test(clause) || proficiency.test(clause)) &&
+            optional.test(part)) ||
+          (optional.test(clause) && mandatory.test(part))
+        ) {
+          push();
+          clause = part;
+        } else {
+          clause += separator + part;
+        }
+      }
+      push();
     }
   }
   return clauses;
@@ -161,22 +203,32 @@ function explicitSeniority(
 }
 
 function yearsRequired(clause: string): number {
-  if (/\bor (?:an? )?(?:equivalent|comparable)\b/iu.test(clause)) return 0;
-  const matchYears = (value: string) =>
-    Array.from(
-      value.matchAll(
-        /\b(\d{1,2})(?:\s*(?:[-–—]|to)\s*\d{1,2})?\s*(?:\+\s*)?years?(?:['’])?\s+(?:of\s+)?(?:[\p{L}-]+\s+){0,3}experience\b/giu,
-      ),
-      (match) => Number(match[1]),
+  if (
+    organizationSubject.test(clause) &&
+    !/\b(?:requires?|expects?|(?:looking|searching) for|seeks?)\b/iu.test(
+      clause,
+    )
+  )
+    return 0;
+  const yearsPattern =
+    /\b(\d{1,2})(?:\s*(?:[-–—]|to)\s*\d{1,2})?\s*(?:\+\s*)?years?(?:['’])?\s+(?:of\s+)?(?:[\p{L}-]+\s+){0,3}experience\b/giu;
+  const equivalent =
+    /\b(?:equivalent|comparable|degree|diploma|certification|bachelor(?:['’]s)?|master(?:['’]s)?|ph\.?d\.?)\b/iu;
+  const alternatives = clause.split(/\bor\b/iu).map((part) => {
+    const years = Array.from(part.matchAll(yearsPattern), (match) =>
+      Number(match[1]),
     );
-  const alternatives = clause.split(/\bor\b/iu).map(matchYears);
-  return alternatives.every((years) => years.length > 0)
-    ? Math.min(...alternatives.map((years) => Math.max(...years)))
-    : Math.max(0, ...matchYears(clause));
+    if (years.length) return Math.max(...years);
+    return equivalent.test(part) ? 0 : null;
+  });
+  const minima = alternatives.filter((years) => years !== null);
+  return minima.length ? Math.min(...minima) : 0;
 }
 
 const forbidSponsorship =
-  /\b(?:without (?:(?:employment|employer|visa) )?sponsorship|(?:unable to|cannot|can't|do not|does not|will not|won't) (?:offer|provide|support|sponsor) (?:\w+ ){0,4}(?:sponsorship|visas?)|(?:visa )?sponsorship (?:is |will )?not (?:be )?(?:available|provided|offered|supported)|(?:unable to|cannot|can’t|can't|do not|does not|will not|won’t|won't) sponsor|no (?:visa )?sponsorship)\b/iu;
+  /\b(?:without (?:(?:employment|employer|visa) )?sponsorship|(?:unable to|cannot|can['’]t|do not|does not|will not|won['’]t) (?:offer|provide|support) (?:[\w-]+ ){0,4}(?:sponsorship|visas?)|(?:visa )?sponsorship (?:is |will )?not (?:be )?(?:available|provided|offered|supported)|(?:unable to|cannot|can['’]t|do not|does not|will not|won['’]t) sponsor|no (?:visa )?sponsorship(?=\s*(?:[.!?,;]|$)|\s+(?:in|for|available|offered|provided|will be (?:offered|provided)|is (?:available|offered|provided))\b))\b/iu;
+const sponsorshipPaperwork =
+  /\b(?:sponsorship|visa) (?:documents?|paperwork|forms?|fees?|letters?)\b/iu;
 const authorization =
   /\b(?:must (?:be |have )(?:legally )?(?:authori[sz](?:ed|ation)|(?:the )?right to work)|(?:work autho(?:ri[sz]ation|risation)|right to work) (?:is )?required)\b/iu;
 const currentClearance =
@@ -185,9 +237,72 @@ const obtainClearance =
   /\b(?:(?:ability|able|eligible|willing) to|must) (?:obtain|acquire|pass|qualify for)\b/iu;
 const clearanceLevel = /\b(top secret(?:\/sci)?|secret|public trust|dv|sc)\b/iu;
 const residency =
-  /\b(?:must (?:currently )?(?:reside|live|be (?:currently )?(?:based|located)) in|(?:current )?residency (?:in .+ )?(?:is )?required|only (?:consider|accept) (?:applicants|candidates) (?:currently )?(?:based|located|residing) in)\b/iu;
+  /\b(?:must (?:currently )?(?:reside|live|be (?:currently )?(?:based|located)) in|only (?:consider|accept) (?:applicants|candidates) (?:currently )?(?:based|located|residing) in|(?:current )?residency in)\s*/iu;
+const requiredRelocation =
+  /\b(?:must (?:be willing to )?relocate to|(?:be willing to )?relocate to)\s*/iu;
+const relocation =
+  /\b(?:or (?:be willing|agree|be able|plan) to relocate|(?:by|before) (?:the |your )?(?:start(?: date)?|first day|starting(?: work)?))\b/iu;
 const aiPolicy =
   /\b(?:do not|must not|may not|no) (?:use |using )?(?:generative )?(?:ai|chatgpt|artificial intelligence)(?: (?:tools|assistance|generated (?:answers|responses|content)))?\b|\b(?:use of )?(?:generative )?(?:ai|chatgpt|artificial intelligence)(?:[- ](?:generated (?:answers|responses|content)|tools|assistance))?(?: (?:in|during|for) (?:the |your )?(?:application|recruitment|hiring|interview|assessment|submission)(?: process)?)? (?:is |are )?(?:prohibited|forbidden|not (?:permitted|allowed|accepted))\b/iu;
+const candidateScope =
+  /\b(?:(?:applicants?|candidates?) (?:must|should|may|are|do not|cannot|can['’]t)|when (?:applying|you apply)|(?:in|during|for|on|with) (?:an? |the |your |this |our )?(?:job applications?|applications?|(?:application|hiring|recruitment|selection) process|(?:job |technical )?interviews?|(?:take-home |technical )?assessments?|résumés?|resumes?|cover letters?)|(?:your|the) (?:job application|cover letter|résumé|resume|interview answers?))\b/iu;
+const workplaceScope =
+  /\b(?:for|to|when|while|in) (?:[\w-]+ ){0,3}(?:customers?|clients?|production|workplace|customer support|day-to-day work)\b/iu;
+
+function allowedCountries(value: string): string[] {
+  const countries = [];
+  let rest = value;
+  while (true) {
+    const next = leadingCountry(rest);
+    if (!next) break;
+    countries.push(next.code);
+    const separator = /^\s*(?:,\s*(?:(?:or|and)\b)?|(?:or|and)\b|\/)\s*/iu.exec(
+      next.rest,
+    );
+    if (!separator) break;
+    rest = next.rest.slice(separator[0].length);
+  }
+  return countries;
+}
+
+function authorizationCountries(
+  clause: string,
+  restriction: RegExpExecArray,
+): string[] {
+  const before = clause.slice(0, restriction.index).trim();
+  const preposition = /^in\s+/iu.exec(before);
+  if (preposition) {
+    const countries = allowedCountries(before.slice(preposition[0].length));
+    if (countries.length) return countries;
+  }
+  const prefix = leadingCountry(before);
+  if (prefix && !prefix.rest.trim()) return [prefix.code];
+
+  const after = clause.slice(restriction.index + restriction[0].length);
+  const qualifier =
+    /^\s*(?:(?:to work|visas?|for (?:this|the) (?:job|role|position)|(?:is |will be )?(?:available|offered|provided))\s+)*(?:in|within|for)\s+/iu.exec(
+      after,
+    );
+  return qualifier ? allowedCountries(after.slice(qualifier[0].length)) : [];
+}
+
+function hasApplicationAiPolicy(
+  clause: string,
+  applicationSection: boolean,
+): boolean {
+  const rule = aiPolicy.exec(clause);
+  if (
+    !rule ||
+    /\b(?:we|our team|interviewers?|recruiters?)\s*$/iu.test(
+      clause.slice(0, rule.index),
+    )
+  )
+    return false;
+  return (
+    candidateScope.test(clause) ||
+    (applicationSection && !workplaceScope.test(clause))
+  );
+}
 
 export function screenJob(
   job: Job,
@@ -195,15 +310,13 @@ export function screenJob(
   { profile, preferences }: Pick<Config, "profile" | "preferences">,
 ): ScreenFinding[] {
   const findings = new Map<string, ScreenFinding>();
-  const block = (gate: string, evidence: string) => {
-    if (!findings.has(gate)) {
-      findings.set(gate, {
-        gate,
-        result: "fail",
-        evidence: evidence.slice(0, 500),
-      });
+  const add = (gate: string, evidence: string, result: "fail" | "flag") => {
+    const existing = findings.get(gate);
+    if (!existing || (existing.result === "flag" && result === "fail")) {
+      findings.set(gate, { gate, result, evidence: evidence.slice(0, 500) });
     }
   };
+  const block = (gate: string, evidence: string) => add(gate, evidence, "fail");
   if (job.closed_at) {
     block("closed", `Posting removed from its feed at ${job.closed_at}.`);
   }
@@ -247,56 +360,92 @@ export function screenJob(
       ].map((language) => [normalizeIdentity(language), language]),
     ).values(),
   ];
-  for (const { text: clause, optional } of postingClauses(description)) {
-    if (
-      aiPolicy.test(clause) &&
-      /\b(?:applicants?|applications?|apply|hiring|recruitment|interviews?|assessments?|submissions?|answers?|résumés?|resumes?|cover letters?|candidates?|responses?)\b/iu.test(
-        clause,
-      )
-    ) {
+  for (const { text: clause, optional, applicationSection } of postingClauses(
+    description,
+  )) {
+    if (hasApplicationAiPolicy(clause, applicationSection))
       block("ai_policy", clause);
-    }
     if (optional) continue;
     if (languageRequirement(clause, profile, languages))
       block("language", clause);
     const maxYears = preferences.max_years_required;
     if (maxYears !== null && yearsRequired(clause) > maxYears)
       block("years", clause);
-    if (forbidSponsorship.test(clause) || authorization.test(clause)) {
-      const explicit = namedCountries(clause);
-      const location = job.location ?? "";
+
+    const sponsorshipRule = forbidSponsorship.exec(clause);
+    const sponsorship =
+      !sponsorshipPaperwork.test(clause) &&
+      (!sponsorshipRule?.[0].toLowerCase().startsWith("without ") ||
+        mandatory.test(clause))
+        ? sponsorshipRule
+        : null;
+    const authorizationRule = authorization.exec(clause);
+    const restriction = sponsorship ?? authorizationRule;
+    if (restriction) {
+      const explicit = authorizationRule
+        ? authorizationCountries(clause, authorizationRule)
+        : [];
+      if (!explicit.length)
+        explicit.push(...authorizationCountries(clause, restriction));
       const countries = explicit.length
         ? explicit
-        : /^[A-Z]{2}$/u.test(location)
-          ? [location]
-          : namedCountries(location);
-      const noSponsorship = forbidSponsorship.test(clause);
-      if (
-        countries.length &&
-        countries.every((country) => {
-          const status = profile.work_authorization[country];
-          return status
-            ? !status.authorized ||
-                (noSponsorship && status.requires_sponsorship)
-            : false;
-        })
-      )
-        block(noSponsorship ? "sponsorship" : "authorization", clause);
+        : locationCountries(job.location ?? "");
+      const gate = sponsorship ? "sponsorship" : "authorization";
+      const statuses = countries.map(
+        (country) => profile.work_authorization[country],
+      );
+      const eligible = statuses.some(
+        (status) =>
+          status?.authorized && (!sponsorship || !status.requires_sponsorship),
+      );
+      if (!eligible) {
+        if (!countries.length || statuses.some((status) => !status)) {
+          add(
+            gate,
+            `Jurisdiction or work authorization requires review. ${clause}`,
+            "flag",
+          );
+        } else {
+          block(gate, clause);
+        }
+      }
     }
-    if (residency.test(clause)) {
-      const countries = namedCountries(clause);
+
+    const moving = mandatory.test(clause)
+      ? requiredRelocation.exec(clause)
+      : null;
+    const residence = residency.exec(clause) ?? moving;
+    if (
+      residence &&
+      (!/\bresidency in\b/iu.test(residence[0]) || mandatory.test(clause))
+    ) {
+      const countries = allowedCountries(
+        clause.slice(residence.index + residence[0].length),
+      );
+      const permitsRelocation =
+        !/\bcurrently\b|\bcurrent residency\b/iu.test(clause) &&
+        (moving !== null || relocation.test(clause));
       if (
         countries.length &&
-        !/\bor\b/iu.test(clause) &&
-        !countries.includes(profile.location.country)
-      )
+        !countries.includes(profile.location.country) &&
+        !(permitsRelocation && profile.availability.willing_to_relocate)
+      ) {
         block("residency", clause);
+      }
     }
-    if (currentClearance.test(clause) && !obtainClearance.test(clause)) {
-      const requirement = clearanceLevel.exec(clause)?.[0];
+
+    const clearance = currentClearance.exec(clause);
+    if (clearance) {
+      const obtain = obtainClearance.exec(clause);
+      const obtainableAlternative =
+        obtain &&
+        (obtain.index < clearance.index + clearance[0].length ||
+          /\bor\b/iu.test(clause.slice(clearance.index, obtain.index)));
+      const requirement = clearanceLevel.exec(clearance[0])?.[0];
       if (
+        !obtainableAlternative &&
         !profile.security_clearances.some(
-          (clearance) => !requirement || hasPhrase(clearance, requirement),
+          (entry) => !requirement || hasPhrase(entry, requirement),
         )
       ) {
         block("clearance", clause);

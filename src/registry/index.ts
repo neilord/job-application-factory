@@ -1,8 +1,41 @@
+import { decodeHTML } from "entities";
 import { fetchBoard } from "../discovery/adapters.js";
 import type { PublicHttp } from "../discovery/http.js";
 import { JafError } from "../errors.js";
 import type { Store } from "../store/index.js";
+import { normalizeIdentity } from "../store/types.js";
 import { type BoardSpec, boardUrl } from "./schema.js";
+
+async function providerCompanyName(
+  spec: BoardSpec,
+  http: PublicHttp,
+): Promise<string | null> {
+  if (spec.ats === "greenhouse") {
+    const metadata = await http.json(
+      `https://boards-api.greenhouse.io/v1/boards/${spec.slug}`,
+    );
+    return metadata &&
+      typeof metadata === "object" &&
+      "name" in metadata &&
+      typeof metadata.name === "string"
+      ? metadata.name.trim() || null
+      : null;
+  }
+  if (spec.ats === "ashby" || spec.ats === "lever") {
+    const page = await http.html(boardUrl(spec));
+    const head = /<head\b[^>]*>([\s\S]*?)<\/head>/iu.exec(page)?.[1];
+    // Both hosted boards publish the account's display name as "<name> Jobs".
+    const title = head?.match(
+      /<meta\s+property=(["'])og:title\1\s+content=(["'])(.*?)\2\s*\/?\s*>/iu,
+    )?.[3];
+    return title
+      ? decodeHTML(title)
+          .replace(/\s+jobs\s*$/iu, "")
+          .trim() || null
+      : null;
+  }
+  return null;
+}
 
 export async function verifyAndRegisterBoard(
   store: Store,
@@ -10,7 +43,25 @@ export async function verifyAndRegisterBoard(
   spec: BoardSpec,
   actor: string,
 ) {
-  const { jobs } = await fetchBoard(spec, http);
+  const { jobs, companyNames } = await fetchBoard(spec, http);
+  if (actor === "scout") {
+    if (!companyNames.length) {
+      const name = await providerCompanyName(spec, http);
+      if (name) companyNames.push(name);
+    }
+    if (
+      !companyNames.length ||
+      companyNames.some(
+        (name) => normalizeIdentity(name) !== normalizeIdentity(spec.company),
+      )
+    ) {
+      throw new JafError(
+        "DISCOVERY",
+        "Scout could not corroborate the proposed employer using ATS metadata.",
+        { company: spec.company, provider_names: companyNames },
+      );
+    }
+  }
   const board = store.registerBoard({
     ats: spec.ats,
     slug: spec.slug,

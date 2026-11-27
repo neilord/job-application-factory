@@ -27,10 +27,19 @@ node dist/cli/index.js rank
 node dist/cli/index.js queue
 ```
 
-Run `node dist/cli/index.js scout --count 10` to find boards that match
-`preferences.yaml` using the configured agent.
+Use `jaf discover --limit 10` to refresh at most ten registered active boards
+in ATS and slug order. Each selected board's feed is read in full. A paginated
+Lever board is scanned twice before missing postings can close. Public feed
+requests honor robots rules and store provider rate-limit deadlines under the
+workspace's `cache/retry-after/` directory.
+
+Run `jaf scout --count 10` to find boards that match `preferences.yaml` using
+the configured agent. Scout registers a proposal only when feed or hosted-board
+metadata corroborates the proposed employer name.
 
 `screen` parks postings with an explicit conflict or a missing description.
+An uncertain sponsorship jurisdiction or a missing work authorization entry
+is saved as a review flag and the posting stays eligible for ranking.
 `rank` scores the remaining postings from `preferences.yaml` and makes them
 available to claim. The [CLI and Store contracts](docs/CONTRACTS.md) describe
 the gates, ranking signals, and how to claim jobs and record applications.

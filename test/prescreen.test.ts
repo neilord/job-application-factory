@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { preferencesSchema, profileSchema } from "../src/config/index.js";
 import { fetchBoard } from "../src/discovery/adapters.js";
+import { locationCountries } from "../src/matching.js";
 import { screenJob } from "../src/prescreen/index.js";
 import { rankJob } from "../src/rank/index.js";
 import { atsSchema } from "../src/registry/schema.js";
@@ -77,8 +78,6 @@ describe("prescreen gates", () => {
     "Use AI tools to improve the library catalog.",
     "3–8 years of experience.",
     "8 years of professional experience or 3 years of relevant experience.",
-    "Must live in Canada or be willing to relocate.",
-    "Must have the right to work in Canada.",
   ])("passes %s with the example profile", (description) => {
     expect(
       screenJob(job, description, { profile: profiles, preferences }),
@@ -224,4 +223,196 @@ describe("prescreen gates", () => {
       },
     });
   });
+});
+
+describe("adversarial eligibility calibration", () => {
+  const profile = {
+    ...profiles,
+    work_authorization: {
+      US: { authorized: true, requires_sponsorship: true },
+      CA: { authorized: false, requires_sponsorship: false },
+      DE: { authorized: true, requires_sponsorship: false },
+    },
+  };
+  const config = { profile, preferences };
+
+  it.each([
+    ["Application instructions:\nDo not use AI tools.", "ai_policy", "fail"],
+    [
+      "Do not use AI to write customer support responses.",
+      "eligibility",
+      "pass",
+    ],
+    [
+      "Responsibilities:\nAI tools are prohibited when responding to customers.",
+      "eligibility",
+      "pass",
+    ],
+    ["Do not use AI tools in your interview answers.", "ai_policy", "fail"],
+    [
+      "Application instructions:\nDo not use AI tools.\nResponsibilities:\nDo not use AI for customer service.",
+      "ai_policy",
+      "fail",
+    ],
+    ["We do not use AI in interviews.", "eligibility", "pass"],
+    [
+      "Candidates may not use AI to complete the exercise.",
+      "ai_policy",
+      "fail",
+    ],
+    ["How to apply: Do not use ChatGPT.", "ai_policy", "fail"],
+    ["Fluent German required, Spanish is a plus.", "language", "fail"],
+    [
+      "Our team has 10 years of experience, but you need 7 years of experience.",
+      "years",
+      "fail",
+    ],
+    [
+      "You need 3 years of experience and our team has 10 years of experience.",
+      "eligibility",
+      "pass",
+    ],
+    [
+      "We require ability to obtain a security clearance.",
+      "eligibility",
+      "pass",
+    ],
+    [
+      "Must have authorization to work in Germany without sponsorship.",
+      "eligibility",
+      "pass",
+    ],
+    [
+      "Our team requires candidates to have 10 years of experience.",
+      "years",
+      "fail",
+    ],
+    ["CA work authorization required.", "authorization", "fail"],
+    ["Candidates without sponsorship may apply.", "eligibility", "pass"],
+    [
+      "Applicants must relocate to Canada before starting.",
+      "residency",
+      "fail",
+    ],
+    ["Join our team with 10 years of experience.", "eligibility", "pass"],
+    ["Preferred qualifications: 8 years of experience.", "eligibility", "pass"],
+    [
+      "We cannot sponsor visas for this role working with customers in Germany.",
+      "sponsorship",
+      "fail",
+    ],
+    ["Fluent German is required, and Spanish is a plus", "language", "fail"],
+    [
+      "We require an active Secret clearance and the ability to obtain a Top Secret clearance.",
+      "clearance",
+      "fail",
+    ],
+    ["Our team has 10 years of experience.", "eligibility", "pass"],
+    [
+      "Requirements:\n8 years of engineering experience or a relevant degree.",
+      "eligibility",
+      "pass",
+    ],
+    [
+      "A degree or 8 years of relevant experience is required.",
+      "eligibility",
+      "pass",
+    ],
+    ["Required: 8 years of experience and a relevant degree.", "years", "fail"],
+    [
+      "No visa sponsorship documents are needed from you.",
+      "eligibility",
+      "pass",
+    ],
+    ["Must live in Canada or Germany.", "residency", "fail"],
+    ["Must live in Canada or the United States.", "eligibility", "pass"],
+    ["Must live in Canada or be willing to relocate.", "residency", "fail"],
+    [
+      "Must currently live in Canada. We help with relocation.",
+      "residency",
+      "fail",
+    ],
+    ["No visa sponsorship in Canada or Germany.", "eligibility", "pass"],
+    [
+      "No visa sponsorship in Canada. Germany is a customer market.",
+      "sponsorship",
+      "fail",
+    ],
+  ])("%s → %s %s", (description, gate, result) => {
+    expect(screenJob(job, description, config)).toEqual([
+      { gate, result, evidence: expect.any(String) },
+    ]);
+  });
+
+  it("allows explicit relocation alternatives using the profile", () => {
+    const willing = {
+      ...profile,
+      availability: { ...profile.availability, willing_to_relocate: true },
+    };
+    expect(
+      screenJob(job, "Must live in Canada or be willing to relocate.", {
+        profile: willing,
+        preferences,
+      }),
+    ).toMatchObject([{ gate: "eligibility", result: "pass" }]);
+    expect(
+      screenJob(
+        job,
+        "Must currently live in Canada. Relocation is available.",
+        {
+          profile: willing,
+          preferences,
+        },
+      ),
+    ).toMatchObject([{ gate: "residency", result: "fail" }]);
+  });
+
+  it("flags missing authorization for a named jurisdiction", () => {
+    expect(
+      screenJob(job, "Must have the right to work in France.", config),
+    ).toMatchObject([{ gate: "authorization", result: "flag" }]);
+  });
+
+  it("flags a restriction with no known jurisdiction, without parking", () => {
+    expect(
+      screenJob({ ...job, location: "Remote" }, "No visa sponsorship.", config),
+    ).toMatchObject([{ gate: "sponsorship", result: "flag" }]);
+  });
+
+  it("matches San Francisco, CA to the United States in screening and ranking", () => {
+    const california = { ...job, location: "San Francisco, CA" };
+    expect(screenJob(california, "No visa sponsorship.", config)).toMatchObject(
+      [{ gate: "sponsorship", result: "fail" }],
+    );
+    for (const [country, score] of [
+      ["CA", 0],
+      ["US", 2],
+    ] as const) {
+      expect(
+        rankJob(
+          california,
+          "",
+          {
+            ...preferences,
+            geographies: [country],
+            ranking_weights: { geography: 2 },
+          },
+          new Date(),
+        ).score,
+      ).toBe(score);
+    }
+  });
+});
+
+it.each([
+  ["San Francisco, CA", ["US"]],
+  ["US-CA", ["US"]],
+  ["Toronto, ON", ["CA"]],
+  ["Vancouver, BC, CA", ["CA"]],
+  ["Remote (CA)", ["CA"]],
+  ["Remote - United States", ["US"]],
+  ["Germany, Canada", ["DE", "CA"]],
+  ["San Francisco, CA; Berlin, Germany", ["US", "DE"]],
+])("resolves location country scope for %s", (location, expected) => {
+  expect(locationCountries(location)).toEqual(expected);
 });

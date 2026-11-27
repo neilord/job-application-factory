@@ -52,7 +52,12 @@ export const command: CommandDefinition = {
           "board",
         );
         return context.withStore((store) =>
-          verifyAndRegisterBoard(store, new PublicHttp(), board, "boards add"),
+          verifyAndRegisterBoard(
+            store,
+            PublicHttp.forWorkspace(context.workspace),
+            board,
+            "boards add",
+          ),
         );
       }
       case "list": {
@@ -70,7 +75,7 @@ export const command: CommandDefinition = {
           positionals: [provider, slug],
         } = parseOptions(args, {}, args.length ? 2 : 0);
         return context.withStore(async (store) => {
-          const http = new PublicHttp();
+          const http = PublicHttp.forWorkspace(context.workspace);
           const boards = store
             .listBoards(
               provider ? validate(atsSchema, provider, "ATS") : undefined,
@@ -101,7 +106,7 @@ export const command: CommandDefinition = {
           requireSuccessfulBoards(
             await registerBoards(
               store,
-              new PublicHttp(),
+              PublicHttp.forWorkspace(context.workspace),
               boards,
               "boards import",
             ),

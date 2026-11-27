@@ -34,7 +34,8 @@ if (process.env.JAF_TEST_AGENT_MODE === "limit") {
         slug: "example",
         company: "Example",
         region: null,
-        evidence_url: "https://example.com/careers",
+        evidence_url:
+          process.env.JAF_TEST_SCOUT_EVIDENCE ?? "https://example.com/careers",
       },
     ],
   };
