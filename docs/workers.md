@@ -92,3 +92,22 @@ session records. Keep the workspace private.
   delay, then becomes `SUBMIT_UNCERTAIN` and appears in the
   `needs_user_review` count from `jaf stats`.
   [Email and verification](../skill/references/email.md)
+
+## Local end-to-end test
+
+From a checkout with signed-in Codex and Claude Code, run:
+
+```sh
+pnpm build
+node test/e2e/run.mjs both
+```
+
+Use `codex` or `claude` to run one agent, `--headless` if a desktop is
+unavailable, and `--out <existing-temp-directory>` to choose where to keep
+the workspaces and evidence. Each agent uses two scoped workers, a fresh
+workspace and Chrome profile, and fictional Alex Example data on a loopback
+Ashby/Greenhouse fixture server. The fixture covers a phone-format error
+before submission, so correction never requires another POST or click
+marker. Email stays disabled. The harness prints its evidence directory and
+exits nonzero if an assertion fails. This test uses real agent usage and runs
+outside `pnpm test` and CI.
