@@ -186,7 +186,8 @@ it("restores the worker count and drains workers before restarting an overloaded
 });
 
 it("recovers a down browser and persists the usage pause across supervisors", async () => {
-  const fake = fakeAgents(temp.workspace.root);
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-01-01T00:00Z"));
   const health = { pages: 1, endpoint: "http://127.0.0.1:58003" };
   const browser = {
     inspect: vi
@@ -194,12 +195,12 @@ it("recovers a down browser and persists the usage pause across supervisors", as
       .mockRejectedValueOnce(new Error("CDP down")),
     restart: vi.fn(async () => {}),
   };
-  const launch = vi.fn((options: RunAgentOptions) =>
-    runAgent({
-      ...options,
-      env: { ...options.env, ...fake.env, JAF_TEST_AGENT_MODE: "limit" },
-    }),
-  );
+  // The agent runner tests cover recognizing a usage limit in subprocess output.
+  const launch = vi.fn(() => ({
+    pid: 1,
+    done: Promise.resolve({ exitCode: 1, usageLimited: true, output: "" }),
+    kill() {},
+  }));
   const options = {
     workspace: temp.workspace,
     store,
@@ -207,34 +208,38 @@ it("recovers a down browser and persists the usage pause across supervisors", as
     launch,
     settings: {
       ...workersSchema.parse({ usage_backoff_minutes: 5 }),
-      poll_seconds: 0.05,
+      poll_seconds: 0,
     },
     log() {},
     report() {},
   };
-  const done = supervise({ ...options, signal: abort.signal });
-  try {
-    await vi.waitFor(() =>
-      expect(backoffUntil(temp.workspace, "codex")).toBeGreaterThan(Date.now()),
-    );
-    expect(browser.restart).toHaveBeenCalledOnce();
-  } finally {
-    abort.abort();
-    await done;
-  }
+  await supervise({
+    ...options,
+    signal: abort.signal,
+    report(workers) {
+      if (!workers.length) abort.abort();
+    },
+  });
+  expect(browser.restart).toHaveBeenCalledOnce();
+  expect(backoffUntil(temp.workspace, "codex")).toBe(
+    Date.parse("2026-01-01T00:05Z"),
+  );
+
   const next = new AbortController();
-  const previousChecks = browser.inspect.mock.calls.length;
-  const restarted = supervise({ ...options, signal: next.signal });
-  try {
-    await vi.waitFor(() =>
-      expect(browser.inspect.mock.calls.length).toBeGreaterThan(
-        previousChecks + 1,
-      ),
-    );
-    expect(launch).toHaveBeenCalledOnce();
-    expect(backoffUntil(temp.workspace, "claude")).toBe(0);
-  } finally {
-    next.abort();
-    await restarted;
-  }
+  const inspect = vi
+    .fn(async () => health)
+    .mockResolvedValueOnce(health)
+    .mockImplementationOnce(async () => {
+      // Reaching the second tick proves the first tick had a chance to launch.
+      next.abort();
+      return health;
+    });
+  await supervise({
+    ...options,
+    signal: next.signal,
+    browser: { ...browser, inspect },
+  });
+  expect(inspect).toHaveBeenCalledTimes(2);
+  expect(launch).toHaveBeenCalledOnce();
+  expect(backoffUntil(temp.workspace, "claude")).toBe(0);
 });
