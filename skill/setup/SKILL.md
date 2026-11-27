@@ -77,10 +77,10 @@ workers and scout to use; you will set `workers.agent` in `preferences`.
 
 Run `jaf init`. It prints the workspace path: `~/.jaf` by default, or
 `JAF_HOME` if set. Keep it outside the checkout. Ask the user before choosing
-a different location, and if
-they do, keep `JAF_HOME` set for every later command and session. `init`
-copies fictional templates (`profile.yaml`, `answers.yaml`,
-`preferences.yaml`, `cv.yaml`) and creates the SQLite database.
+a different location, and if they do, keep `JAF_HOME` set for every later
+command and session. `init` copies fictional templates (`profile.yaml`,
+`answers.yaml`, `preferences.yaml`, `cv.yaml`) and creates the SQLite
+database.
 
 The workspace holds private data. Never copy it into the repository or commit
 any part of it.
