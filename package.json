@@ -1,0 +1,31 @@
+{
+  "name": "job-application-factory",
+  "version": "0.0.0",
+  "description": "A local CLI for managing and auditing job applications",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "jaf": "dist/cli/index.js"
+  },
+  "files": [
+    "dist",
+    "templates"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "packageManager": "pnpm@11.14.0",
+  "scripts": {
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.9",
+    "@types/node": "24.19.4",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
+  }
+}

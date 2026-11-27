@@ -1,0 +1,13 @@
+sensitive:
+  opt_in: []
+  decline_answer: Decline to answer
+answers:
+  - match: ["preferred name"]
+    scope:
+      company: null
+      country: null
+    type: text
+    answer: Alex Example
+    source: profile.identity.name
+    grounding: Preferred name from the example profile.
+    sensitive_category: null

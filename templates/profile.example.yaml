@@ -1,0 +1,30 @@
+identity:
+  name: Alex Example
+  email: alex@example.com
+  phone: "+1 555 0100"
+location:
+  city: Example City
+  country: US
+links:
+  portfolio: https://example.com/alex
+work_authorization:
+  US:
+    authorized: true
+    requires_sponsorship: false
+availability:
+  notice_days: 14
+  start_date: null
+  willing_to_relocate: false
+  work_modes: [remote, hybrid]
+languages:
+  - language: English
+    level: fluent
+education: []
+experience_claims:
+  - claim: Built a prototype for a community library catalog.
+    evidence: Portfolio project notes.
+salary:
+  expectations: {}
+  current_salary_policy: decline
+canonical_cv_source: cv.yaml
+about_me: I enjoy making public information easier to find.

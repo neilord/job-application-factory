@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.jaf/
+*.db
+*.db-shm
+*.db-wal
+coverage/
+.privacy-denylist

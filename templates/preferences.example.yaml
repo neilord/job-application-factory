@@ -1,0 +1,31 @@
+role_families:
+  - name: software-engineering
+    titles: [Software Engineer]
+    synonyms: [Software Developer]
+    cv_variant: engineering
+exclusions:
+  titles: []
+  companies: []
+  specialties: []
+geographies: [US]
+work_modes: [remote, hybrid]
+seniority:
+  min: mid
+  max: senior
+max_years_required: 5
+ranking_weights:
+  role_family: 3
+  geography: 2
+  freshness: 1
+favorites: []
+caps:
+  per_company: 3
+  daily: null
+workers:
+  agent: codex
+  model: null
+  effort: null
+  count: 1
+email:
+  enabled: false
+  provider: null

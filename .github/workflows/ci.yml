@@ -1,0 +1,55 @@
+name: CI
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v6
+        with:
+          run_install: false
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+
+  gitleaks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Scan history with Gitleaks
+        run: >
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1
+          git --redact /repo
+      - name: Check private denylist when configured
+        env:
+          JAF_PRIVACY_DENYLIST: ${{ secrets.JAF_PRIVACY_DENYLIST }}
+        shell: bash
+        run: |
+          if [[ -n "$JAF_PRIVACY_DENYLIST" ]]; then
+            patterns="$(mktemp)"
+            trap 'rm -f "$patterns"' EXIT
+            printf '%s\n' "$JAF_PRIVACY_DENYLIST" | sed '/^[[:space:]]*$/d' > "$patterns"
+            status=0
+            git grep -qiE -f "$patterns" || status=$?
+            if [[ "$status" != 1 ]]; then
+              echo "Privacy denylist matched or the scan failed."
+              exit 1
+            fi
+          fi
