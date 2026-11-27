@@ -53,8 +53,101 @@ describe("Store", () => {
     }
   }
 
+  it.each(["SUBMIT_UNCERTAIN", "AWAITING_CODE"] as const)(
+    "counts marked %s against both caps",
+    async (status) => {
+      store.addJob(seed("first", { score: 3 }));
+      store.addJob(seed("second", { title: "Another Role", score: 2 }));
+      store.addJob(seed("third", { company: "Other Example" }));
+      const { attempt_id } = claim();
+      store.markClick(attempt_id, undefined, undefined, { worker });
+      await store.record(attempt_id, { ...submitted, status }, { worker });
+      expect(store.previewQueue({ ...caps, daily: 1 }, 10).jobs).toEqual([]);
+      expect(
+        store.previewQueue(caps, 10).jobs.map((job) => job.ats_job_id),
+      ).toEqual(["third"]);
+    },
+  );
+
+  it("guards cross-ATS duplicates after an unmarked ALREADY", async () => {
+    store.addJob(seed("original", { score: 2 }));
+    store.addJob(seed("duplicate", { ats: "lever" }));
+    const { attempt_id } = claim();
+    await store.record(
+      attempt_id,
+      { ...submitted, status: "ALREADY" },
+      { worker },
+    );
+    expect(store.previewQueue({ per_company: 5 }, 10).jobs).toEqual([]);
+  });
+
+  it("enforces ownership for all attempt mutations", async () => {
+    store.addJob(seed("owned"));
+    const { attempt_id, claim_token } = claim();
+    expect(() => store.markClick(attempt_id)).toThrow(/claim token/i);
+    expect(() =>
+      store.skip(
+        attempt_id,
+        { reason: "FIT", note: "test" },
+        { worker: "other" },
+      ),
+    ).toThrow(/claim token/i);
+    await expect(
+      store.record(attempt_id, submitted, { claim_token: "wrong", worker }),
+    ).rejects.toThrow(/claim token/i);
+    store.markClick(attempt_id, undefined, undefined, { claim_token });
+    await expect(
+      store.record(attempt_id, submitted, { worker }),
+    ).resolves.toMatchObject({ status: "SUBMITTED" });
+  });
+
+  it("reclaims stale claims during an interactive claim", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-01-01T00:00Z"));
+    store.addJob(seed("stale"));
+    const first = claim();
+    vi.setSystemTime(new Date("2026-01-01T01:01Z"));
+    expect(store.claimNext({ worker, caps })?.attempt_id).not.toBeUndefined();
+    expect(store.getAttempt(first.attempt_id)?.released_at).not.toBeNull();
+  });
+
+  it("scrubs verification secrets before writing a record", async () => {
+    store.addJob(seed("private"));
+    const { attempt_id } = claim();
+    const result = await store.record(
+      attempt_id,
+      {
+        ...submitted,
+        evidence: "123456 is your verification code",
+        confirmation_url: "https://example.com/verify?token=private-example",
+        answers: [
+          {
+            question: "Verification code",
+            field_type: "text",
+            answer: "123456",
+          },
+        ],
+      },
+      { worker },
+    );
+    expect(result.confirmation_text).not.toContain("123456");
+    expect(result.confirmation_url).toBeNull();
+    expect(store.getAnswers(attempt_id)[0]?.answer).not.toBe("123456");
+  });
+
+  it("previews distinct claim slots across duplicate candidates and caps", () => {
+    store.addJob(seed("first", { score: 5 }));
+    store.addJob(seed("duplicate", { ats: "lever", score: 4 }));
+    store.addJob(seed("second", { title: "Another Role", score: 3 }));
+    store.addJob(seed("third", { company: "Another Example" }));
+    expect(store.claimableSlots({ per_company: 3 }, 10)).toBe(3);
+    expect(store.claimableSlots({ per_company: 1 }, 10)).toBe(2);
+    expect(store.claimableSlots({ per_company: 3, daily: 1 }, 10)).toBe(1);
+    expect(store.stats()).toEqual([]);
+  });
+
   it("opens a WAL database with the complete migration", () => {
-    expect(Store.check(temp.workspace)).toEqual({ schema_version: 4 });
+    expect(Store.check(temp.workspace)).toEqual({ schema_version: 5 });
     expect(
       inspect((db) => db.prepare("PRAGMA journal_mode").get()),
     ).toMatchObject({ journal_mode: "wal" });
@@ -128,7 +221,7 @@ describe("Store", () => {
     expect(claim().job.ats_job_id).toBe("three");
     expect(store.claimNext({ worker, caps })).toBeNull();
 
-    await store.record(first.attempt_id, submitted);
+    await store.record(first.attempt_id, submitted, { worker });
     expect(store.claimNext({ worker, caps })).toBeNull();
     expect(
       inspect((db) =>
@@ -150,7 +243,7 @@ describe("Store", () => {
     expect(first.job.fingerprint).toBe(duplicate.job.fingerprint);
     const openCap = { per_company: 3 };
     expect(store.claimNext({ worker, caps: openCap })).toBeNull();
-    await store.record(first.attempt_id, submitted);
+    await store.record(first.attempt_id, submitted, { worker });
     expect(store.claimNext({ worker, caps: openCap })).toBeNull();
   });
 
@@ -160,20 +253,24 @@ describe("Store", () => {
       store.addJob(seed("marked", { score: 2 }));
       store.addJob(seed("copy", { ats: "lever" }));
       const { attempt_id } = claim();
-      store.markClick(attempt_id);
+      store.markClick(attempt_id, undefined, undefined, { worker });
 
       await expect(
-        store.record(attempt_id, { ...submitted, status }),
+        store.record(attempt_id, { ...submitted, status }, { worker }),
       ).rejects.toMatchObject({
         code: "CONFLICT",
         message: expect.stringContaining("SUBMIT_UNCERTAIN"),
       });
       expect(store.getAttempt(attempt_id)?.released_at).toBeNull();
       expect(store.claimNext({ worker, caps: { per_company: 3 } })).toBeNull();
-      await store.record(attempt_id, {
-        ...submitted,
-        status: "SUBMIT_UNCERTAIN",
-      });
+      await store.record(
+        attempt_id,
+        {
+          ...submitted,
+          status: "SUBMIT_UNCERTAIN",
+        },
+        { worker },
+      );
       expect(store.claimNext({ worker, caps: { per_company: 3 } })).toBeNull();
     },
   );
@@ -182,17 +279,21 @@ describe("Store", () => {
     store.addJob(seed("marked", { score: 2 }));
     store.addJob(seed("copy", { ats: "lever" }));
     const { attempt_id } = claim();
-    store.markClick(attempt_id);
+    store.markClick(attempt_id, undefined, undefined, { worker });
 
     expect(() =>
-      store.skip(attempt_id, { reason: "FIT", note: "Test note" }),
+      store.skip(attempt_id, { reason: "FIT", note: "Test note" }, { worker }),
     ).toThrow(
       expect.objectContaining({
         code: "CONFLICT",
         message: expect.stringContaining("SUBMIT_UNCERTAIN"),
       }),
     );
-    await store.record(attempt_id, { ...submitted, status: "ALREADY" });
+    await store.record(
+      attempt_id,
+      { ...submitted, status: "ALREADY" },
+      { worker },
+    );
     expect(store.claimNext({ worker, caps: { per_company: 3 } })).toBeNull();
   });
 
@@ -247,15 +348,18 @@ describe("Store", () => {
     expect(() => store.claimNext({ worker, caps })).toThrow(
       expect.objectContaining({ code: "STOPPED" }),
     );
-    expect(() => store.markClick(first.attempt_id)).toThrow(
-      expect.objectContaining({ code: "STOPPED" }),
-    );
+    expect(() =>
+      store.markClick(first.attempt_id, undefined, undefined, { worker }),
+    ).toThrow(expect.objectContaining({ code: "STOPPED" }));
     expect(store.getAttempt(first.attempt_id)?.click_marker_at).toBeNull();
     store.setStopped(false);
-    expect(store.markClick(first.attempt_id).click_marker_at).toBeTruthy();
-    expect(() => store.markClick(first.attempt_id)).toThrow(
-      expect.objectContaining({ code: "CONFLICT" }),
-    );
+    expect(
+      store.markClick(first.attempt_id, undefined, undefined, { worker })
+        .click_marker_at,
+    ).toBeTruthy();
+    expect(() =>
+      store.markClick(first.attempt_id, undefined, undefined, { worker }),
+    ).toThrow(expect.objectContaining({ code: "CONFLICT" }));
   });
 
   it("checks the current posting URL in the click-marker transaction", () => {
@@ -274,13 +378,14 @@ describe("Store", () => {
       input.job.apply_url,
       updated.replace("?source=board", ""),
     ]) {
-      expect(() => store.markClick(attempt_id, url)).toThrow(
-        expect.objectContaining({ code: "CONFLICT" }),
-      );
+      expect(() =>
+        store.markClick(attempt_id, url, undefined, { worker }),
+      ).toThrow(expect.objectContaining({ code: "CONFLICT" }));
       expect(store.getAttempt(attempt_id)?.click_marker_at).toBeNull();
     }
     expect(
-      store.markClick(attempt_id, `${updated}#apply`).click_marker_at,
+      store.markClick(attempt_id, `${updated}#apply`, undefined, { worker })
+        .click_marker_at,
     ).toBeTruthy();
   });
 
@@ -290,21 +395,27 @@ describe("Store", () => {
     const cvPath = join(temp.workspace.root, "Alex Example CV.pdf");
     const contents = "Fictional test CV from Alex Example";
     writeFileSync(cvPath, contents);
-    const marker = store.markClick(attempt_id);
-    const recorded = await store.record(attempt_id, {
-      ...submitted,
-      cv_path: cvPath,
-      cv_variant: "engineering",
-      confirmation_url: "https://example.com/confirmation",
-      screenshot_path: join(temp.workspace.screenshots, "confirmation.png"),
+    const marker = store.markClick(attempt_id, undefined, undefined, {
+      worker,
     });
+    const recorded = await store.record(
+      attempt_id,
+      {
+        ...submitted,
+        cv_path: cvPath,
+        cv_variant: "engineering",
+        confirmation_url: "https://example.com/receipt?token=private-example",
+        screenshot_path: join(temp.workspace.screenshots, "confirmation.png"),
+      },
+      { worker },
+    );
     expect(recorded).toMatchObject({
       status: "SUBMITTED",
       cv_sha256: createHash("sha256").update(contents).digest("hex"),
       cv_variant: "engineering",
       cv_path: cvPath,
       confirmation_text: submitted.evidence,
-      confirmation_url: "https://example.com/confirmation",
+      confirmation_url: "https://example.com/receipt",
       click_marker_at: marker.click_marker_at,
     });
     expect(recorded.submitted_at).toBe(recorded.released_at);
@@ -315,7 +426,9 @@ describe("Store", () => {
         attempt_id,
       })),
     );
-    await expect(store.record(attempt_id, submitted)).rejects.toMatchObject({
+    await expect(
+      store.record(attempt_id, submitted, { worker }),
+    ).rejects.toMatchObject({
       code: "CONFLICT",
     });
     expect(store.getAnswers(attempt_id)).toHaveLength(3);
@@ -348,12 +461,12 @@ describe("Store", () => {
       attempt_id,
     );
 
-    expect(() => store.markClick(attempt_id)).toThrow(
-      "attachment is in progress",
-    );
-    await expect(store.record(attempt_id, submitted)).rejects.toThrow(
-      "attachment is in progress",
-    );
+    expect(() =>
+      store.markClick(attempt_id, undefined, undefined, { worker }),
+    ).toThrow("attachment is in progress");
+    await expect(
+      store.record(attempt_id, submitted, { worker }),
+    ).rejects.toThrow("attachment is in progress");
     upload.resolve({ attachment });
     await attaching;
     await expect(
@@ -366,17 +479,19 @@ describe("Store", () => {
         attempt_id,
       ),
     ).rejects.toThrow("File input changed");
-    expect(() => store.markClick(attempt_id, job.url, null)).toThrow(
-      "CV attachment changed during submit review",
-    );
+    expect(() =>
+      store.markClick(attempt_id, job.url, null, { worker }),
+    ).toThrow("CV attachment changed during submit review");
     writeFileSync(original, "Replacement CV contents");
-    store.markClick(attempt_id, job.url, attachment.path);
-    expect(await store.record(attempt_id, submitted)).toMatchObject({
-      cv_path: original,
-      cv_sha256: attachment.sha256,
-      cv_attachment_path: attachment.path,
-      warnings: [expect.stringContaining("source CV changed")],
-    });
+    store.markClick(attempt_id, job.url, attachment.path, { worker });
+    expect(await store.record(attempt_id, submitted, { worker })).toMatchObject(
+      {
+        cv_path: original,
+        cv_sha256: attachment.sha256,
+        cv_attachment_path: attachment.path,
+        warnings: [expect.stringContaining("source CV changed")],
+      },
+    );
   });
 
   it("leaves the claim active after a CV read error and releases its cap on skip", async () => {
@@ -384,18 +499,26 @@ describe("Store", () => {
     store.addJob(seed("two", { title: "Other title" }));
     const { attempt_id } = claim();
     await expect(
-      store.record(attempt_id, {
-        ...submitted,
-        cv_path: join(temp.workspace.root, "missing.pdf"),
-      }),
+      store.record(
+        attempt_id,
+        {
+          ...submitted,
+          cv_path: join(temp.workspace.root, "missing.pdf"),
+        },
+        { worker },
+      ),
     ).rejects.toMatchObject({ code: "INVALID_INPUT" });
     expect(store.getAnswers(attempt_id)).toEqual([]);
     expect(store.claimNext({ worker, caps })).toBeNull();
     expect(
-      store.skip(attempt_id, {
-        reason: "FIT",
-        note: "Example job requires a different specialty.",
-      }),
+      store.skip(
+        attempt_id,
+        {
+          reason: "FIT",
+          note: "Example job requires a different specialty.",
+        },
+        { worker },
+      ),
     ).toMatchObject({ status: "SKIPPED", reason: "FIT", submitted_at: null });
     expect(claim().job.ats_job_id).toBe("two");
     expect(store.stats("reason")).toContainEqual({
@@ -412,7 +535,7 @@ describe("Store", () => {
     store.addJob(seed("unmarked", { company: "Other Example Company" }));
     const marked = claim();
     const unmarked = claim();
-    store.markClick(marked.attempt_id);
+    store.markClick(marked.attempt_id, undefined, undefined, { worker });
     vi.setSystemTime(new Date("2025-01-01T00:30:00Z"));
     store.addJob(
       seed("fresh", { company: "Third Example Company", title: "Fresh title" }),
@@ -455,7 +578,7 @@ describe("Store", () => {
     if (!first) throw new Error("Expected a claim");
     vi.setSystemTime(new Date("2025-01-02T00:01:00Z"));
     expect(store.claimNext(capped)).toBeNull();
-    await store.record(first.attempt_id, submitted);
+    await store.record(first.attempt_id, submitted, { worker });
     expect(store.claimNext(capped)).toBeNull();
     vi.setSystemTime(new Date("2025-01-03T00:01:00Z"));
     expect(store.claimNext(capped)?.job.ats_job_id).toBe("today");

@@ -40,7 +40,7 @@ export const command: CommandDefinition = {
         };
         let ready = false;
         try {
-          const settings = loadPreferences(workspace).workers;
+          const { caps, workers: settings } = loadPreferences(workspace);
           if (values.count !== undefined) {
             try {
               settings.count = attemptId(values.count);
@@ -74,15 +74,27 @@ export const command: CommandDefinition = {
               `Could not find ${settings.agent} on PATH.`,
             );
           if (values.foreground) {
-            await runSupervisor(workspace, settings, (pid) => {
+            await runSupervisor(workspace, settings, caps, (pid) => {
               ready = true;
+              if (!process.connected && settings.permission === "unattended")
+                process.stderr.write(
+                  "Warning: unattended workers bypass agent approval and sandbox or permission checks.\n",
+                );
               tellParent({ pid });
             });
-            return { running: false, pid: process.pid };
+            return {
+              running: false,
+              pid: process.pid,
+              permission: settings.permission,
+            };
           }
+          if (settings.permission === "unattended")
+            process.stderr.write(
+              "Warning: unattended workers bypass agent approval and sandbox or permission checks.\n",
+            );
           const entry = resolve(process.argv[1] ?? "");
           const { pid } = await startDetached(workspace, entry, args);
-          return { running: true, pid };
+          return { running: true, pid, permission: settings.permission };
         } catch (error) {
           if (!ready && values.foreground) {
             const { code, message } = asJafError(error);

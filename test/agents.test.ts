@@ -1,14 +1,17 @@
-import { readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { findAgentCli, runAgent } from "../src/agents/run.js";
 import { fakeAgents } from "./fake-agent.js";
-import { temporaryWorkspace } from "./workspace.js";
+import { cleanJafEnv, temporaryWorkspace } from "./workspace.js";
 
 let temp: ReturnType<typeof temporaryWorkspace>;
 let fake: ReturnType<typeof fakeAgents>;
 
 beforeEach(() => {
+  const clean = cleanJafEnv();
+  for (const key of Object.keys(process.env))
+    if (!(key in clean)) vi.stubEnv(key, undefined);
   temp = temporaryWorkspace();
   fake = fakeAgents(temp.workspace.root);
   vi.stubEnv("PATH", fake.env.PATH);
@@ -99,8 +102,12 @@ it("kills an active process on abort and does not launch an already aborted run"
   };
   const run = runAgent(options);
   try {
-    await vi.waitFor(() =>
-      expect(readFileSync(fake.log, "utf8")).toContain("Example"),
+    await vi.waitFor(
+      () =>
+        expect(
+          existsSync(fake.log) && readFileSync(fake.log, "utf8"),
+        ).toContain("Example"),
+      { timeout: 10_000, interval: 50 },
     );
     controller.abort();
     expect((await run.done).exitCode).not.toBe(0);
@@ -109,4 +116,49 @@ it("kills an active process on abort and does not launch an already aborted run"
     run.kill();
     await run.done;
   }
+}, 15_000);
+
+it.each(["codex", "claude"] as const)(
+  "launches %s with scoped permissions",
+  async (agent) => {
+    const run = runAgent({
+      agent,
+      cwd: temp.workspace.root,
+      prompt: "Example",
+      permission: "scoped",
+      env: fake.env,
+    });
+    const { args } = JSON.parse((await run.done).output);
+    expect(args).not.toEqual(
+      expect.arrayContaining([expect.stringContaining("--dangerously")]),
+    );
+    if (agent === "codex")
+      expect(args).toEqual(
+        expect.arrayContaining([
+          "workspace-write",
+          'approval_policy="never"',
+          "sandbox_workspace_write.network_access=true",
+        ]),
+      );
+    else
+      expect(args).toEqual(
+        expect.arrayContaining(["dontAsk", "Bash(jaf *)", "Write(./**)"]),
+      );
+  },
+);
+
+it("scrubs transcript lines even when verification secrets cross chunks", async () => {
+  const logFile = join(temp.workspace.root, "transcript.log");
+  const result = await runAgent({
+    agent: "codex",
+    cwd: temp.workspace.root,
+    prompt: "Example",
+    logFile,
+    captureOutput: false,
+    env: { ...fake.env, JAF_TEST_AGENT_MODE: "secrets" },
+  }).done;
+  expect(result.output).toBe("");
+  const transcript = readFileSync(logFile, "utf8");
+  expect(transcript).toContain("redacted verification data");
+  expect(transcript).not.toMatch(/123456|secret-example/);
 });

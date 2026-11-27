@@ -26,6 +26,12 @@ if (process.env.JAF_TEST_AGENT_MODE === "limit") {
   await new Promise((resolve) => setTimeout(resolve, 10));
   console.error(second);
   process.exitCode = 1;
+} else if (process.env.JAF_TEST_AGENT_MODE === "secrets") {
+  process.stdout.write("123");
+  process.stderr.write("Verification link: https://example.com/ver");
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  process.stdout.write("456 is your verification code\n");
+  process.stderr.write("ify?token=secret-example");
 } else if (args.includes("--output-schema") || args.includes("--json-schema")) {
   const proposal = {
     boards: [

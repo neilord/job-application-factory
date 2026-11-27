@@ -14,10 +14,12 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
-import type { PreferencesConfig, WorkspacePaths } from "../config/index.js";
+import type { WorkspacePaths } from "../config/index.js";
 import { type exitCodes, JafError } from "../errors.js";
 import { openDatabase, transaction } from "../store/database.js";
-import { Store } from "../store/index.js";
+import { type ClaimCaps, Store } from "../store/index.js";
+import { killOrphan, processIdentity } from "./identity.js";
+import type { WorkerSettings } from "./settings.js";
 import {
   backoffUntil,
   supervise,
@@ -25,12 +27,21 @@ import {
   workspaceStopped,
 } from "./supervisor.js";
 
+interface WorkerProcess {
+  name: string;
+  pid: number;
+  identity?: string;
+  session?: string;
+}
+
 interface SupervisorState {
   pid: number;
+  identity?: string;
   session: string;
-  agent: PreferencesConfig["workers"]["agent"];
+  agent: WorkerSettings["agent"];
+  permission: WorkerSettings["permission"];
   count: number;
-  workers: { name: string; pid: number }[];
+  workers: WorkerProcess[];
 }
 
 const pidFile = (workspace: WorkspacePaths) =>
@@ -46,23 +57,23 @@ function readOptional(path: string): string | undefined {
   }
 }
 
-function isRunning(pid: number) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
+function readState(workspace: WorkspacePaths): SupervisorState | undefined {
+  const raw = readOptional(pidFile(workspace));
+  if (!raw) return;
+  return JSON.parse(raw) as SupervisorState;
+}
+
+function isCurrent(state: SupervisorState | undefined): boolean {
+  return Boolean(
+    state?.identity && processIdentity(state.pid) === state.identity,
+  );
 }
 
 function runningSupervisor(
   workspace: WorkspacePaths,
 ): SupervisorState | undefined {
-  const raw = readOptional(pidFile(workspace));
-  if (!raw) return;
-  const state: SupervisorState = JSON.parse(raw);
-  if (Number.isSafeInteger(state.pid) && state.pid > 0 && isRunning(state.pid))
-    return state;
+  const state = readState(workspace);
+  if (state && isCurrent(state)) return state;
 }
 
 function writeState(workspace: WorkspacePaths, state: SupervisorState) {
@@ -97,8 +108,9 @@ export function supervisorStatus(workspace: WorkspacePaths) {
     stopping: stopped || readOptional(stopFile(workspace)) === state.session,
     pid: state.pid,
     agent: state.agent,
+    permission: state.permission,
     count: state.count,
-    workers: state.workers,
+    workers: state.workers.map(({ name, pid }) => ({ name, pid })),
     usage_backoff_until: until ? new Date(until).toISOString() : null,
   };
 }
@@ -152,14 +164,17 @@ export function readWorkerLog(workspace: WorkspacePaths, worker?: string) {
 
 export async function runSupervisor(
   workspace: WorkspacePaths,
-  settings: PreferencesConfig["workers"],
+  settings: WorkerSettings,
+  caps: ClaimCaps,
   ready: (pid: number) => void,
 ) {
   const store = Store.open(workspace);
   const state: SupervisorState = {
     pid: process.pid,
+    identity: processIdentity(process.pid) ?? "",
     session: randomUUID(),
     agent: settings.agent,
+    permission: settings.permission,
     count: settings.count,
     workers: [],
   };
@@ -172,14 +187,17 @@ export async function runSupervisor(
       { mode: 0o600 },
     );
   let acquired = false;
+  let completed = false;
   let timer: NodeJS.Timeout | undefined;
   let controlError: unknown;
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
+  process.on("SIGHUP", shutdown);
   try {
     mkdirSync(workspace.logs, { recursive: true, mode: 0o700 });
     withSupervisorLock(workspace, () => {
-      if (runningSupervisor(workspace))
+      const previous = readState(workspace);
+      if (isCurrent(previous))
         throw new JafError(
           "CONFLICT",
           "A worker supervisor is already running.",
@@ -189,10 +207,36 @@ export async function runSupervisor(
           "STOPPED",
           "Workspace is stopped. Run jaf resume to continue.",
         );
+      if (!state.identity)
+        throw new JafError(
+          "INTERNAL",
+          "Could not identify the worker supervisor process.",
+        );
       rmSync(stopFile(workspace), { force: true });
+      state.workers = previous?.workers ?? [];
       writeState(workspace, state);
     });
     acquired = true;
+    // Keep the old registry entries until their processes and claims are gone.
+    for (const worker of state.workers) {
+      if (worker.identity) {
+        killOrphan(worker.pid, worker.identity);
+        const deadline = performance.now() + 5_000;
+        while (processIdentity(worker.pid) === worker.identity) {
+          if (performance.now() >= deadline)
+            throw new JafError(
+              "CONFLICT",
+              `Could not stop orphaned worker ${worker.name}.`,
+            );
+          await setTimeout(50);
+        }
+      }
+      store.reclaimWorkers([worker.name], worker.session);
+      log(`Recovered registered worker ${worker.name} (PID ${worker.pid}).`);
+    }
+    state.workers = [];
+    store.setWorkerDrain(null);
+    writeState(workspace, state);
     timer = setInterval(() => {
       try {
         if (
@@ -208,28 +252,58 @@ export async function runSupervisor(
     log(
       `Supervisor ${state.pid} started for ${settings.count} ${settings.agent} workers.`,
     );
+    if (settings.permission === "unattended")
+      log(
+        "Warning: unattended workers bypass agent approval and sandbox or permission checks.",
+      );
     ready(state.pid);
     await supervise({
       workspace,
       settings,
+      caps,
+      session: state.session,
       store,
       signal: abort.signal,
       log,
       report(workers) {
-        state.workers = workers;
-        writeState(workspace, state);
+        const next = workers
+          .filter(({ pid }) => pid > 0)
+          .map(({ name, pid }) => {
+            const registered = state.workers.find(
+              (worker) => worker.name === name && worker.pid === pid,
+            );
+            if (registered) return registered;
+            const identity = processIdentity(pid);
+            if (!identity)
+              throw new JafError(
+                "INTERNAL",
+                `Could not identify worker ${name} (PID ${pid}).`,
+              );
+            return { name, pid, identity, session: state.session };
+          });
+        if (
+          next.length === state.workers.length &&
+          next.every((worker, index) => worker === state.workers[index])
+        )
+          return;
+        const updated = { ...state, workers: next };
+        writeState(workspace, updated);
+        state.workers = next;
       },
     });
+    completed = true;
     if (controlError) throw controlError;
   } finally {
     clearInterval(timer);
     process.removeListener("SIGINT", shutdown);
     process.removeListener("SIGTERM", shutdown);
+    process.removeListener("SIGHUP", shutdown);
     store.close();
     if (acquired) {
       withSupervisorLock(workspace, () => {
         rmSync(stopFile(workspace), { force: true });
-        rmSync(pidFile(workspace), { force: true });
+        if (completed || !state.workers.length)
+          rmSync(pidFile(workspace), { force: true });
       });
       log("Supervisor stopped.");
     }

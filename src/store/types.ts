@@ -170,6 +170,11 @@ export interface ScreenFinding {
 
 export type JobRanking = Pick<Job, "score" | "score_breakdown">;
 
+export interface ClaimOwner {
+  claim_token?: string | undefined;
+  worker?: string | undefined;
+}
+
 export interface ClaimCaps {
   per_company: number;
   daily?: number | null;
@@ -178,6 +183,7 @@ export interface ClaimCaps {
 export interface ClaimOptions {
   worker: string;
   caps: ClaimCaps;
+  worker_session?: string | undefined;
 }
 
 export interface Claim {

@@ -15,7 +15,7 @@ export function fakeAgents(root: string) {
   const quote = (path: string) => `'${path.replaceAll("'", "'\"'\"'")}'`;
   for (const agent of ["codex", "claude"] as const) {
     const wrapper = windows
-      ? '@ECHO OFF\r\nnode "%~dp0fake-agent.mjs" %*\r\n'
+      ? `@ECHO OFF\r\n"${process.execPath}" "%~dp0fake-agent.mjs" %*\r\n`
       : `#!/bin/sh\nexec ${quote(process.execPath)} ${quote(join(bin, "fake-agent.mjs"))} "$@"\n`;
     writeFileSync(cli(agent), wrapper, { mode: 0o700 });
   }

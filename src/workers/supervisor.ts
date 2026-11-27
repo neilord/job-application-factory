@@ -1,29 +1,66 @@
-import { lstatSync, readFileSync, writeFileSync } from "node:fs";
+import { execFile } from "node:child_process";
+import {
+  appendFileSync,
+  lstatSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { type AgentRun, runAgent } from "../agents/run.js";
 import { listPages, restartBrowser, withBrowser } from "../browser/index.js";
+import { type WorkspacePaths, workerEffortSchema } from "../config/index.js";
+import { scrubText } from "../export/privacy.js";
 import {
-  type PreferencesConfig,
-  type WorkspacePaths,
-  workerEffortSchema,
-} from "../config/index.js";
-import type { Store } from "../store/index.js";
+  type ClaimCaps,
+  type Store,
+  staleClaimMinutes,
+} from "../store/index.js";
+import {
+  defaultDrainGraceMinutes,
+  defaultVerificationRetries,
+  type WorkerSettings,
+} from "./settings.js";
 
 const skill = fileURLToPath(new URL("../../skill/SKILL.md", import.meta.url));
-const staleClaimMinutes = 60;
+const cli = fileURLToPath(new URL("../cli/index.js", import.meta.url));
+const exec = promisify(execFile);
+const defaultCaps = { per_company: 3 };
+
+interface BrowserHealth {
+  pages: number;
+  endpoint: string;
+  identity?: string;
+}
 
 export const workerBrowser = {
-  async inspect(workspace: WorkspacePaths) {
+  async inspect(workspace: WorkspacePaths): Promise<BrowserHealth> {
     return withBrowser(workspace, async (cdp) => {
       const pages = await listPages(cdp);
       const url = new URL(cdp.url);
       url.protocol = "http:";
-      return { pages: pages.length, endpoint: url.origin };
+      return { pages: pages.length, endpoint: url.origin, identity: cdp.url };
     });
   },
   restart: restartBrowser,
+  async closeTabs(workspace: WorkspacePaths, worker: string) {
+    // Use the same ownership-aware path as the interactive CLI.
+    const env: NodeJS.ProcessEnv = { ...process.env, JAF_HOME: workspace.root };
+    for (const key of Object.keys(env))
+      if (key.toUpperCase() === "JAF_WORKER") delete env[key];
+    await exec(
+      process.execPath,
+      [cli, "browser", "close-tabs", "--worker", worker],
+      {
+        cwd: workspace.root,
+        env,
+        timeout: 10_000,
+        windowsHide: true,
+      },
+    );
+  },
 };
 
 export function workerLog(workspace: WorkspacePaths, worker?: string) {
@@ -48,19 +85,26 @@ export function backoffUntil(workspace: WorkspacePaths, agent: string) {
 
 interface SupervisorOptions {
   workspace: WorkspacePaths;
-  settings: PreferencesConfig["workers"];
+  settings: WorkerSettings;
+  caps?: ClaimCaps;
+  session?: string;
   store: Pick<
     Store,
-    "reclaimStale" | "refreshAtsHolds" | "requeueAwaitingCode"
+    | "markedWorkers"
+    | "claimableSlots"
+    | "reclaimStale"
+    | "reclaimWorkers"
+    | "refreshAtsHolds"
+    | "requeueAwaitingCode"
+    | "setWorkerDrain"
   >;
   signal: AbortSignal;
   log(message: string): void;
   report(workers: { name: string; pid: number }[]): void;
   browser?: {
-    inspect(
-      workspace: WorkspacePaths,
-    ): Promise<{ pages: number; endpoint: string }>;
+    inspect(workspace: WorkspacePaths): Promise<BrowserHealth>;
     restart(workspace: WorkspacePaths): Promise<unknown>;
+    closeTabs?(workspace: WorkspacePaths, worker: string): Promise<unknown>;
   };
   launch?: typeof runAgent;
 }
@@ -69,9 +113,22 @@ export function workspaceStopped(workspace: WorkspacePaths) {
   return Boolean(lstatSync(workspace.stop, { throwIfNoEntry: false }));
 }
 
+interface RunningWorker {
+  run: AgentRun;
+  done: Promise<void>;
+  exited: boolean;
+  terminating: boolean;
+}
+
+function describeError(error: unknown): string {
+  return error instanceof Error ? scrubText(error.message) : String(error);
+}
+
 export async function supervise({
   workspace,
   settings,
+  caps = defaultCaps,
+  session,
   store,
   signal,
   log,
@@ -79,139 +136,250 @@ export async function supervise({
   browser = workerBrowser,
   launch = runAgent,
 }: SupervisorOptions): Promise<void> {
-  const workers = new Map<string, { run: AgentRun; settled: Promise<void> }>();
+  const workers = new Map<string, RunningWorker>();
   const active = () =>
-    report([...workers].map(([name, { run }]) => ({ name, pid: run.pid })));
+    [...workers].map(([name, { run }]) => ({ name, pid: run.pid }));
+  const names = Array.from(
+    { length: settings.count },
+    (_, index) => `w${index + 1}`,
+  );
   const stopped = () => signal.aborted || workspaceStopped(workspace);
   const effort = workerEffortSchema.safeParse(settings.effort);
-  let browserEndpoint: string | undefined;
+  const grace =
+    (settings.drain_grace_minutes ?? defaultDrainGraceMinutes) * 60_000;
+  let browserIdentity: string | undefined;
   let pausedUntil = backoffUntil(workspace, settings.agent);
-  let failure: unknown;
+  let noProgressUntil = 0;
+  let noProgressDelay = 0;
+  let idle = false;
 
-  async function stopWorkers() {
-    const current = [...workers.values()];
-    for (const { run } of current) run.kill();
-    await Promise.all(current.map(({ settled }) => settled));
+  function lifecycle(name: string, message: string) {
+    log(message);
+    appendFileSync(
+      workerLog(workspace, name),
+      `${new Date().toISOString()} ${message}\n`,
+      { mode: 0o600 },
+    );
+  }
+
+  function reclaimExited() {
+    const exited = [...workers]
+      .filter(([, worker]) => worker.exited)
+      .map(([name]) => name);
+    if (!exited.length) return;
+    const result = store.reclaimWorkers(exited, session);
+    if (result.requeued.length || result.uncertain.length)
+      log(`Reclaimed exited workers' attempts ${JSON.stringify(result)}.`);
+    for (const name of exited) workers.delete(name);
+    report(active());
+  }
+
+  async function drain() {
+    if (!workers.size) return;
+    if (session) store.setWorkerDrain(session);
+    const deadline = performance.now() + grace;
+    for (;;) {
+      const current = [...workers];
+      const marked = new Set(
+        store.markedWorkers(
+          current.map(([name]) => name),
+          session,
+        ),
+      );
+      const expired = performance.now() >= deadline;
+      for (const [name, worker] of current) {
+        if ((!marked.has(name) || expired) && !worker.terminating) {
+          worker.terminating = true;
+          worker.run.kill();
+        }
+      }
+      const settled = Promise.all(current.map(([, worker]) => worker.done));
+      if (!marked.size || expired) {
+        await settled;
+        reclaimExited();
+        return;
+      }
+      await Promise.race([
+        settled,
+        setTimeout(Math.min(100, deadline - performance.now())),
+      ]);
+      reclaimExited();
+      if (!workers.size) return;
+    }
+  }
+
+  function launchWorker(name: string, endpoint: string) {
+    const start = performance.now();
+    const run = launch({
+      agent: settings.agent,
+      ...(settings.model ? { model: settings.model } : {}),
+      ...(effort.success ? { effort: effort.data } : {}),
+      // Earlier preferences allowed CLI-specific effort values.
+      ...(!effort.success && settings.agent === "codex" && settings.effort
+        ? {
+            extraArgs: [
+              "-c",
+              `model_reasoning_effort=${JSON.stringify(settings.effort)}`,
+            ],
+          }
+        : {}),
+      permission: settings.permission,
+      prompt: [
+        `Read and follow the packaged application skill at ${JSON.stringify(skill)}.`,
+        `Use JAF_WORKER (${name}) for claims. Use JAF_HOME for workspace files and the workspace browser at JAF_CDP_URL.`,
+        "Use jaf from PATH for shell commands. Keep the claim token returned by next and pass --claim-token to guarded commands.",
+        "Follow the skill's authorization and submit safeguards. If the site rate-limits a claim, stop on that site and record BLOCKED with the observed rate-limit evidence. Exit when the queue is empty or the workspace is stopped.",
+      ].join("\n"),
+      cwd: workspace.root,
+      ...(settings.log_transcripts
+        ? { logFile: workerLog(workspace, name) }
+        : {}),
+      captureOutput: false,
+      env: {
+        JAF_WORKER: name,
+        JAF_HOME: workspace.root,
+        JAF_CDP_URL: endpoint,
+        JAF_CLAIM_TOKEN: "",
+        ...(session ? { JAF_WORKER_SESSION: session } : {}),
+      },
+      onSpawn(pid) {
+        report([...active(), { name, pid }]);
+      },
+    });
+    const done = run.done
+      .then(
+        ({ exitCode, usageLimited }) => {
+          lifecycle(name, `${name} exited (${exitCode ?? "signal"}).`);
+          if (usageLimited) {
+            pausedUntil = Date.now() + settings.usage_backoff_minutes * 60_000;
+            const until = new Date(pausedUntil).toISOString();
+            writeFileSync(backoffFile(workspace, settings.agent), until, {
+              mode: 0o600,
+            });
+            log(
+              `${settings.agent} reported a usage limit. Pausing launches until ${until}.`,
+            );
+          } else if (
+            !workers.get(name)?.terminating &&
+            performance.now() - start < 5_000 &&
+            exitCode !== null
+          ) {
+            // Fast exits can indicate an unusable CLI, denied permission, or missing auth.
+            noProgressDelay = Math.min(
+              300_000,
+              Math.max(15_000, noProgressDelay * 2),
+            );
+            noProgressUntil = performance.now() + noProgressDelay;
+            log(
+              `${name} exited quickly. Pausing launches for ${noProgressDelay / 1_000} seconds.`,
+            );
+          } else {
+            noProgressDelay = 0;
+          }
+        },
+        (error: unknown) =>
+          lifecycle(name, `${name} failed. ${describeError(error)}`),
+      )
+      .finally(() => {
+        const worker = workers.get(name);
+        if (worker) worker.exited = true;
+        reclaimExited();
+      })
+      .catch((error: unknown) => {
+        log(`Could not finish worker cleanup. ${describeError(error)}`);
+      });
+    workers.set(name, { run, done, exited: false, terminating: false });
+    lifecycle(name, `Started ${name} with PID ${run.pid}.`);
   }
 
   async function tick() {
+    reclaimExited();
     const reclaimed = store.reclaimStale(staleClaimMinutes);
     if (reclaimed.requeued.length || reclaimed.uncertain.length)
       log(`Reclaimed attempts ${JSON.stringify(reclaimed)}.`);
     store.refreshAtsHolds(settings.rate_limit_hold_minutes);
-    const retried = store.requeueAwaitingCode(
+    const verification = store.requeueAwaitingCode(
       settings.awaiting_code_retry_minutes,
+      settings.awaiting_code_max_retries ?? defaultVerificationRetries,
     );
-    if (retried.length)
-      log(`Queued verification retries for attempts ${retried.join(", ")}.`);
+    if (Object.values(verification).some((ids) => ids.length))
+      log(
+        `Processed pending verification attempts ${JSON.stringify(verification)}.`,
+      );
     if (stopped()) return;
+
+    const available = names.filter((name) => !workers.has(name));
+    let queued = available.length
+      ? store.claimableSlots(caps, available.length)
+      : 0;
+    if (available.length && !queued) {
+      if (!idle) log("Idle. No claimable jobs.");
+      idle = true;
+    } else if (queued) {
+      idle = false;
+    }
+    const backoff =
+      Date.now() < pausedUntil || performance.now() < noProgressUntil;
+    if (!workers.size && (!queued || backoff)) {
+      report(active());
+      return;
+    }
 
     let health = await browser.inspect(workspace).catch(() => null);
     if (stopped()) return;
+    if (health && health.pages > settings.max_pages && browser.closeTabs) {
+      for (const name of available) {
+        if (stopped()) return;
+        await browser
+          .closeTabs(workspace, name)
+          .catch((error: unknown) =>
+            log(
+              `Could not close stale tabs for ${name}. ${describeError(error)}`,
+            ),
+          );
+      }
+      health = await browser.inspect(workspace).catch(() => null);
+    }
     if (!health || health.pages > settings.max_pages) {
       log(
         health
-          ? `Restarting Chrome with ${health.pages} pages.`
-          : "Restarting Chrome because DevTools is unavailable.",
+          ? `Draining workers before restarting Chrome with ${health.pages} pages.`
+          : "Draining workers because DevTools is unavailable.",
       );
-      await stopWorkers();
+      await drain();
       if (stopped()) return;
-      try {
-        await browser.restart(workspace);
-        health = await browser.inspect(workspace);
-        if (health.pages > settings.max_pages) {
-          log(`Chrome still has ${health.pages} pages after restart.`);
-          return;
-        }
-      } catch (error) {
-        log(
-          `Chrome restart failed. ${error instanceof Error ? error.message : String(error)}`,
-        );
+      await browser.restart(workspace);
+      health = await browser.inspect(workspace);
+      if (health.pages > settings.max_pages) {
+        log(`Chrome still has ${health.pages} pages after restart.`);
         return;
       }
     }
-    if (browserEndpoint && browserEndpoint !== health.endpoint)
-      await stopWorkers();
-    browserEndpoint = health.endpoint;
-    if (Date.now() < pausedUntil) return;
-
-    for (let index = 1; index <= settings.count && !stopped(); index++) {
-      const name = `w${index}`;
-      if (workers.has(name)) continue;
-      let run: AgentRun;
+    const identity = health.identity ?? health.endpoint;
+    if (browserIdentity && browserIdentity !== identity) await drain();
+    browserIdentity = identity;
+    if (stopped() || backoff) return;
+    if (session) store.setWorkerDrain(null);
+    const free = names.filter((name) => !workers.has(name));
+    queued = free.length ? store.claimableSlots(caps, free.length) : 0;
+    for (const name of free.slice(0, queued)) {
+      if (stopped()) break;
       try {
-        run = launch({
-          agent: settings.agent,
-          ...(settings.model ? { model: settings.model } : {}),
-          ...(effort.success ? { effort: effort.data } : {}),
-          // Earlier preferences allowed CLI-specific effort values.
-          ...(!effort.success && settings.agent === "codex" && settings.effort
-            ? {
-                extraArgs: [
-                  "-c",
-                  `model_reasoning_effort=${JSON.stringify(settings.effort)}`,
-                ],
-              }
-            : {}),
-          permission: settings.permission,
-          prompt: [
-            `Read and follow the packaged application skill at ${JSON.stringify(skill)}.`,
-            `Use JAF_WORKER (${name}) for claims. Use JAF_HOME for workspace files and the workspace browser at JAF_CDP_URL.`,
-            "Follow the skill's authorization and submit safeguards. If the site rate-limits a claim, stop on that site and record BLOCKED with the observed rate-limit evidence. Exit when the queue is empty or the workspace is stopped.",
-          ].join("\n"),
-          cwd: workspace.root,
-          logFile: workerLog(workspace, name),
-          env: {
-            JAF_WORKER: name,
-            JAF_HOME: workspace.root,
-            JAF_CDP_URL: health.endpoint,
-          },
-        });
+        launchWorker(name, health.endpoint);
       } catch (error) {
-        log(
-          `Could not launch ${name}. ${error instanceof Error ? error.message : String(error)}`,
-        );
-        continue;
+        log(`Could not launch ${name}. ${describeError(error)}`);
       }
-      const settled = run.done
-        .then(
-          ({ exitCode, usageLimited }) => {
-            log(`${name} exited (${exitCode ?? "signal"}).`);
-            if (usageLimited) {
-              pausedUntil =
-                Date.now() + settings.usage_backoff_minutes * 60_000;
-              const until = new Date(pausedUntil).toISOString();
-              writeFileSync(backoffFile(workspace, settings.agent), until, {
-                mode: 0o600,
-              });
-              log(
-                `${settings.agent} reported a usage limit. Pausing launches until ${until}.`,
-              );
-            }
-          },
-          (error: unknown) => {
-            log(
-              `${name} failed. ${error instanceof Error ? error.message : String(error)}`,
-            );
-          },
-        )
-        .finally(() => {
-          workers.delete(name);
-          active();
-        })
-        .catch((error: unknown) => {
-          failure = error;
-        });
-      workers.set(name, { run, settled });
-      log(`Started ${name} with PID ${run.pid}.`);
     }
-    active();
+    report(active());
   }
 
   try {
     while (!stopped()) {
-      if (failure) throw failure;
-      await tick();
+      try {
+        await tick();
+      } catch (error) {
+        log(`Worker poll failed. ${describeError(error)}`);
+      }
       if (!stopped())
         await setTimeout(settings.poll_seconds * 1_000, undefined, { signal });
     }
@@ -221,6 +389,6 @@ export async function supervise({
     )
       throw error;
   } finally {
-    await stopWorkers();
+    await drain();
   }
 }

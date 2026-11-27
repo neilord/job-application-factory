@@ -25,6 +25,7 @@ import {
 import { fetchBoard } from "../src/discovery/adapters.js";
 import { boardUrl } from "../src/registry/schema.js";
 import { type JsonValue, Store } from "../src/store/index.js";
+import { processIdentity } from "../src/workers/identity.js";
 import { fakeAgents } from "./fake-agent.js";
 import { seed, temporaryWorkspace } from "./workspace.js";
 
@@ -72,12 +73,19 @@ describe("compiled jaf CLI", () => {
       timeout: 15_000,
     });
     expect(result.error).toBeUndefined();
-    expect(result.status, result.stderr).toBe(code);
+    expect(result.status, result.stderr || result.stdout).toBe(code);
     return JSON.parse(result.stdout);
   }
 
   it("starts one detached supervisor, reports workers and logs, and stops cleanly", async () => {
     run(["init"]);
+    const store = Store.open(temp.workspace);
+    try {
+      store.addJob(seed("one", { company: "Example One" }));
+      store.addJob(seed("two", { company: "Example Two" }));
+    } finally {
+      store.close();
+    }
     const fake = fakeAgents(temp.workspace.root);
     const entry = fileURLToPath(
       new URL("./fixtures/workers-cli.mjs", import.meta.url),
@@ -95,9 +103,21 @@ describe("compiled jaf CLI", () => {
         },
       );
       expect(result.error).toBeUndefined();
-      expect(result.status, result.stderr).toBe(code);
+      expect(result.status, result.stderr || result.stdout).toBe(code);
       return JSON.parse(result.stdout);
     }
+
+    // Simulate a retained pidfile after the OS has reused its PID.
+    writeFileSync(
+      join(temp.workspace.logs, "workers.pid"),
+      JSON.stringify({
+        pid: process.pid,
+        identity: "different start time",
+        session: "old-supervisor",
+        workers: [],
+      }),
+    );
+    expect(workers(["stop"])).toMatchObject({ running: false });
 
     const started = workers([
       "start",
@@ -113,21 +133,31 @@ describe("compiled jaf CLI", () => {
       expect(workers(["start"], 3)).toMatchObject({
         error: { code: "CONFLICT" },
       });
-      expect(workers(["status"])).toMatchObject({
-        running: true,
-        pid: started.pid,
-        agent: "claude",
-        count: 2,
-        workers: [
-          { name: "w1", pid: expect.any(Number) },
-          { name: "w2", pid: expect.any(Number) },
-        ],
-      });
+      await vi.waitFor(
+        () => {
+          expect(workers(["status"])).toMatchObject({
+            running: true,
+            pid: started.pid,
+            agent: "claude",
+            count: 2,
+            permission: expect.any(String),
+            workers: [
+              { name: "w1", pid: expect.any(Number) },
+              { name: "w2", pid: expect.any(Number) },
+            ],
+          });
+          expect(
+            existsSync(fake.log) && readFileSync(fake.log, "utf8"),
+          ).toContain("example model");
+        },
+        { timeout: 10_000, interval: 100 },
+      );
       expect(workers(["logs"]).output).toContain("Started w2");
-      await vi.waitFor(() =>
-        expect(workers(["logs", "--worker", "w1"]).output).toContain(
-          "example model",
-        ),
+      expect(workers(["logs", "--worker", "w1"]).output).toContain(
+        "Started w1",
+      );
+      expect(workers(["logs", "--worker", "w1"]).output).not.toContain(
+        "example model",
       );
       expect(workers(["logs", "--worker", "../other"], 2)).toMatchObject({
         error: { code: "USAGE" },
@@ -142,7 +172,87 @@ describe("compiled jaf CLI", () => {
     expect(existsSync(join(temp.workspace.logs, "workers.pid"))).toBe(false);
     run(["stop"]);
     expect(workers(["start"], 4)).toMatchObject({ error: { code: "STOPPED" } });
-  }, 15_000);
+  }, 30_000);
+
+  it.skipIf(process.platform === "win32").each(["SIGHUP", "SIGKILL"] as const)(
+    "cleans up registered agents after supervisor %s",
+    async (signal) => {
+      run(["init"]);
+      const store = Store.open(temp.workspace);
+      const fake = fakeAgents(temp.workspace.root);
+      const env = { ...temp.env, ...fake.env, JAF_TEST_AGENT_MODE: "hold" };
+      const entry = fileURLToPath(
+        new URL("./fixtures/workers-cli.mjs", import.meta.url),
+      );
+      const workers = (...args: string[]) => {
+        const result = spawnSync(
+          process.execPath,
+          [entry, "--json", "workers", ...args],
+          {
+            env,
+            cwd: temp.workspace.root,
+            encoding: "utf8",
+            timeout: 10_000,
+          },
+        );
+        expect(result.status, result.stderr || result.stdout).toBe(0);
+        return JSON.parse(result.stdout);
+      };
+      const registry = join(temp.workspace.logs, "workers.pid");
+      let workerPid: number | undefined;
+      try {
+        store.addJob(seed("orphan"));
+        const { pid } = workers("start");
+        await vi.waitFor(
+          () => {
+            expect(existsSync(fake.log)).toBe(true);
+          },
+          { timeout: 10_000, interval: 50 },
+        );
+        const state = JSON.parse(readFileSync(registry, "utf8"));
+        workerPid = state.workers[0].pid;
+        expect(processIdentity(workerPid ?? 0)).toBe(state.workers[0].identity);
+        const attempt = store.claimNext({
+          worker: "w1",
+          caps: { per_company: 3 },
+          worker_session: state.session,
+        });
+        if (!attempt) throw new Error("Expected a claim");
+        if (signal === "SIGKILL")
+          store.markClick(attempt.attempt_id, undefined, undefined, {
+            claim_token: attempt.claim_token,
+          });
+        process.kill(pid, signal);
+        await vi.waitFor(() => expect(processIdentity(pid)).toBeUndefined(), {
+          timeout: 10_000,
+          interval: 50,
+        });
+        if (signal === "SIGKILL") {
+          expect(existsSync(registry)).toBe(true);
+          expect(processIdentity(workerPid ?? 0)).toBeDefined();
+          workers("start");
+          expect(store.getAttempt(attempt.attempt_id)?.status).toBe(
+            "SUBMIT_UNCERTAIN",
+          );
+        } else {
+          expect(existsSync(registry)).toBe(false);
+          expect(
+            store.getAttempt(attempt.attempt_id)?.released_at,
+          ).not.toBeNull();
+        }
+        expect(processIdentity(workerPid ?? 0)).toBeUndefined();
+      } finally {
+        try {
+          workers("stop");
+        } finally {
+          if (workerPid && processIdentity(workerPid))
+            process.kill(-workerPid, "SIGKILL");
+          store.close();
+        }
+      }
+    },
+    25_000,
+  );
 
   it("initializes, doctors, seeds, claims, marks, records, and reports stats", () => {
     expect(run(["init"])).toMatchObject({
@@ -196,7 +306,15 @@ describe("compiled jaf CLI", () => {
       },
       cv,
     ]);
-    expect(run(["mark-click", id])).toMatchObject({
+    expect(run(["mark-click", id, "--claim-token", "wrong"], 3)).toMatchObject({
+      error: {
+        code: "CONFLICT",
+        message: expect.stringContaining("claim token"),
+      },
+    });
+    expect(
+      run(["mark-click", id, "--claim-token", claim.claim_token]),
+    ).toMatchObject({
       attempt: { click_marker_at: expect.any(String) },
     });
 
@@ -211,20 +329,24 @@ describe("compiled jaf CLI", () => {
       ]),
     );
     expect(
-      run([
-        "record",
-        id,
-        "--status",
-        "SUBMITTED",
-        "--answers",
-        "answers.json",
-        "--evidence",
-        "Example confirmation",
-        "--cv-variant",
-        cv.variant,
-        "--cv-path",
-        cv.path,
-      ]),
+      run(
+        [
+          "record",
+          id,
+          "--status",
+          "SUBMITTED",
+          "--answers",
+          "answers.json",
+          "--evidence",
+          "Example confirmation",
+          "--cv-variant",
+          cv.variant,
+          "--cv-path",
+          cv.path,
+        ],
+        0,
+        { ...temp.env, JAF_CLAIM_TOKEN: claim.claim_token },
+      ),
     ).toMatchObject({
       ok: true,
       attempt: {
@@ -242,6 +364,7 @@ describe("compiled jaf CLI", () => {
       summary: {
         submitted: 1,
         uncertain: 0,
+        needs_user_review: 0,
         skipped_by_reason: {},
         blocked: 0,
       },
@@ -300,38 +423,42 @@ describe("compiled jaf CLI", () => {
         }),
         first,
       );
-      store.markClick(first);
+      store.markClick(first, undefined, undefined, { worker: "fixture" });
       const answer = (question: string, answer: JsonValue) => ({
         question,
         answer,
         field_type: "text",
       });
       submittedAt = (
-        await store.record(first, {
-          status: "SUBMITTED",
-          evidence:
-            "Application received. Security code: 627149\nUse code **792163**.\n419 673 is your login code.\nhttps://example.com/a/evidence-marker",
-          confirmation_url: "https://example.com/a/confirmation-marker",
-          cv_variant: "engineering",
-          answers: [
-            answer(
-              "Describe your catalog project.",
-              "Alex Example built a prototype for a community library catalog. It served two teams and cut lookup time by 25%.",
-            ),
-            answer("When can you start?", "2027-01-15"),
-            answer("What are your salary expectations?", 82000),
-            answer("Enter the code sent to your email", 873594),
-            answer("Extra fields", {
-              certification: "Yes",
-              emailSecurityCode: "nested-marker",
-              verificationToken: "token-marker",
-            }),
-            answer(
-              "Application notes",
-              "Keep the receipt. https://example.com/%76erify/url-marker",
-            ),
-          ],
-        })
+        await store.record(
+          first,
+          {
+            status: "SUBMITTED",
+            evidence:
+              "Application received. Security code: 627149\nUse code **792163**.\n419 673 is your login code.\nhttps://example.com/a/evidence-marker",
+            confirmation_url: "https://example.com/a/confirmation-marker",
+            cv_variant: "engineering",
+            answers: [
+              answer(
+                "Describe your catalog project.",
+                "Alex Example built a prototype for a community library catalog. It served two teams and cut lookup time by 25%.",
+              ),
+              answer("When can you start?", "2027-01-15"),
+              answer("What are your salary expectations?", 82000),
+              answer("Enter the code sent to your email", 873594),
+              answer("Extra fields", {
+                certification: "Yes",
+                emailSecurityCode: "nested-marker",
+                verificationToken: "token-marker",
+              }),
+              answer(
+                "Application notes",
+                "Keep the receipt. https://example.com/%76erify/url-marker",
+              ),
+            ],
+          },
+          { worker: "fixture" },
+        )
       ).submitted_at;
 
       const board = store.getBoard(posting.board.ats, posting.board.slug);
@@ -364,15 +491,19 @@ describe("compiled jaf CLI", () => {
         }),
       ).job.id;
       second = claim();
-      await store.record(second, {
-        status: "BLOCKED",
-        evidence: "Requires manual intervention.",
-        cv_variant: "general",
-        answers: [
-          answer("Preferred start date", "2027-02-01"),
-          answer("Desired compensation", 87000),
-        ],
-      });
+      await store.record(
+        second,
+        {
+          status: "BLOCKED",
+          evidence: "Requires manual intervention.",
+          cv_variant: "general",
+          answers: [
+            answer("Preferred start date", "2027-02-01"),
+            answer("Desired compensation", 87000),
+          ],
+        },
+        { worker: "fixture" },
+      );
     } finally {
       store.close();
     }
@@ -492,20 +623,28 @@ describe("compiled jaf CLI", () => {
         const claim = store.claimNext({ worker: "fixture", caps });
         if (!claim) throw new Error("No fixture claim.");
         if (status === "FIT" || status === "LANGUAGE")
-          store.skip(claim.attempt_id, {
-            reason: status,
-            note: "Fictional skip",
-          });
+          store.skip(
+            claim.attempt_id,
+            {
+              reason: status,
+              note: "Fictional skip",
+            },
+            { claim_token: claim.claim_token },
+          );
         else if (
           status === "SUBMITTED" ||
           status === "SUBMIT_UNCERTAIN" ||
           status === "BLOCKED"
         )
-          await store.record(claim.attempt_id, {
-            status,
-            answers: [],
-            evidence: "Fictional outcome",
-          });
+          await store.record(
+            claim.attempt_id,
+            {
+              status,
+              answers: [],
+              evidence: "Fictional outcome",
+            },
+            { claim_token: claim.claim_token },
+          );
       }
       store.addJob(seed("reclaim", { title: "Reclaimed role" }));
       store.claimNext({ worker: "fixture", caps });
@@ -519,6 +658,7 @@ describe("compiled jaf CLI", () => {
     const summary = {
       submitted: 1,
       uncertain: 1,
+      needs_user_review: 1,
       skipped_by_reason: { FIT: 2, LANGUAGE: 1 },
       blocked: 1,
     };
@@ -782,7 +922,16 @@ describe("compiled jaf CLI", () => {
       run(["skip", id, "--reason", "UNKNOWN", "--note", "checked"], 2),
     ).toMatchObject({ error: { code: "INVALID_INPUT" } });
     expect(
-      run(["skip", id, "--reason", "FIT", "--note", "checked"]),
+      run([
+        "skip",
+        id,
+        "--reason",
+        "FIT",
+        "--note",
+        "checked",
+        "--worker",
+        "cli-worker",
+      ]),
     ).toMatchObject({
       attempt: {
         status: "SKIPPED",
@@ -808,7 +957,7 @@ describe("compiled jaf CLI", () => {
       true,
       true,
     ]);
-    expect(Store.check(temp.workspace)).toEqual({ schema_version: 4 });
+    expect(Store.check(temp.workspace)).toEqual({ schema_version: 5 });
   }, 20_000);
 
   it("allows only one of two independent processes racing to claim a job", async () => {

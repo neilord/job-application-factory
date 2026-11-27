@@ -141,11 +141,14 @@ interface PreferencesConfig {
     model: string | null;
     effort: string | null;
     count: number;
-    permission: "safe" | "unattended";
+    permission: "safe" | "scoped" | "unattended";
     poll_seconds: number;
     usage_backoff_minutes: number;
     rate_limit_hold_minutes: number;
     awaiting_code_retry_minutes: number;
+    awaiting_code_max_retries: number;
+    drain_grace_minutes: number;
+    log_transcripts: boolean;
     max_pages: number;
   };
   email:
@@ -183,19 +186,27 @@ class Store {
   getAnswers(attemptId: number): Answer[];
 
   claimNext(options: ClaimOptions): Claim | null;
+  claimableSlots(caps: ClaimOptions["caps"], limit: number): number;
   markClick(
     attemptId: number,
     formUrl?: string,
     expectedAttachment?: string | null,
+    owner?: ClaimOwner,
   ): Attempt;
   record(
     attemptId: number,
     input: RecordInput,
+    owner?: ClaimOwner,
+    holdMinutes?: number,
   ): Promise<Attempt & { warnings?: string[] }>;
-  skip(attemptId: number, input: SkipInput): Attempt;
+  skip(attemptId: number, input: SkipInput, owner?: ClaimOwner): Attempt;
   reclaimStale(maxAgeMinutes: number): ReclaimResult;
   refreshAtsHolds(holdMinutes: number): { ats: string; until_at: string }[];
-  requeueAwaitingCode(delayMinutes: number): number[];
+  requeueAwaitingCode(delayMinutes: number, maxRetries?: number): {
+    requeued: number[];
+    uncertain: number[];
+    needs_user: number[];
+  };
   setStopped(stopped: boolean): void;
   stats(by?: StatsGroup): StatsRow[];
   statsReport(by?: StatsGroup): { rows: StatsRow[]; summary: StatsSummary };
@@ -204,6 +215,11 @@ class Store {
 interface ClaimOptions {
   worker: string;
   caps: { per_company: number; daily?: number | null };
+  worker_session?: string;
+}
+interface ClaimOwner {
+  claim_token?: string;
+  worker?: string;
 }
 interface Claim {
   job: Job;
@@ -246,6 +262,7 @@ interface StatsRow {
 interface StatsSummary {
   submitted: number;
   uncertain: number;
+  needs_user_review: number;
   skipped_by_reason: Record<string, number>;
   blocked: number;
 }
@@ -263,69 +280,82 @@ interface StatsSummary {
   snapshot if none exists. Missing single rows return `null`. Answer lists are
   sorted by `ord` and may be empty.
 - Claiming checks STOP and active ATS holds inside the write transaction. It
-  selects ready, open jobs ordered by descending `score`, ascending
-  `first_seen_at`, then ascending ID. The company cap counts active
-  reservations and all submissions.
-  The optional daily cap counts all active reservations plus UTC-day
-  submissions. Active attempts, any attempt with a click marker, and
-  `SUBMITTED` or `SUBMIT_UNCERTAIN` attempts block duplicates across ATSs.
-  Both the attempt's `claim_fingerprint` and the linked job's current
-  fingerprint are checked. The upgrade fills in older attempts using the
-  linked job's fingerprint at migration time. Selection, the UUID claim token,
-  attempt creation, job transition, reservation, and audit event commit
-  together. An empty eligible queue returns `null`.
-- `markClick` requires an active attempt and an absent STOP marker. It persists
-  the pre-click timestamp once. If a form URL is provided, it checks the
-  current posting and application URLs within the same transaction. If an
-  expected attachment path or null is provided, it also checks the current
-  attachment. A second call returns `CONFLICT`. After a
-  marked attempt is interrupted, inspect the application before taking any
-  further action. `setStopped` serializes writes to STOP with claim and mark
-  transactions. An already marked action can finish and outcomes can still be
-  recorded while stopped.
-- Record and skip finalize a claim in one transaction. After a click marker,
-  allowed outcomes are `SUBMITTED`, `SUBMIT_UNCERTAIN`, `ALREADY`, and
-  `AWAITING_CODE`. Other outcomes and `skip` return `CONFLICT` and leave the
-  attempt active. Use `SUBMIT_UNCERTAIN` when the result of the click is unclear.
-  `record` uses the attached CV hash when available and resolves CV and
-  screenshot paths from the current process directory. Evidence and skip notes go into
-  `confirmation_text`. Answers retain their JSON values and zero-based input
-  order. Every outcome releases the reservation. `SUBMITTED` also increments
-  the company's submitted count and sets `submitted_at`. Finalized jobs are
-  `done`. Finalizing a released attempt returns `CONFLICT`.
-- `reclaimStale` considers active attempts strictly older than the threshold.
-  It releases the reservations, sets `released_at` and returns the IDs of the
-  attempts it changed. Unmarked jobs return to `ready` at their prior score.
-  If discovery changed the inputs to screening or ranking for a managed job
-  during the claim, the job returns to `new` for screening and ranking.
-  The released attempt status stays null. Marked attempts become
-  `SUBMIT_UNCERTAIN` and the jobs become `done`.
-  A continuing worker holding a released attempt ID receives `CONFLICT`.
-- `refreshAtsHolds` uses recent `BLOCKED` attempts with rate-limit evidence in
-  the recorded reason or evidence text. It recognizes HTTP 429, rate-limit
-  wording, and “too many requests.” The latest matching release per ATS sets an
-  expiration at release time plus the configured window. The supervisor
-  refreshes the holds each poll. `next --claim` and `queue` exclude held ATSs
-  until the expiration, even when the supervisor is offline.
-- `requeueAwaitingCode` returns the attempt IDs whose jobs it re-queued. It
-  considers the latest, finalized, unmarked attempt on each open, done job.
-  After the configured delay, these jobs return to `ready`, or to `new` if
-  discovery changed screening or ranking inputs. The original attempt and its
-  answers stay in the audit history. The next claim creates a fresh attempt
-  and may need a new application tab. A post-click code request keeps its
-  duplicate guard and requires manual follow-up on the existing attempt.
-- Events are appended in the same transaction as the change. `kind` is
-  `job.added`, `attempt.claimed`, `attempt.click_marked`, `attempt.recorded`,
-  `attempt.reclaimed`, `attempt.submit_uncertain`, or
-  `attempt.code_retry_queued`. `ref` is the decimal job or attempt ID as a
-  string. Attempt event payloads include `job_id`, and
-  `attempt.recorded` also includes `status` and `reason`. Job event payloads
-  include `ats`.
+  reclaims stale claims before selecting ready, open jobs ordered by descending
+  `score`, ascending `first_seen_at`, then ascending ID. Company caps count
+  active reservations, submissions, uncertain submissions, and finalized
+  attempts with a click marker. The daily cap counts active reservations plus
+  those outcomes on the current UTC day. It uses the submission date, then
+  the click date, then the release date. Active attempts, attempts with a
+  click marker, and `SUBMITTED`, `SUBMIT_UNCERTAIN`, and `ALREADY` block
+  duplicates across ATSs. Both the saved and current job fingerprints are
+  checked. Selection, the UUID claim token, attempt creation, the job
+  transition, reservation, and audit event commit together. An empty
+  eligible queue returns `null`. `claimableSlots` is a dry run that counts
+  distinct eligible jobs up to the remaining company and daily caps.
+- `markClick`, `record`, and `skip` verify ownership. Pass the claim token
+  returned by `next --claim` with `--claim-token` or `JAF_CLAIM_TOKEN`.
+  Alternatively, pass the matching worker name with `--worker` or
+  `JAF_WORKER`. Explicit flags take precedence over the environment, and an
+  explicit token takes precedence over the worker flag. A missing or
+  mismatched owner returns `CONFLICT`. Keep claim tokens private.
+- `markClick` requires an active attempt and an absent STOP marker. It
+  persists the pre-click timestamp once. If a form URL is provided, it checks
+  the current posting and application URLs within the same transaction. An
+  expected attachment path or null is also checked in that transaction.
+  A second call returns `CONFLICT`. `setStopped` serializes writes to STOP
+  with claim and mark transactions. A worker drain similarly blocks new
+  claims and markers for the supervised session. Already marked attempts
+  can finish and `record` remains available during a stop or drain.
+- After a click marker, allowed outcomes are `SUBMITTED`,
+  `SUBMIT_UNCERTAIN`, `ALREADY`, and `AWAITING_CODE`. Other outcomes and
+  `skip` return `CONFLICT` and leave the attempt active. Use
+  `SUBMIT_UNCERTAIN` when the result of the click is unclear. Record and
+  skip finalize the claim and mark the job `done` in one transaction.
+  Record uses the attached CV hash when available and resolves CV and
+  screenshot paths from the current process directory. Before writing,
+  the store redacts recognizable verification data from evidence, notes,
+  answers, and confirmation URLs. Answers otherwise retain their JSON values
+  and input order. Every outcome releases the reservation. `SUBMITTED`
+  also increments the company's submitted count and sets `submitted_at`.
+  Finalizing a released attempt returns `CONFLICT`.
+- `reclaimStale` considers active attempts strictly older than the threshold,
+  measured from the later of the claim or click marker. The default claim
+  path uses 60 minutes. It releases reservations, sets `released_at`, and
+  returns the IDs of the changed attempts. An unmarked attempt returns its
+  job to `ready` at the prior score, or to `new` if discovery changed the
+  inputs for a managed job. Its attempt status stays null. Marked attempts
+  become `SUBMIT_UNCERTAIN` and their jobs become `done`. An exited worker's
+  attempts use the same transitions immediately. A worker holding a released
+  attempt ID receives `CONFLICT`.
+- Recording `BLOCKED` with rate-limit evidence sets an ATS hold in the same
+  transaction. The detection recognizes HTTP 429, rate-limit wording, and
+  “too many requests.” The expiration is the attempt's release time plus the
+  configured window. `refreshAtsHolds` reconciles recent outcomes and removes
+  expired holds. Both `next --claim` and `queue` exclude held ATSs, including
+  when the supervisor is offline.
+- After `workers.awaiting_code_retry_minutes`, a marked `AWAITING_CODE`
+  becomes `SUBMIT_UNCERTAIN` for user review. It keeps its cap usage and
+  duplicate guard and is never requeued. An eligible pre-click
+  `AWAITING_CODE` returns to `ready` or `new` after the same delay, at most
+  `workers.awaiting_code_max_retries` times per job (default two). Once
+  retries are exhausted the latest attempt becomes `NEEDS_USER`. Previous
+  attempts and their answers remain in the audit history. A retry creates a
+  fresh attempt. The supervisor, `next --claim`, and `stats` with valid
+  preferences process these transitions.
+- Events are appended in the same transaction as the change. `kind` includes
+  `job.added`, `attempt.claimed`, `attempt.click_marked`,
+  `attempt.recorded`, `attempt.reclaimed`, `attempt.submit_uncertain`,
+  `attempt.code_retry_queued`, and `attempt.code_retry_exhausted`. `ref` is
+  the decimal job or attempt ID as a string. Attempt event payloads include
+  `job_id`. An `attempt.recorded` event includes `status` and `reason`.
+  A timed-out marked verification includes `reason: "verification_timeout"`.
+  Job event payloads include `ats`.
 - Stats return observed counts by status and optional key. UTC day is the
   submission, release, or claim date, in that order. Reason grouping uses
   `null` for rows without a reason. Company grouping uses the normalized
   company name. Reclaimed unmarked attempts are omitted. `statsReport`
   reads the grouped counts and workspace-wide summary under one snapshot.
+  `needs_user_review` counts `NEEDS_USER` and `SUBMIT_UNCERTAIN` outcomes.
 
 ### Developer seeding
 
@@ -437,7 +467,8 @@ The default success output is indented JSON, with text for help. For
 `jobs add --json <file>`, the flag takes the seed file and enables compact
 output. The global form `jaf --json jobs add --json <file>` is also supported.
 
-Success includes `"ok": true` plus the command's fields. `next` adds
+Success includes `"ok": true` plus the command's fields. `next --claim`
+accepts `--worker` or `JAF_WORKER`. `next` adds
 `suggested_cv_variant` from the same role-family matcher used by ranking.
 An exact normalized title or synonym wins before a whole-phrase match.
 Within either match type, configuration order breaks ties. On an empty queue, all five
@@ -636,51 +667,49 @@ jaf workers logs --worker w1
 jaf workers stop
 ```
 
-Start uses the selected workspace and runs detached by default. The supervisor
-keeps up to the configured count alive with names such as `w1` and `w2`.
-It starts agents in the workspace, supplies an absolute path to the installed
-`skill/SKILL.md`, and sets `JAF_WORKER`, `JAF_HOME`, and `JAF_CDP_URL`.
-The CDP URL is the HTTP origin of the dedicated workspace profile. Codex
-uses the configured reasoning effort. Scout uses the same runner with its own
-research permissions.
-On Windows, doctor and the launchers look for native executables and can
-resolve forwarding batch shims to a native executable or an npm-style Node
-entry point. Chrome and Chromium use native browser executables. On macOS,
-both browser bundles are discovered in system and user Applications folders.
+Start uses the selected workspace and runs detached by default. The
+supervisor checks claimability before launching into free slots and logs
+when idle. It starts agents in the workspace with the absolute path to the
+installed skill and sets `JAF_WORKER`, `JAF_HOME`, and `JAF_CDP_URL`. The
+CDP URL is the HTTP origin of the dedicated workspace profile. The
+supervisor also tracks a private session ID for claims made by its agents.
+Codex uses the configured reasoning effort. Scout uses the same runner
+with its own research permissions.
 
-| Setting                       | Default | Meaning                                                              |
-| ----------------------------- | ------- | -------------------------------------------------------------------- |
-| `agent`                       | `codex` | Agent CLI on PATH, either `codex` or `claude`                        |
-| `model`                       | `null`  | Use the CLI's model default                                          |
-| `effort`                      | `null`  | Use the CLI's reasoning default                                      |
-| `count`                       | `1`     | Worker slots                                                         |
-| `permission`                  | `safe`  | Use the agent CLI's normal permission checks                         |
-| `poll_seconds`                | `15`    | Time between supervisor checks                                       |
-| `usage_backoff_minutes`       | `180`   | Pause new launches when the selected agent reports a usage limit     |
-| `rate_limit_hold_minutes`     | `30`    | Hold an ATS after a rate-limit outcome. Zero disables holds          |
-| `awaiting_code_retry_minutes` | `30`    | Re-queue the job after a pre-click `AWAITING_CODE` outcome           |
-| `max_pages`                   | `45`    | Restart the dedicated browser when its page count exceeds this value |
+| Setting                         | Default  | Meaning |
+| ------------------------------- | -------- | ------- |
+| `agent`                         | `codex`  | Agent CLI on PATH, either `codex` or `claude` |
+| `model`                         | `null`   | Use the CLI's model default |
+| `effort`                        | `null`   | Use the CLI's reasoning default |
+| `count`                         | `1`      | Worker slots |
+| `permission`                    | `scoped` | Headless permissions for the built-in application commands |
+| `poll_seconds`                  | `15`     | Time between supervisor checks |
+| `usage_backoff_minutes`         | `180`    | Pause launches after the agent reports a usage limit |
+| `rate_limit_hold_minutes`       | `30`     | ATS claim hold duration. Zero disables holds |
+| `awaiting_code_retry_minutes`   | `30`     | Time before a pending verification outcome is processed |
+| `awaiting_code_max_retries`     | `2`      | Maximum pre-click requeues per job |
+| `drain_grace_minutes`           | `10`     | Time for an in-flight marked attempt to finish during shutdown or browser recovery |
+| `log_transcripts`                | `false`  | Include scrubbed agent output in worker logs. It may contain secrets |
+| `max_pages`                     | `45`     | Start tab cleanup when the dedicated browser exceeds this count |
 
-**Warning.** Explicitly setting `workers.permission: unattended` in
-`preferences.yaml` bypasses the selected agent's approval and sandbox or
-permission checks. Commands can act with the local account's access. Review
-the workspace, browser session, and candidate authorization before opting in.
+A stop request, terminal hangup, or browser recovery drains workers.
+The supervisor terminates unmarked workers, allows marked attempts to
+finish until the grace period expires, then terminates any remaining
+agents. Attempts left active are reclaimed immediately. If the browser
+exceeds `max_pages`, the supervisor first invokes the ownership-aware
+`jaf browser close-tabs --worker <name>` for idle slots. Browser restart is
+the fallback if the page count remains high. An endpoint change also
+drains workers before tools are launched against the new endpoint.
 
-The supervisor reclaims claims older than 60 minutes. If DevTools is
-unreachable or Chrome has too many pages, it shuts down workers before
-attempting to restart the dedicated browser. A hung Chrome launched by the
-current supervisor can be terminated by the supervisor. If a Chrome process
-started elsewhere is unresponsive and still owns the workspace profile, close
-that process before expecting the restart to succeed. Browser and agent
-sessions can contain private data. Keep workspace logs private.
-
-The supervisor records its PID and worker list in `logs/workers.pid`.
-`status` reports the active workers and any usage backoff deadline. Backoff
-persists across supervisor restarts for the affected CLI. `logs` reads the
-tail of `logs/workers.log` or `logs/worker-<name>.log`. `workers stop` requests
-shutdown of the current supervisor. The workspace-wide `jaf stop` also
-shuts down the supervisor and blocks starts until `jaf resume`. Use
-`workers start` to launch a new supervisor after shutdown.
+The supervisor writes its process identity and registered worker PIDs to
+`logs/workers.pid`. A later startup checks process identity before
+terminating registered orphans and reclaiming their attempts. POSIX uses
+process groups, and Windows requests tree termination with `taskkill`.
+`status` reports active workers, permission mode, and any persisted usage
+backoff. `logs` reads the tail of the supervisor or a worker log.
+`workers stop` requests supervisor shutdown. The workspace-wide
+`jaf stop` also blocks new starts until `jaf resume`.
+See the [worker guide](workers.md) for permissions and recovery.
 
 ## M8 interview prep and stats
 

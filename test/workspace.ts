@@ -4,12 +4,26 @@ import { join } from "node:path";
 import { resolveWorkspace } from "../src/config/index.js";
 import type { AddJobInput } from "../src/store/index.js";
 
+export function cleanJafEnv(): NodeJS.ProcessEnv {
+  return Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([key]) => !key.toUpperCase().startsWith("JAF_"),
+    ),
+  );
+}
+
 export function temporaryWorkspace() {
   const workspace = resolveWorkspace(mkdtempSync(join(tmpdir(), "jaf test ")));
   return {
     workspace,
-    env: { ...process.env, JAF_HOME: workspace.root },
-    cleanup: () => rmSync(workspace.root, { recursive: true, force: true }),
+    env: { ...cleanJafEnv(), JAF_HOME: workspace.root },
+    cleanup: () =>
+      rmSync(workspace.root, {
+        recursive: true,
+        force: true,
+        maxRetries: 10,
+        retryDelay: 100,
+      }),
   };
 }
 

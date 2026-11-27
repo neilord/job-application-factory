@@ -1,5 +1,11 @@
+import { loadPreferences } from "../../config/index.js";
 import { recordSchema } from "../../store/types.js";
 import { validate } from "../../validation.js";
+import {
+  claimOwner,
+  claimOwnerHelp,
+  claimOwnerOptions,
+} from "../../workers/ownership.js";
 import {
   attemptId,
   type CommandDefinition,
@@ -10,15 +16,15 @@ import {
 
 export const command: CommandDefinition = {
   summary: "Record an application outcome and its evidence.",
-  usage:
-    "jaf record <attempt> --status <status> --answers <file> --evidence <text> [--cv-variant <name>] [--cv-path <file>] [--screenshot <file>] [--confirmation-url <url>] [--json]",
-  async run(args, { withStore }) {
+  usage: `jaf record <attempt> --status <status> --answers <file> --evidence <text> [--cv-variant <name>] [--cv-path <file>] [--screenshot <file>] [--confirmation-url <url>] ${claimOwnerHelp} [--json]`,
+  async run(args, { workspace, withStore }) {
     const {
       positionals: [id],
       values,
     } = parseOptions(
       args,
       {
+        ...claimOwnerOptions,
         status: { type: "string" },
         answers: { type: "string" },
         evidence: { type: "string" },
@@ -44,7 +50,14 @@ export const command: CommandDefinition = {
       "application record",
     );
     const { warnings, ...attempt } = await withStore((store) =>
-      store.record(attemptNumber, data),
+      store.record(
+        attemptNumber,
+        data,
+        claimOwner(values),
+        data.status === "BLOCKED"
+          ? loadPreferences(workspace).workers.rate_limit_hold_minutes
+          : undefined,
+      ),
     );
     return { attempt, ...(warnings ? { warnings } : {}) };
   },
