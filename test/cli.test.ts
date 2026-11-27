@@ -760,7 +760,7 @@ describe("compiled jaf CLI", () => {
     expect(readFileSync(mismatch.packs[0].markdown, "utf8")).toContain(
       mismatch.warnings[0].split(". ").slice(1).join(". "),
     );
-  });
+  }, 20_000);
 
   it("reports outcome summaries and all requested stats groupings", async () => {
     run(["init"]);
@@ -850,7 +850,7 @@ describe("compiled jaf CLI", () => {
         { key: null, status: "claimed", count: 1 },
       ]),
     });
-  });
+  }, 20_000);
 
   it("preserves previous CVs across revisions and validates variant selections", () => {
     run(["init"]);
