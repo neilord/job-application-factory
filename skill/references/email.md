@@ -15,9 +15,9 @@ or set `JAF_CLAIM_TOKEN` when recording an outcome.
 - If email is disabled, the inbox is signed out, or no matching pre-click
   code arrives, record `AWAITING_CODE` and leave your application tab open
   during the wait. The supervisor can re-queue the job after the configured
-  delay at most twice, then the outcome becomes `NEEDS_USER`. Close your tabs
-  before your next claim. A retry gets a fresh attempt and claim token and may
-  need to reopen the form.
+  delay up to `workers.awaiting_code_max_retries` times (two by default), then
+  the outcome becomes `NEEDS_USER`. Close your tabs before your next claim.
+  A retry gets a fresh attempt and claim token and may need to reopen the form.
 - If the site asks for a code after the click marker, record `AWAITING_CODE`
   with the challenge and any action the candidate needs to take. Leave any
   further verification or submit action to the candidate and close your tabs

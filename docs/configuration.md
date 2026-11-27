@@ -108,11 +108,14 @@ are `intern`, `junior`, `mid`, `senior`, `staff`, `principal`, `lead`, `manager`
 | `workers.model`                       | Model name for the selected CLI or `null` for its default. Defaults to `null`.                                                            |
 | `workers.effort`                      | CLI-specific reasoning effort or `null` for its default. Defaults to `null`. The worker flag accepts `low`, `medium`, `high`, or `xhigh`. |
 | `workers.count`                       | Positive number of worker slots as an integer. Defaults to `1`.                                                                           |
-| `workers.permission`                  | `safe` (default) or `unattended`. See [worker permissions](workers.md#permissions).                                                       |
+| `workers.permission`                  | `scoped` (default), `safe`, or `unattended`. See [worker permissions](workers.md#permissions).                                            |
 | `workers.poll_seconds`                | Integer from 1 to 3600. Defaults to `15`.                                                                                                 |
 | `workers.usage_backoff_minutes`       | Integer from 1 to 525600. Defaults to `180`.                                                                                              |
 | `workers.rate_limit_hold_minutes`     | Integer from 0 to 525600. Defaults to `30`. Zero disables ATS holds.                                                                      |
 | `workers.awaiting_code_retry_minutes` | Integer from 1 to 525600. Defaults to `30`.                                                                                               |
+| `workers.awaiting_code_max_retries`   | Nonnegative integer. Defaults to `2`. Zero sends a pre-click verification wait to user review when the wait expires.                      |
+| `workers.drain_grace_minutes`         | Integer from 0 to 525600. Defaults to `10`. Zero ends the drain grace period immediately.                                                 |
+| `workers.log_transcripts`             | Boolean. Defaults to `false`. Set to `true` to include redacted agent output in worker logs.                                              |
 | `workers.max_pages`                   | Positive integer. Restart Chrome when its page count exceeds this. Defaults to `45`.                                                      |
 | `email.enabled`                       | Required boolean. The template sets it to `false`.                                                                                        |
 | `email.provider`                      | Required provider name when enabled, such as `gmail`. May be `null` when disabled, as in the template.                                    |

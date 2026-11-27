@@ -116,11 +116,14 @@ export const workersSchema = z.strictObject({
   model: text.nullable().default(null),
   effort: text.nullable().default(null),
   count: z.int().positive().default(1),
-  permission: z.enum(["safe", "unattended"]).default("safe"),
+  permission: z.enum(["safe", "scoped", "unattended"]).default("scoped"),
   poll_seconds: z.int().positive().max(3600).default(15),
   usage_backoff_minutes: z.int().positive().max(525600).default(180),
   rate_limit_hold_minutes: z.int().nonnegative().max(525600).default(30),
   awaiting_code_retry_minutes: z.int().positive().max(525600).default(30),
+  awaiting_code_max_retries: z.int().nonnegative().default(2),
+  drain_grace_minutes: z.int().nonnegative().max(525600).default(10),
+  log_transcripts: z.boolean().default(false),
   max_pages: z.int().positive().default(45),
 });
 

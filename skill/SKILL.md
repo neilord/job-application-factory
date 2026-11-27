@@ -61,8 +61,9 @@ building.
    verification challenge still awaiting user action, or `SUBMIT_UNCERTAIN`
    when the click result is unclear. A marked `AWAITING_CODE` becomes
    `SUBMIT_UNCERTAIN` after the configured delay for user review and stays
-   out of the queue. An unmarked `AWAITING_CODE` can re-queue at most twice,
-   then becomes `NEEDS_USER`. For other pre-click blockers, record the
+   out of the queue. An unmarked `AWAITING_CODE` can re-queue up to
+   `workers.awaiting_code_max_retries` times (two by default), then becomes
+   `NEEDS_USER`. For other pre-click blockers, record the
    applicable status with evidence and any answers entered. Never click
    Submit again on a marked attempt.
 7. After recording or skipping, run

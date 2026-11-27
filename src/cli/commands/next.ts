@@ -1,10 +1,6 @@
 import { assertRealProfile, loadConfig } from "../../config/index.js";
 import { JafError } from "../../errors.js";
 import { roleFamily } from "../../rank/index.js";
-import {
-  defaultVerificationRetries,
-  type WorkerSettings,
-} from "../../workers/settings.js";
 import { type CommandDefinition, parseOptions, required } from "../command.js";
 
 export const command: CommandDefinition = {
@@ -23,11 +19,10 @@ export const command: CommandDefinition = {
       preferences: { caps, role_families: families, workers },
     } = loadConfig(workspace);
     assertRealProfile(workspace, profile);
-    const settings: WorkerSettings = workers;
     const claim = await withStore((store) => {
       store.requeueAwaitingCode(
-        settings.awaiting_code_retry_minutes,
-        settings.awaiting_code_max_retries ?? defaultVerificationRetries,
+        workers.awaiting_code_retry_minutes,
+        workers.awaiting_code_max_retries,
       );
       return store.claimNext({
         worker,

@@ -18,11 +18,7 @@ import {
   type Store,
   staleClaimMinutes,
 } from "../store/index.js";
-import {
-  defaultDrainGraceMinutes,
-  defaultVerificationRetries,
-  type WorkerSettings,
-} from "./settings.js";
+import type { WorkerSettings } from "./settings.js";
 
 const skill = fileURLToPath(new URL("../../skill/SKILL.md", import.meta.url));
 const cli = fileURLToPath(new URL("../cli/index.js", import.meta.url));
@@ -145,8 +141,7 @@ export async function supervise({
   );
   const stopped = () => signal.aborted || workspaceStopped(workspace);
   const effort = workerEffortSchema.safeParse(settings.effort);
-  const grace =
-    (settings.drain_grace_minutes ?? defaultDrainGraceMinutes) * 60_000;
+  const grace = settings.drain_grace_minutes * 60_000;
   let browserIdentity: string | undefined;
   let pausedUntil = backoffUntil(workspace, settings.agent);
   let noProgressUntil = 0;
@@ -300,7 +295,7 @@ export async function supervise({
     store.refreshAtsHolds(settings.rate_limit_hold_minutes);
     const verification = store.requeueAwaitingCode(
       settings.awaiting_code_retry_minutes,
-      settings.awaiting_code_max_retries ?? defaultVerificationRetries,
+      settings.awaiting_code_max_retries,
     );
     if (Object.values(verification).some((ids) => ids.length))
       log(

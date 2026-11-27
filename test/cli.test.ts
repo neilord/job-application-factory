@@ -22,7 +22,6 @@ import {
   it,
   vi,
 } from "vitest";
-import * as config from "../src/config/index.js";
 import { fetchBoard } from "../src/discovery/adapters.js";
 import { boardUrl } from "../src/registry/schema.js";
 import { type JsonValue, Store } from "../src/store/index.js";
@@ -110,6 +109,7 @@ describe("compiled jaf CLI", () => {
         worker: "fixture",
         caps: { per_company: 3 },
       });
+      if (!claim) throw new Error("Expected a fixture claim.");
       store.addJob(seed("template-ready", { title: "Software Developer" }));
       expect(run(["doctor"], 5)).toMatchObject({
         error: {
@@ -137,7 +137,11 @@ describe("compiled jaf CLI", () => {
           [
             "form",
             "submit",
-            String(claim?.attempt_id),
+            String(claim.attempt_id),
+            "--worker",
+            "fixture",
+            "--claim-token",
+            claim.claim_token,
             "--tab",
             "fixture",
             "--url",
@@ -148,9 +152,7 @@ describe("compiled jaf CLI", () => {
           2,
         ),
       ).toMatchObject(blocked);
-      expect(
-        store.getAttempt(Number(claim?.attempt_id))?.click_marker_at,
-      ).toBeNull();
+      expect(store.getAttempt(claim.attempt_id)?.click_marker_at).toBeNull();
       expect(run(["queue"]).jobs).toHaveLength(1);
     } finally {
       store.close();
@@ -319,7 +321,7 @@ describe("compiled jaf CLI", () => {
     );
   }
 
-  it.skipIf(!("assertRealProfile" in config)).each([
+  it.each([
     { mode: "detached", flags: [] },
     { mode: "foreground", flags: ["--foreground"] },
   ])(

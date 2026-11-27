@@ -81,6 +81,12 @@ describe("configuration", () => {
 
   it("defaults missing or partial worker preferences in older workspaces", () => {
     const { workers, ...legacy } = loadConfig(temp.workspace).preferences;
+    expect(workers).toMatchObject({
+      permission: "scoped",
+      awaiting_code_max_retries: 2,
+      drain_grace_minutes: 10,
+      log_transcripts: false,
+    });
     expect(preferencesSchema.parse(legacy).workers).toEqual(workers);
     expect(
       preferencesSchema.parse({

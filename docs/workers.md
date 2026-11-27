@@ -28,12 +28,14 @@ slots in SQLite. Refresh the queue with `jaf discover`, `jaf screen`, and
 drain continues. Use `jaf stop` to also block new claims and submit markers
 across the workspace. A worker with a click marker gets up to
 `workers.drain_grace_minutes` to finish and record, 10 minutes by default.
+Use zero to end the grace period immediately.
 Other workers are terminated and their claims are immediately released.
 A marked attempt left active becomes `SUBMIT_UNCERTAIN`. Use `jaf resume`
 to clear STOP, then `jaf workers start` to launch again.
 
 `jaf workers status` shows the active workers, permission mode, and any
-usage backoff. Worker logs contain lifecycle messages by default. Set
+usage backoff. Worker logs contain lifecycle messages by default
+(`workers.log_transcripts: false`). Set
 `workers.log_transcripts: true` to include agent output. Recognizable
 verification codes and links are redacted, and transcripts may still contain
 secrets or private application data. Agent CLIs can also keep their own
@@ -82,6 +84,7 @@ session records. Keep the workspace private.
 - **Email verification pending.** An eligible pre-click `AWAITING_CODE`
   can be retried after `workers.awaiting_code_retry_minutes`, at most
   `workers.awaiting_code_max_retries` times. The default is two retries.
+  With zero retries, the first expired pre-click wait becomes `NEEDS_USER`.
   Exhaustion becomes `NEEDS_USER`. A post-click attempt waits for the same
   delay, then becomes `SUBMIT_UNCERTAIN` and appears in the
   `needs_user_review` count from `jaf stats`.

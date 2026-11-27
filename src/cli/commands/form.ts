@@ -8,7 +8,7 @@ import {
 import { browserWorker, requireBrowserActive } from "../../browser/tabs.js";
 import { assertRealProfile } from "../../config/index.js";
 import { JafError } from "../../errors.js";
-import { type Attempt, httpUrl } from "../../store/types.js";
+import { httpUrl } from "../../store/types.js";
 import { validate } from "../../validation.js";
 import {
   attemptId,
@@ -146,14 +146,6 @@ export const command: CommandDefinition = {
             "The worker or claim token does not match the attempt.",
           );
         if (attempt.released_at || attempt.click_marker_at) throw conflict();
-        // Pass the owner to the transactional marker. The preflight also checks
-        // ownership before reading from the tab.
-        const markClick: (
-          id: number,
-          formUrl: string,
-          attachment: string | null,
-          owner: { claim_token: string },
-        ) => Attempt = store.markClick.bind(store);
         let marked = false;
         try {
           return await submitForm(
@@ -163,7 +155,7 @@ export const command: CommandDefinition = {
             control,
             edits,
             () => {
-              const markedAttempt = markClick(
+              const markedAttempt = store.markClick(
                 number,
                 url,
                 attempt.cv_attachment_path,
