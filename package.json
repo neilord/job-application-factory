@@ -9,7 +9,8 @@
   },
   "files": [
     "dist",
-    "templates"
+    "templates",
+    "migrations"
   ],
   "engines": {
     "node": ">=24"
@@ -19,7 +20,7 @@
     "lint": "biome check .",
     "format": "biome check --write .",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --passWithNoTests",
+    "test": "vitest run",
     "build": "tsc -p tsconfig.build.json"
   },
   "devDependencies": {
@@ -27,5 +28,9 @@
     "@types/node": "24.19.4",
     "typescript": "5.9.3",
     "vitest": "5.1.2"
+  },
+  "dependencies": {
+    "yaml": "2.9.1",
+    "zod": "4.6.7"
   }
 }

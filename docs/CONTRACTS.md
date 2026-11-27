@@ -1,0 +1,397 @@
+# M1 contracts
+
+## Workspace and configuration
+
+`src/config/index.ts` exports the following. All paths are absolute and
+platform-native. A relative `JAF_HOME` is resolved from the current directory.
+The default is `join(os.homedir(), ".jaf")`.
+
+```ts
+interface WorkspacePaths {
+  root: string;
+  db: string; // jaf.db
+  stop: string; // STOP
+  profile: string; // profile.yaml
+  answers: string; // answers.yaml
+  preferences: string; // preferences.yaml
+  cv: string; // cv/
+  logs: string; // logs/
+  screenshots: string; // screenshots/
+}
+
+function resolveWorkspace(root?: string): WorkspacePaths;
+function prepareWorkspace(workspace: WorkspacePaths): string[];
+function loadConfig(workspace: WorkspacePaths): Config;
+
+interface Config {
+  profile: ProfileConfig;
+  answers: AnswersConfig;
+  preferences: PreferencesConfig;
+}
+
+interface ConfigIssue {
+  file: string;
+  path: string;
+  message: string;
+}
+```
+
+`prepareWorkspace` creates directories and copies missing example files.
+It returns the filenames copied and leaves existing files and STOP in place.
+`init` also opens the database with `{ create: true }`. `loadConfig` checks all
+three files and throws `INVALID_CONFIG` with `ConfigIssue[]` in `details`.
+A path is dot-delimited, with decimal indices for arrays and an empty path for
+whole-file errors. Object fields are checked for unknown keys. The three Zod
+schemas and their inferred output types are exported from
+[`src/config/schema.ts`](../src/config/schema.ts).
+
+```ts
+type WorkMode = "remote" | "hybrid" | "onsite";
+type SensitiveCategory = "diversity" | "salary_history";
+type Seniority =
+  | "intern"
+  | "junior"
+  | "mid"
+  | "senior"
+  | "staff"
+  | "principal"
+  | "lead"
+  | "manager"
+  | "director"
+  | "executive";
+type JsonValue =
+  | null
+  | boolean
+  | number
+  | string
+  | JsonValue[]
+  | { [key: string]: JsonValue };
+
+interface ProfileConfig {
+  identity: { name: string; email: string; phone: string };
+  location: { city: string; country: string; region?: string };
+  links: Record<string, string>;
+  work_authorization: Record<
+    string,
+    { authorized: boolean; requires_sponsorship: boolean }
+  >;
+  availability: {
+    notice_days: number | null;
+    start_date: string | null;
+    willing_to_relocate: boolean;
+    work_modes: WorkMode[];
+  };
+  languages: { language: string; level: string }[];
+  education: {
+    institution: string;
+    qualification: string;
+    field?: string;
+    graduation_year?: number;
+  }[];
+  experience_claims: { claim: string; evidence: string }[];
+  salary: {
+    expectations: Record<
+      string,
+      {
+        currency: string;
+        min: number;
+        max?: number;
+        period: "annual" | "monthly" | "hourly";
+      }
+    >;
+    current_salary_policy: "decline" | "disclose";
+  };
+  canonical_cv_source: string;
+  about_me: string;
+}
+
+interface AnswersConfig {
+  sensitive: { opt_in: SensitiveCategory[]; decline_answer: string };
+  answers: {
+    match: string[];
+    scope: { company: string | null; country: string | null };
+    type: string;
+    answer: JsonValue;
+    source: string;
+    grounding: string;
+    sensitive_category: SensitiveCategory | null;
+  }[];
+}
+
+interface PreferencesConfig {
+  role_families: {
+    name: string;
+    titles: string[];
+    synonyms: string[];
+    cv_variant: string;
+  }[];
+  exclusions: { titles: string[]; companies: string[]; specialties: string[] };
+  geographies: string[];
+  work_modes: WorkMode[];
+  seniority: { min: Seniority | null; max: Seniority | null };
+  max_years_required: number | null;
+  ranking_weights: Record<string, number>;
+  favorites: string[];
+  caps: { per_company: number; daily: number | null };
+  workers: {
+    agent: "codex" | "claude";
+    model: string | null;
+    effort: string | null;
+    count: number;
+  };
+  email:
+    | { enabled: false; provider: string | null }
+    | { enabled: true; provider: string };
+}
+```
+
+Country codes are two uppercase letters, currencies are three uppercase
+letters, and start dates are ISO calendar dates. Notice, maximum years and cap
+counts are nonnegative integers. Worker count is a positive integer. Standing
+answers require at least one match pattern. Scope and sensitive category
+default to null for each answer. The sensitive opt-in list is empty by default,
+with `"Decline to answer"` as the fallback. Each sensitive standing answer
+requires an opt-in for its category. Caps default to `{ per_company: 3, daily:
+null }`. Zero disables claims under the corresponding cap.
+
+## Store API
+
+Import from `src/store/index.ts` using a `.js` extension in TypeScript
+sources. The source defines the exact [Store types](../src/store/types.ts) and
+[SQLite schema](../migrations/001_initial.sql).
+
+```ts
+class Store {
+  static open(workspace: WorkspacePaths, options?: { create?: boolean }): Store;
+  static check(workspace: WorkspacePaths): { schema_version: number };
+  close(): void;
+
+  addJob(input: AddJobInput): { job: Job; snapshot: JobSnapshot | null };
+  getJob(jobId: number): Job | null;
+  getSnapshot(snapshotId: number): JobSnapshot | null;
+  getLatestSnapshot(jobId: number): JobSnapshot | null;
+  getAttempt(attemptId: number): Attempt | null;
+  getAnswers(attemptId: number): Answer[];
+
+  claimNext(options: ClaimOptions): Claim | null;
+  markClick(attemptId: number): Attempt;
+  record(attemptId: number, input: RecordInput): Promise<Attempt>;
+  skip(attemptId: number, input: SkipInput): Attempt;
+  reclaimStale(maxAgeMinutes: number): ReclaimResult;
+  setStopped(stopped: boolean): void;
+  stats(by?: StatsGroup): StatsRow[];
+}
+
+interface ClaimOptions {
+  worker: string;
+  caps: { per_company: number; daily?: number | null };
+}
+interface Claim {
+  job: Job;
+  snapshot: JobSnapshot | null;
+  attempt_id: number;
+  claim_token: string;
+}
+interface AnswerInput {
+  question: string;
+  answer: JsonValue;
+  field_type: string;
+}
+interface Answer extends AnswerInput {
+  attempt_id: number;
+  ord: number;
+}
+interface RecordInput {
+  status: RecordStatus;
+  answers: AnswerInput[];
+  evidence: string;
+  cv_variant?: string;
+  cv_path?: string;
+  confirmation_url?: string;
+  screenshot_path?: string;
+}
+interface SkipInput {
+  reason: SkipReason;
+  note: string;
+}
+interface ReclaimResult {
+  requeued: number[];
+  uncertain: number[];
+}
+type StatsGroup = "ats" | "day" | "reason";
+interface StatsRow {
+  key: string | null;
+  status: OutcomeStatus | "claimed";
+  count: number;
+}
+```
+
+- Open one connection per caller or process and call `close()` after pending
+  operations finish. Writes use SQLite WAL, a five-second busy timeout, foreign
+  keys, and `BEGIN IMMEDIATE`. `open` migrates older databases and defaults to
+  requiring an existing file. `check` checks the current schema version and
+  SQLite integrity using a read-only connection. Add numbered migrations in
+  order and keep released migrations immutable.
+- IDs are positive integers. Timestamps in stored rows are UTC ISO strings.
+  Snapshots are newest first by `fetched_at`, then by descending ID. A claim
+  pins the chosen snapshot ID in its attempt and may return `null` for the
+  snapshot if none exists. Missing single rows return `null`. Answer lists are
+  sorted by `ord` and may be empty.
+- Claiming checks STOP inside the write transaction. It selects ready, open
+  jobs ordered by descending `score`, ascending `first_seen_at`, then
+  ascending ID. The company cap counts active reservations and all submissions.
+  The optional daily cap counts all active reservations plus UTC-day
+  submissions. A matching active, `SUBMITTED`, or `SUBMIT_UNCERTAIN` attempt
+  blocks the fingerprint across ATSs. Selection, the UUID claim token, attempt
+  creation, job transition, reservation, and audit event commit together.
+  An empty eligible queue returns `null`.
+- `markClick` requires an active attempt and an absent STOP marker. It persists
+  the pre-click timestamp once. A second call returns `CONFLICT`. After a
+  marked attempt is interrupted, inspect the application before taking any
+  further action. `setStopped` serializes writes to STOP with claim and mark
+  transactions. An already marked action can finish and outcomes can still be
+  recorded while stopped.
+- Record and skip finalize a claim in one transaction. `record` hashes the
+  optional CV before taking the write lock and resolves CV and screenshot paths
+  from the current process directory. Submit evidence and skip notes go into
+  `confirmation_text`. Answers retain their JSON values and zero-based input
+  order. Every outcome releases the reservation. `SUBMITTED` also increments
+  the company's submitted count and sets `submitted_at`. Finalized jobs are
+  `done`. Finalizing a released attempt returns `CONFLICT`.
+- `reclaimStale` is callable by the future supervisor via its Store instance.
+  It considers active attempts strictly older than the threshold. It releases
+  the reservations, sets `released_at` and returns the IDs of the attempts it
+  changed. Unmarked jobs return to `ready` and their attempt status stays null.
+  Marked attempts become `SUBMIT_UNCERTAIN` and the jobs become `done`.
+  A continuing worker holding a released attempt ID receives `CONFLICT`.
+- Events are appended in the same transaction as the change. `kind` is
+  `job.added`, `attempt.claimed`, `attempt.click_marked`, `attempt.recorded`,
+  `attempt.reclaimed`, or `attempt.submit_uncertain`. `ref` is the decimal job
+  or attempt ID as a string. Attempt event payloads include `job_id`, and
+  `attempt.recorded` also includes `status` and `reason`. Job event payloads
+  include `ats`.
+- Stats return observed counts by status and optional key. UTC day is the
+  submission, release, or claim date, in that order. Reason grouping uses
+  `null` for rows without a reason. Reclaimed unmarked attempts are omitted.
+
+### Developer seeding
+
+`jaf jobs add --json <file>` accepts one job. This development command is
+available in the compiled CLI. Its JSON shape also defines the Store's
+`addJob` input.
+
+```json
+{
+  "board": {
+    "ats": "ashby",
+    "slug": "example-company",
+    "company": "Example Company",
+    "url": "https://example.com/jobs"
+  },
+  "job": {
+    "ats_job_id": "example-1",
+    "title": "Software Engineer",
+    "url": "https://example.com/jobs/1",
+    "score": 10
+  },
+  "snapshot": {
+    "source": "manual seed",
+    "description": "Build a library catalog."
+  }
+}
+```
+
+An existing board is reused by `(ats, slug)` when the normalized company
+matches. `board.added_by` defaults to `jobs add`. Jobs are unique by
+`(ats, ats_job_id)`. Another seed with that key returns `CONFLICT`.
+Optional job fields are `apply_url`, `location`, `work_mode`, `posted_at`,
+`first_seen_at`, `closed_at`, `score`, `score_breakdown`, and `status`.
+Score defaults to zero, score breakdown to an empty object, and status to
+`ready`. Seeds accept `new`, `screened`, `ready`, and `parked`. The snapshot
+is optional and accepts an optional `fetched_at`. Missing first-seen and
+fetched times default to the current time. Snapshot hashes are SHA-256 of UTF-8
+descriptions. `normalizeIdentity` applies NFKC, lowercasing,
+and whitespace normalization. The fingerprint is the JSON-encoded pair
+`[company_norm, title_norm]`.
+
+### Status and reason values
+
+- Job state is `new`, `screened`, `ready`, `claimed`, `done`, or `parked`.
+- Record accepts `SUBMITTED`, `SUBMIT_UNCERTAIN`, `ALREADY`,
+  `AWAITING_CODE`, `DRAFTED`, `BLOCKED`, `MANUAL`, and `NEEDS_USER`.
+  Use `skip` for the `SKIPPED` outcome. Attempt status is null before
+  finalization or on unmarked reclaim. `released_at` distinguishes the two.
+- Skip accepts `FIT`, `COMPANY_LIMIT`, `SPONSORSHIP`, `LANGUAGE`,
+  `LOCATION`, `CLEARANCE`, `RESIDENCY`, `CLOSED`, `DUPLICATE`, `AI_POLICY`,
+  `SALARY_HISTORY`, and `NOT_APPLICATION`.
+
+## Registering commands
+
+Create a file `src/cli/commands/<name>.ts` with a lowercase
+`[a-z][a-z0-9-]*` basename and a named `command` export. Each file owns one
+top-level command. Keep helpers outside that directory or in a subdirectory.
+The CLI reads command filenames at runtime and dynamically imports the selected
+module. `--help` lists those filenames and their summaries. The TypeScript
+build includes each new module automatically.
+
+```ts
+import { type CommandDefinition, parseOptions } from "../command.js";
+
+export const command: CommandDefinition = {
+  summary: "Describe the command.",
+  usage: "jaf example [--json]",
+  run(args, { workspace }) {
+    parseOptions(args, {});
+    return { workspace: workspace.root };
+  },
+};
+```
+
+The definition includes `run(args: string[], context: CommandContext)` and
+returns a plain object or a promise of one. The context provides
+`workspace: WorkspacePaths` and
+`withStore<T>(run: (store: Store) => T | Promise<T>, options?: { create?: boolean }): Promise<T>`.
+The root handles output and errors. `withStore` manages the connection lifetime.
+Commands can use `parseOptions`, `required`, and `readJson` from
+`src/cli/command.ts`.
+
+## CLI output and errors
+
+All commands accept `--json` and write a single compact JSON object to stdout.
+The default success output is indented JSON, with text for help. For
+`jobs add --json <file>`, the flag takes the seed file and enables compact
+output. The global form `jaf --json jobs add --json <file>` is also supported.
+
+Success includes `"ok": true` plus the command's fields. `next` adds
+`suggested_cv_variant` by looking for the first role family with an exact
+normalized match in its titles or synonyms. On an empty queue, all five
+`next` result fields are null and exit code is zero. `record` reads a JSON
+array of `AnswerInput` and returns the finalized `attempt`. Use `[]` when
+no questions were answered. `doctor` reports `node`, `config`, `database`,
+`codex`, `claude`, and `chrome` checks. Missing programs are warnings.
+
+Errors in JSON mode are written to stdout with this shape. The optional
+`details` is a JSON value. Without `--json`, errors are written to stderr.
+
+```json
+{
+  "ok": false,
+  "error": {
+    "code": "STOPPED",
+    "message": "Workspace is stopped. Run jaf resume to continue."
+  }
+}
+```
+
+| Exit code | Error codes                                | Meaning                                                              |
+| --------- | ------------------------------------------ | -------------------------------------------------------------------- |
+| 0         |                                            | Success, including an empty queue or doctor warnings                 |
+| 1         | `DATABASE`, `INTERNAL`                     | Database or unexpected system failure                                |
+| 2         | `USAGE`, `INVALID_INPUT`, `INVALID_CONFIG` | Invalid flags, input files, config, or enum values                   |
+| 3         | `NOT_FOUND`, `CONFLICT`                    | Missing attempt or state conflict                                    |
+| 4         | `STOPPED`                                  | STOP prevented the claim or click marker                             |
+| 5         | `DOCTOR_FAILED`                            | Required health checks failed. `details.checks` contains the results |
+
+Store business errors are instances of `JafError` from `src/errors.ts`.
+Underlying SQLite and filesystem operations may throw native errors. The CLI
+maps those to its error shape and exit code.

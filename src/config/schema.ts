@@ -1,0 +1,154 @@
+import { z } from "zod";
+
+const text = z.string().trim().min(1);
+const country = z
+  .string()
+  .regex(/^[A-Z]{2}$/, "Expected a two-letter uppercase country code");
+const workMode = z.enum(["remote", "hybrid", "onsite"]);
+const seniority = [
+  "intern",
+  "junior",
+  "mid",
+  "senior",
+  "staff",
+  "principal",
+  "lead",
+  "manager",
+  "director",
+  "executive",
+] as const;
+const sensitiveCategory = z.enum(["diversity", "salary_history"]);
+
+export const profileSchema = z.strictObject({
+  identity: z.strictObject({ name: text, email: z.email(), phone: text }),
+  location: z.strictObject({ city: text, country, region: text.optional() }),
+  links: z.record(text, z.url()),
+  work_authorization: z.record(
+    country,
+    z.strictObject({
+      authorized: z.boolean(),
+      requires_sponsorship: z.boolean(),
+    }),
+  ),
+  availability: z.strictObject({
+    notice_days: z.int().nonnegative().nullable(),
+    start_date: z.iso.date().nullable(),
+    willing_to_relocate: z.boolean(),
+    work_modes: z.array(workMode),
+  }),
+  languages: z.array(z.strictObject({ language: text, level: text })),
+  education: z.array(
+    z.strictObject({
+      institution: text,
+      qualification: text,
+      field: text.optional(),
+      graduation_year: z.int().positive().optional(),
+    }),
+  ),
+  experience_claims: z.array(z.strictObject({ claim: text, evidence: text })),
+  salary: z.strictObject({
+    expectations: z.record(
+      text,
+      z
+        .strictObject({
+          currency: z.string().regex(/^[A-Z]{3}$/),
+          min: z.number().nonnegative(),
+          max: z.number().nonnegative().optional(),
+          period: z.enum(["annual", "monthly", "hourly"]),
+        })
+        .refine(({ min, max }) => max === undefined || min <= max, {
+          path: ["max"],
+          message: "Must be greater than or equal to min",
+        }),
+    ),
+    current_salary_policy: z.enum(["decline", "disclose"]),
+  }),
+  canonical_cv_source: text,
+  about_me: z.string(),
+});
+
+export const answersSchema = z
+  .strictObject({
+    sensitive: z
+      .strictObject({
+        opt_in: z.array(sensitiveCategory).default([]),
+        decline_answer: text.default("Decline to answer"),
+      })
+      .default({ opt_in: [], decline_answer: "Decline to answer" }),
+    answers: z.array(
+      z.strictObject({
+        match: z.array(text).min(1),
+        scope: z
+          .strictObject({
+            company: text.nullable().default(null),
+            country: country.nullable().default(null),
+          })
+          .default({ company: null, country: null }),
+        type: text,
+        answer: z.json(),
+        source: text,
+        grounding: text,
+        sensitive_category: sensitiveCategory.nullable().default(null),
+      }),
+    ),
+  })
+  .superRefine(({ answers, sensitive }, context) => {
+    for (const [index, answer] of answers.entries()) {
+      if (
+        answer.sensitive_category !== null &&
+        !sensitive.opt_in.includes(answer.sensitive_category)
+      ) {
+        context.addIssue({
+          code: "custom",
+          path: ["answers", index, "sensitive_category"],
+          message:
+            "Sensitive standing answers require the corresponding opt-in",
+        });
+      }
+    }
+  });
+
+export const preferencesSchema = z.strictObject({
+  role_families: z.array(
+    z.strictObject({
+      name: text,
+      titles: z.array(text).min(1),
+      synonyms: z.array(text),
+      cv_variant: text,
+    }),
+  ),
+  exclusions: z.strictObject({
+    titles: z.array(text),
+    companies: z.array(text),
+    specialties: z.array(text),
+  }),
+  geographies: z.array(text),
+  work_modes: z.array(workMode),
+  seniority: z.strictObject({
+    min: z.enum(seniority).nullable(),
+    max: z.enum(seniority).nullable(),
+  }),
+  max_years_required: z.int().nonnegative().nullable(),
+  ranking_weights: z.record(text, z.number()),
+  favorites: z.array(text),
+  caps: z
+    .strictObject({
+      per_company: z.int().nonnegative().default(3),
+      daily: z.int().nonnegative().nullable().default(null),
+    })
+    .default({ per_company: 3, daily: null }),
+  workers: z.strictObject({
+    agent: z.enum(["codex", "claude"]),
+    model: text.nullable(),
+    effort: text.nullable(),
+    count: z.int().positive(),
+  }),
+  email: z.discriminatedUnion("enabled", [
+    z.strictObject({ enabled: z.literal(false), provider: text.nullable() }),
+    z.strictObject({ enabled: z.literal(true), provider: text }),
+  ]),
+});
+
+export type ProfileConfig = z.output<typeof profileSchema>;
+export type AnswersConfig = z.output<typeof answersSchema>;
+export type PreferencesConfig = z.output<typeof preferencesSchema>;

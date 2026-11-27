@@ -1,0 +1,188 @@
+import { z } from "zod";
+
+export const jobStatuses = [
+  "new",
+  "screened",
+  "ready",
+  "claimed",
+  "done",
+  "parked",
+] as const;
+export const recordStatuses = [
+  "SUBMITTED",
+  "SUBMIT_UNCERTAIN",
+  "ALREADY",
+  "AWAITING_CODE",
+  "DRAFTED",
+  "BLOCKED",
+  "MANUAL",
+  "NEEDS_USER",
+] as const;
+export const outcomeStatuses = [...recordStatuses, "SKIPPED"] as const;
+export const skipReasons = [
+  "FIT",
+  "COMPANY_LIMIT",
+  "SPONSORSHIP",
+  "LANGUAGE",
+  "LOCATION",
+  "CLEARANCE",
+  "RESIDENCY",
+  "CLOSED",
+  "DUPLICATE",
+  "AI_POLICY",
+  "SALARY_HISTORY",
+  "NOT_APPLICATION",
+] as const;
+
+export type JobStatus = (typeof jobStatuses)[number];
+export type RecordStatus = (typeof recordStatuses)[number];
+export type OutcomeStatus = (typeof outcomeStatuses)[number];
+export type SkipReason = (typeof skipReasons)[number];
+export type JsonValue = z.output<ReturnType<typeof z.json>>;
+
+export function normalizeIdentity(value: string): string {
+  return value.normalize("NFKC").trim().toLowerCase().replace(/\s+/gu, " ");
+}
+
+const text = z.string().trim().min(1);
+export const httpUrl = z.url({ protocol: /^https?$/ });
+const timestamp = z.iso
+  .datetime({ offset: true })
+  .transform((value) => new Date(value).toISOString());
+
+export const addJobSchema = z.strictObject({
+  board: z.strictObject({
+    ats: text,
+    slug: text,
+    company: text,
+    url: httpUrl,
+    added_by: text.default("jobs add"),
+  }),
+  job: z.strictObject({
+    ats_job_id: text,
+    title: text,
+    url: httpUrl,
+    apply_url: httpUrl.nullish(),
+    location: text.nullish(),
+    work_mode: text.nullish(),
+    posted_at: timestamp.nullish(),
+    first_seen_at: timestamp.optional(),
+    closed_at: timestamp.nullish(),
+    score: z.number().default(0),
+    score_breakdown: z.record(text, z.json()).default({}),
+    status: z.enum(["new", "screened", "ready", "parked"]).default("ready"),
+  }),
+  snapshot: z
+    .strictObject({
+      description: z.string(),
+      source: text,
+      fetched_at: timestamp.optional(),
+    })
+    .optional(),
+});
+
+export const answerSchema = z.strictObject({
+  question: z.string().min(1),
+  answer: z.json(),
+  field_type: text,
+});
+
+export const recordSchema = z.strictObject({
+  status: z.enum(recordStatuses),
+  answers: z.array(answerSchema),
+  evidence: text,
+  cv_variant: text.optional(),
+  cv_path: text.optional(),
+  screenshot_path: text.optional(),
+  confirmation_url: httpUrl.optional(),
+});
+
+export const skipSchema = z.strictObject({
+  reason: z.enum(skipReasons),
+  note: text,
+});
+
+export type AddJobInput = z.input<typeof addJobSchema>;
+export type AnswerInput = z.input<typeof answerSchema>;
+export type RecordInput = z.input<typeof recordSchema>;
+export type SkipInput = z.input<typeof skipSchema>;
+
+export interface Job {
+  id: number;
+  board_id: number;
+  ats: string;
+  ats_job_id: string;
+  company_norm: string;
+  title: string;
+  title_norm: string;
+  fingerprint: string;
+  url: string;
+  apply_url: string | null;
+  location: string | null;
+  work_mode: string | null;
+  posted_at: string | null;
+  first_seen_at: string;
+  closed_at: string | null;
+  score: number;
+  score_breakdown: Record<string, JsonValue>;
+  status: JobStatus;
+}
+
+export interface JobSnapshot {
+  id: number;
+  job_id: number;
+  description: string;
+  source: string;
+  hash: string;
+  fetched_at: string;
+}
+
+export interface Attempt {
+  id: number;
+  job_id: number;
+  worker: string;
+  claim_token: string;
+  claimed_at: string;
+  released_at: string | null;
+  status: OutcomeStatus | null;
+  reason: SkipReason | null;
+  snapshot_id: number | null;
+  cv_variant: string | null;
+  cv_path: string | null;
+  cv_sha256: string | null;
+  confirmation_text: string | null;
+  confirmation_url: string | null;
+  screenshot_path: string | null;
+  submitted_at: string | null;
+  click_marker_at: string | null;
+}
+
+export interface Answer extends AnswerInput {
+  attempt_id: number;
+  ord: number;
+}
+
+export interface ClaimOptions {
+  worker: string;
+  caps: { per_company: number; daily?: number | null };
+}
+
+export interface Claim {
+  job: Job;
+  snapshot: JobSnapshot | null;
+  attempt_id: number;
+  claim_token: string;
+}
+
+export interface ReclaimResult {
+  requeued: number[];
+  uncertain: number[];
+}
+
+export const statsGroups = ["ats", "day", "reason"] as const;
+export type StatsGroup = (typeof statsGroups)[number];
+export interface StatsRow {
+  key: string | null;
+  status: OutcomeStatus | "claimed";
+  count: number;
+}
