@@ -167,6 +167,17 @@ single hyphens and are at most 48 characters. The `variants` map defaults to
 the source order of sections and entries. Run `jaf cv build` for all variants
 or `jaf cv build --variant engineering` for a configured variant.
 
+## Installing the CLI from source
+
+From a local checkout, run `npm install -g /path/to/checkout`. The
+`prepare` script builds the CLI and installs missing build dependencies for
+a fresh linked checkout. Keep that checkout available after installation.
+
+For a Git URL, use `npm install -g --install-links git+file:///path/to/checkout`.
+With npm 11.16, `--install-links` avoids a broken link to npm's temporary Git
+checkout. Both installs include the skill, templates, migrations, example
+board data, and the DejaVu fonts and license from the runtime dependency.
+
 ## Release CI privacy scan
 
 In the GitHub repository, open **Settings → Secrets and variables → Actions**

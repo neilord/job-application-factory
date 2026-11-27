@@ -36,6 +36,11 @@ async function run(args, expected = 0) {
 
 try {
   await run(["init"]);
+  const candidate = await readFile(paths.profile, "utf8");
+  await writeFile(
+    paths.profile,
+    candidate.replace("alex@example.com", "fixture@example.test"),
+  );
   assert.equal((await run(["browser", "status"])).state, "stopped");
 
   const browser = await run(["browser", "start", "--headless"]);
