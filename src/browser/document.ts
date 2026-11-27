@@ -6,20 +6,59 @@ export interface FieldEdit {
 }
 
 type Request =
-  | { kind: "inspect" }
+  | { kind: "inspect" | "assign-file" }
   | { kind: "fill" | "verify"; edits: FieldEdit[] }
   | { kind: "file" | "filename"; selector: string }
+  | { kind: "submission-file"; index: number }
   | { kind: "check-submit" | "submit"; selector: string; edits: FieldEdit[] };
 
-// Runs inside a page's isolated world. Keep all dependencies inside this function.
-export function formAction(url: string, request: Request) {
-  if (location.href !== url) return { error: "The tab URL changed." };
+type Field = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
+type Submitter = HTMLButtonElement | HTMLInputElement;
+type ControlState = [
+  Field,
+  string,
+  string,
+  boolean,
+  ...(string | boolean | File)[],
+];
+
+interface FormReview {
+  document: Document;
+  root: HTMLElement | null;
+  attachment?: {
+    input: HTMLInputElement;
+    form: HTMLFormElement | null;
+    staging: HTMLInputElement;
+    selector: string;
+  };
+  submission?: {
+    submitter: Submitter;
+    form: HTMLFormElement;
+    settings: string;
+    controls: ControlState[];
+    files: File[];
+  };
+}
+
+// Runs inside a page's isolated world. Keep all runtime dependencies inside this function.
+export function formAction(this: FormReview, url: string, request: Request) {
+  const review = this;
+  function documentError() {
+    if (location.href !== url) return { error: "The tab URL changed." };
+    if (
+      review.document !== document ||
+      review.root !== document.documentElement
+    )
+      return {
+        error: "The tab document changed. Inspect it before continuing.",
+      };
+  }
+  const error = documentError();
+  if (error) return error;
 
   const controls = "input, textarea, select";
   const editable =
     "input:not([type]), input:is([type=text], [type=search], [type=email], [type=tel], [type=url], [type=number], [type=date], [type=month], [type=week], [type=time], [type=datetime-local], [type=checkbox], [type=radio]), textarea, select";
-
-  type Field = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
 
   function visible(element: Element): boolean {
     return element.checkVisibility({
@@ -91,6 +130,93 @@ export function formAction(url: string, request: Request) {
       Object.getPrototypeOf(field),
       key,
     )?.set?.call(field, value);
+  }
+
+  function notify(field: Field) {
+    field.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+    const changed = documentError();
+    if (changed) return changed;
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+    return documentError();
+  }
+
+  function submissionState(submitter: Submitter, form: HTMLFormElement) {
+    const formAttribute = (name: string) =>
+      Element.prototype.getAttribute.call(form, name);
+    const action =
+      submitter.getAttribute("formaction") ?? formAttribute("action");
+    // A named control can shadow properties on HTMLFormElement.
+    const elements = Object.getOwnPropertyDescriptor(
+      HTMLFormElement.prototype,
+      "elements",
+    )?.get?.call(form) as HTMLFormControlsCollection;
+    return {
+      submitter,
+      form,
+      settings: JSON.stringify([
+        action ? new URL(action, document.baseURI).href : location.href,
+        submitter.getAttribute("formmethod") ?? formAttribute("method"),
+        submitter.getAttribute("formenctype") ?? formAttribute("enctype"),
+        submitter.getAttribute("formtarget") ??
+          formAttribute("target") ??
+          document.querySelector("base[target]")?.getAttribute("target"),
+        submitter.formNoValidate || formAttribute("novalidate") !== null,
+        submitter.name,
+        submitter.value,
+      ]),
+      controls: Array.from(elements)
+        .filter(
+          (field): field is Field =>
+            field.matches(controls) && field !== submitter,
+        )
+        .map(
+          (field): ControlState => [
+            field,
+            field.type,
+            field.name,
+            enabled(field) && !field.closest("datalist"),
+            ...submittedValues(field),
+          ],
+        ),
+    };
+  }
+
+  function submittedValues(field: Field): (string | boolean | File)[] {
+    if (field instanceof HTMLInputElement && field.type === "file") {
+      return Array.from(field.files ?? []);
+    }
+    if (field instanceof HTMLSelectElement) {
+      return Array.from(field.selectedOptions).flatMap((option) => [
+        option.value,
+        option.matches(":disabled"),
+      ]);
+    }
+    const value = fieldValue(field);
+    return typeof value === "boolean" ? [field.value, value] : [field.value];
+  }
+
+  if (request.kind === "assign-file") {
+    const attachment = review.attachment;
+    if (
+      !attachment ||
+      select(attachment.selector) !== attachment.input ||
+      attachment.input.type !== "file" ||
+      attachment.input.form !== attachment.form ||
+      !enabled(attachment.input) ||
+      !attachment.staging.files?.length
+    )
+      return {
+        error:
+          "The file input changed or Chrome could not stage the attachment.",
+      };
+    // CDP loaded the file into a detached input. Only this guarded evaluation
+    // can assign it to the reviewed application control.
+    attachment.input.files = attachment.staging.files;
+    return notify(attachment.input) ?? {};
+  }
+
+  if (request.kind === "submission-file") {
+    return review.submission?.files[request.index] ?? null;
   }
 
   if (request.kind === "inspect") {
@@ -173,6 +299,8 @@ export function formAction(url: string, request: Request) {
       return { error: "A control appears more than once in the edits." };
     for (const entry of resolved) {
       if (!entry || request.kind === "verify") continue;
+      const changed = documentError();
+      if (changed) return changed;
       const { field, value, selector } = entry;
       if (editableField(selector) !== field)
         return {
@@ -182,6 +310,8 @@ export function formAction(url: string, request: Request) {
       if (matchesValue(field, value)) continue;
       if (field instanceof HTMLInputElement && typeof value === "boolean") {
         field.click();
+        const changedByClick = documentError();
+        if (changedByClick) return changedByClick;
         continue;
       }
       if (field instanceof HTMLSelectElement && Array.isArray(value)) {
@@ -190,10 +320,8 @@ export function formAction(url: string, request: Request) {
       } else {
         setNative(field, "value", value);
       }
-      field.dispatchEvent(
-        new Event("input", { bubbles: true, composed: true }),
-      );
-      field.dispatchEvent(new Event("change", { bubbles: true }));
+      const changedByEvent = notify(field);
+      if (changedByEvent) return changedByEvent;
     }
     return {
       fields: resolved.flatMap((entry) => {
@@ -219,7 +347,28 @@ export function formAction(url: string, request: Request) {
       !enabled(element)
     )
       return { error: "The selector must identify an enabled file input." };
-    return request.kind === "file" ? element : { files: fieldValue(element) };
+    if (request.kind === "filename") {
+      const attachment = review.attachment;
+      if (attachment?.input !== element || attachment.form !== element.form)
+        return {
+          error: "The file input changed. Inspect the form before continuing.",
+        };
+      return {
+        files: fieldValue(element),
+        matchesStaged:
+          element.files?.length === 1 &&
+          element.files[0] === attachment.staging.files?.[0],
+      };
+    }
+    const staging = document.createElement("input");
+    staging.type = "file";
+    review.attachment = {
+      input: element,
+      form: element.form,
+      staging,
+      selector: request.selector,
+    };
+    return staging;
   }
 
   if (
@@ -236,7 +385,7 @@ export function formAction(url: string, request: Request) {
       error:
         "The selector must identify a visible, enabled submit control with a form.",
     };
-  if (element.form.matches(":invalid"))
+  if (Element.prototype.matches.call(element.form, ":invalid"))
     return { error: "At least one field fails the form's native validation." };
   if ("edits" in request) {
     const mismatches = request.edits
@@ -250,6 +399,34 @@ export function formAction(url: string, request: Request) {
     if (mismatches.length)
       return { error: "The form differs from the reviewed edits.", mismatches };
   }
-  if (request.kind === "submit") element.click();
-  return { clicked: request.kind === "submit" };
+  const current = submissionState(element, element.form);
+  if (request.kind === "check-submit") {
+    const files = current.controls.flatMap(([, , name, enabled, ...values]) =>
+      enabled && name ? values.filter((value) => value instanceof File) : [],
+    );
+    review.submission = { ...current, files };
+    return { clicked: false };
+  }
+  const previous = review.submission;
+  if (
+    !previous ||
+    current.submitter !== previous.submitter ||
+    current.form !== previous.form ||
+    current.settings !== previous.settings ||
+    current.controls.length !== previous.controls.length ||
+    current.controls.some((control, index) => {
+      const reviewed = previous.controls[index];
+      return (
+        !reviewed ||
+        control.length !== reviewed.length ||
+        control.some((value, column) => value !== reviewed[column])
+      );
+    })
+  )
+    return {
+      error:
+        "The reviewed submit control, form, destination, or field values changed.",
+    };
+  element.click();
+  return { clicked: true };
 }

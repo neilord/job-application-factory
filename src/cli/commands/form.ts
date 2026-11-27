@@ -115,11 +115,23 @@ export const command: CommandDefinition = {
         if (attempt.released_at || attempt.click_marker_at) throw conflict();
         let marked = false;
         try {
-          return await submitForm(workspace, tab, url, control, edits, () => {
-            const markedAttempt = store.markClick(number, url);
-            marked = true;
-            return markedAttempt;
-          });
+          return await submitForm(
+            workspace,
+            tab,
+            url,
+            control,
+            edits,
+            () => {
+              const markedAttempt = store.markClick(
+                number,
+                url,
+                attempt.cv_attachment_path,
+              );
+              marked = true;
+              return markedAttempt;
+            },
+            attempt.cv_attachment_path,
+          );
         } catch (error) {
           if (
             !marked &&

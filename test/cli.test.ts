@@ -276,6 +276,31 @@ describe("compiled jaf CLI", () => {
     });
   }, 20_000);
 
+  it("embeds supported CV characters and rejects missing glyphs", () => {
+    run(["init"]);
+    const source = join(temp.workspace.root, "cv.yaml");
+    const yaml = readFileSync(source, "utf8");
+    writeFileSync(
+      source,
+      yaml.replace("Software Engineer", "Ingénieur Αθήνα Київ"),
+    );
+    const [cv] = run(["cv", "build", "--variant", "engineering"]).builds;
+    expect(readFileSync(cv.path, "latin1")).toContain("/FontFile2");
+    writeFileSync(
+      source,
+      yaml.replace("Software Engineer", "東京").replace("Projects", "項目"),
+    );
+    expect(run(["cv", "build", "--variant", "engineering"], 2)).toMatchObject({
+      ok: false,
+      error: {
+        code: "INVALID_CONFIG",
+        message: expect.stringMatching(
+          /東.*U\+6771.*京.*U\+4EAC.*項.*U\+9805.*目.*U\+76EE/,
+        ),
+      },
+    });
+  }, 20_000);
+
   it("screens, ranks, and claims a discovered posting, then invalidates changed inputs", async () => {
     run(["init"]);
     const spec = { ats: "ashby", slug: "example", company: "Example" } as const;

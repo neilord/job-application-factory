@@ -678,7 +678,11 @@ export class Store {
     });
   }
 
-  markClick(attemptId: number, formUrl?: string): Attempt {
+  markClick(
+    attemptId: number,
+    formUrl?: string,
+    expectedAttachment?: string | null,
+  ): Attempt {
     return transaction(this.db, () => {
       const attempt = this.requireActiveAttempt(attemptId);
       this.requireNoPendingAttachment(attempt);
@@ -690,6 +694,14 @@ export class Store {
       }
       this.requireRunning();
       if (formUrl !== undefined) this.requireFormUrl(attempt, formUrl);
+      if (
+        expectedAttachment !== undefined &&
+        attempt.cv_attachment_path !== expectedAttachment
+      )
+        throw new JafError(
+          "CONFLICT",
+          "The CV attachment changed during submit review.",
+        );
       const now = new Date().toISOString();
       const updated = this.db
         .prepare(
@@ -730,20 +742,20 @@ export class Store {
       UPDATE attempts SET cv_attachment_pending = 0, cv_path = ?, cv_sha256 = ?, cv_attachment_path = ?
       WHERE id = ? AND released_at IS NULL
     `);
+    const clearPending = this.db.prepare(
+      "UPDATE attempts SET cv_attachment_pending = 0 WHERE id = ? AND released_at IS NULL",
+    );
     let result: T;
     try {
       result = await attach(file);
     } catch (error) {
-      finish.run(null, null, null, id);
+      clearPending.run(id);
       throw error;
     }
     const { attachment } = result;
-    const { changes } = finish.run(
-      attachment ? file : null,
-      attachment?.sha256 ?? null,
-      attachment?.path ?? null,
-      id,
-    );
+    const { changes } = attachment
+      ? finish.run(file, attachment.sha256, attachment.path, id)
+      : clearPending.run(id);
     if (changes !== 1)
       throw new JafError(
         "CONFLICT",

@@ -356,8 +356,21 @@ describe("Store", () => {
     );
     upload.resolve({ attachment });
     await attaching;
+    await expect(
+      store.attachCv(
+        job.url,
+        original,
+        async () => {
+          throw new Error("File input changed");
+        },
+        attempt_id,
+      ),
+    ).rejects.toThrow("File input changed");
+    expect(() => store.markClick(attempt_id, job.url, null)).toThrow(
+      "CV attachment changed during submit review",
+    );
     writeFileSync(original, "Replacement CV contents");
-    store.markClick(attempt_id);
+    store.markClick(attempt_id, job.url, attachment.path);
     expect(await store.record(attempt_id, submitted)).toMatchObject({
       cv_path: original,
       cv_sha256: attachment.sha256,

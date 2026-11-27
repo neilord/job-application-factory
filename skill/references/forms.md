@@ -21,6 +21,23 @@ An edits file maps unique CSS selectors to explicit values. Use the option's rec
 
 Check `verified` and inspect again after filling. Conditional fields can appear after an answer, and a site may perform additional validation after the helper returns. Verify the visible upload status in addition to the filename. CSS selectors operate on the main document. Use the browser UI for controls inside frames, custom widgets, or uploaders that require interaction. Avoid generic selectors that match multiple controls.
 
-For `jaf form submit`, the current URL must match the claimed posting or application URL apart from its fragment. The selector must identify a visible native submit control associated with a form. Check posting identity, all values, attachments, and authorization before using it. The helper persists the same marker as `jaf mark-click`. A successful helper call confirms the click. The resulting page provides the evidence for recording the outcome.
+For `jaf form submit`, the current URL must match the claimed posting or application URL apart from its fragment. The selector must identify a visible native submit control associated with a form. Check posting identity, all values, attachments, and authorization before using it. The helper persists the same marker as `jaf mark-click` and rechecks the reviewed form, submit control, destination, and native field values, including attachments, in the same browser operation as the click. A successful helper call confirms the click. The resulting page provides the evidence for recording the outcome.
 
 Pass the reviewed edits with `--fields <edits.json>` to verify those values and their form association immediately before marking and again before clicking. Use `form check` for a read-only check after changes.
+
+## Verified ATS redirects
+
+If the helper rejects the URL after a redirect, trace the link from the
+claimed posting or the employer’s official careers site. Verify the ATS
+hostname, company, and requisition ID or other matching posting details.
+Review the application again at the final URL, including the submit
+destination, consent, answers, and attachments.
+
+For a verified, candidate-authorized application with an unmarked attempt,
+use the browser UI. Run `jaf mark-click <attempt>` immediately before clicking
+once and proceed only if it succeeds and the reviewed form is still present
+at the verified URL. Record the final posting URL and verification evidence
+with the outcome, omitting any private URL tokens.
+If the redirect or destination cannot be verified, stop before marking and
+record `MANUAL` with the discrepancy. If the helper already marked the attempt,
+inspect for confirmation and record `SUBMITTED` or `SUBMIT_UNCERTAIN`.

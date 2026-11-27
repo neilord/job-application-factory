@@ -183,7 +183,11 @@ class Store {
   getAnswers(attemptId: number): Answer[];
 
   claimNext(options: ClaimOptions): Claim | null;
-  markClick(attemptId: number, formUrl?: string): Attempt;
+  markClick(
+    attemptId: number,
+    formUrl?: string,
+    expectedAttachment?: string | null,
+  ): Attempt;
   record(
     attemptId: number,
     input: RecordInput,
@@ -265,8 +269,9 @@ interface StatsRow {
   together. An empty eligible queue returns `null`.
 - `markClick` requires an active attempt and an absent STOP marker. It persists
   the pre-click timestamp once. If a form URL is provided, it checks the
-  current posting and application URLs within the same transaction. A second
-  call returns `CONFLICT`. After a
+  current posting and application URLs within the same transaction. If an
+  expected attachment path or null is provided, it also checks the current
+  attachment. A second call returns `CONFLICT`. After a
   marked attempt is interrupted, inspect the application before taking any
   further action. `setStopped` serializes writes to STOP with claim and mark
   transactions. An already marked action can finish and outcomes can still be
@@ -592,7 +597,9 @@ supported controls. Each selector must identify one element.
 `form attach --selector <css> --file <path>` associates the attachment with an
 active unmarked attempt whose posting or application URL matches the tab URL,
 ignoring the fragment. Use `--attempt <id>` if more than one active attempt
-matches. Chrome receives a private workspace copy with the original filename.
+matches. Chrome stages a private workspace copy with the original filename in
+a detached input. It assigns the copy only while the reviewed document, input,
+and form still match.
 A verified attachment stores its SHA-256, its copy path as
 `cv_attachment_path`, and its source path as `cv_path`. The copy stays in
 `cv/.attachments/` for Chrome and the audit record. The attempt can be marked
@@ -600,8 +607,10 @@ or finalized after the attachment operation finishes.
 
 `form submit <attempt>` requires an active unmarked attempt and a tab URL
 that matches its stored posting or application URL, ignoring the fragment.
-It checks the native submit control and form validity, then persists the
-transactional click marker before invoking the control once. With
+It pins the native submit control, form, destination, and field values. When
+the attempt has a verified CV attachment, the form must contain that staged
+copy. It checks form validity and persists the transactional click marker
+before rechecking the pinned state and invoking the control once. With
 `--fields <edits.json>` it also verifies the reviewed values belong to that form
 and match immediately before marking and clicking. Concurrent
 calls contend on the same marker. If Chrome errors after marking, preserve
