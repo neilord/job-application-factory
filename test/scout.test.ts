@@ -27,7 +27,11 @@ it("runs scout through the CLI and validates the proposed board before saving it
     const fetcher = vi.fn<typeof fetch>(async (raw) =>
       String(raw).endsWith("/robots.txt")
         ? new Response(null, { status: 404 })
-        : Response.json({ jobs: [] }),
+        : String(raw) === "https://jobs.ashbyhq.com/example"
+          ? new Response(
+              '<html><head><meta property="og:title" content="Example Jobs" /></head></html>',
+            )
+          : Response.json({ jobs: [] }),
     );
     vi.stubGlobal("fetch", fetcher);
     const result = await command.run(["--count", "1"], {
@@ -44,6 +48,8 @@ it("runs scout through the CLI and validates the proposed board before saving it
     expect(fetcher.mock.calls.map(([url]) => String(url))).toEqual([
       "https://api.ashbyhq.com/robots.txt",
       "https://api.ashbyhq.com/posting-api/job-board/example",
+      "https://jobs.ashbyhq.com/robots.txt",
+      "https://jobs.ashbyhq.com/example",
     ]);
     expect(result).toMatchObject({ results: [{ postings: 0 }], failures: [] });
     expect(store.listBoards()).toMatchObject([
@@ -75,6 +81,36 @@ it("accepts Claude Code's structured output envelope", async () => {
     ]);
     expect(invocation().args).toContain("WebSearch,WebFetch");
   } finally {
+    temp.cleanup();
+  }
+});
+
+it("rejects a scout proposal for a board whose provider names a different employer", async () => {
+  const temp = temporaryWorkspace();
+  prepareWorkspace(temp.workspace);
+  const store = Store.open(temp.workspace, { create: true });
+  try {
+    setupAgent(temp.workspace.root);
+    vi.stubEnv("JAF_TEST_SCOUT_EVIDENCE", "https://unrelated.example/careers");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(async (raw) =>
+        String(raw).endsWith("/robots.txt")
+          ? new Response(null, { status: 404 })
+          : Response.json({ jobs: [], companyName: "Unrelated Employer" }),
+      ),
+    );
+    await expect(
+      command.run(["--count", "1"], {
+        workspace: temp.workspace,
+        async withStore(run) {
+          return run(store);
+        },
+      }),
+    ).rejects.toMatchObject({ code: "DISCOVERY" });
+    expect(store.listBoards()).toEqual([]);
+  } finally {
+    store.close();
     temp.cleanup();
   }
 });

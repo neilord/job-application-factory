@@ -1,4 +1,7 @@
+import { join } from "node:path";
+import type { WorkspacePaths } from "../config/workspace.js";
 import { JafError } from "../errors.js";
+import { readRetryAfter, saveRetryAfter } from "./retry-cache.js";
 import { robotsPolicy } from "./robots.js";
 
 const product = "job-application-factory";
@@ -6,11 +9,27 @@ const maxBackoff = 15_000;
 const redirectStatuses = new Set([301, 302, 303, 307, 308]);
 
 function retryDelay(header: string | null, attempt: number): number {
-  if (header && /^\d+$/.test(header)) return Number(header) * 1000;
+  if (header && /^\d+$/u.test(header))
+    return Math.min(Number(header) * 1000, 8_640_000_000_000_000 - Date.now());
   const date = header ? Date.parse(header) : Number.NaN;
   return Number.isFinite(date)
     ? Math.max(0, date - Date.now())
     : 1000 * 2 ** attempt;
+}
+
+function workableRedirect(from: URL, to: URL): boolean {
+  // Workable documents the public www endpoint, which redirects to this widget path.
+  const slug = /^\/api\/accounts\/([a-z0-9][a-z0-9_-]{0,98})$/u.exec(
+    from.pathname,
+  )?.[1];
+  return (
+    from.origin === "https://www.workable.com" &&
+    slug !== undefined &&
+    to.origin === "https://apply.workable.com" &&
+    to.pathname === `/api/v1/widget/accounts/${slug}` &&
+    from.search === "?details=true" &&
+    to.search === from.search
+  );
 }
 
 async function readBody(response: Response, maxBytes: number): Promise<string> {
@@ -47,9 +66,31 @@ export class PublicHttp {
   constructor(
     private readonly request: typeof fetch = fetch,
     private readonly intervalMs = 1000,
+    private readonly cacheDir?: string,
   ) {}
 
+  static forWorkspace({ root }: Pick<WorkspacePaths, "root">): PublicHttp {
+    return new PublicHttp(fetch, 1000, join(root, "cache"));
+  }
+
   async json(value: URL | string): Promise<unknown> {
+    const text = await this.read(value, "application/json", 32 * 1024 * 1024);
+    try {
+      return JSON.parse(text);
+    } catch {
+      throw new JafError("DISCOVERY", "Public feed returned invalid JSON.");
+    }
+  }
+
+  html(value: URL | string): Promise<string> {
+    return this.read(value, "text/html", 2 * 1024 * 1024);
+  }
+
+  private async read(
+    value: URL | string,
+    accept: string,
+    maxBytes: number,
+  ): Promise<string> {
     let url = new URL(value);
     for (let redirects = 0; redirects <= 3; redirects++) {
       if (url.protocol !== "https:" || url.username || url.password || url.port)
@@ -62,12 +103,17 @@ export class PublicHttp {
         );
       }
 
-      const response = await this.get(url, "application/json", policy.delay);
+      const response = await this.get(url, accept, policy.delay);
       const location = response.headers.get("location");
       if (redirectStatuses.has(response.status) && location) {
         await response.body?.cancel();
         const target = URL.parse(location, url);
-        if (target?.origin !== url.origin || target.username || target.password)
+        if (
+          !target ||
+          target.username ||
+          target.password ||
+          (target.origin !== url.origin && !workableRedirect(url, target))
+        )
           throw new JafError(
             "DISCOVERY",
             "Public feed redirected outside its provider origin.",
@@ -75,19 +121,14 @@ export class PublicHttp {
         url = target;
         continue;
       }
-      if (!response.ok) {
+      if (response.status !== 200 || response.headers.has("content-range")) {
         await response.body?.cancel();
         throw new JafError(
           "DISCOVERY",
-          `Public feed returned HTTP ${response.status}.`,
+          `Public feed returned HTTP ${response.status}${response.headers.has("content-range") ? " with Content-Range" : ""}.`,
         );
       }
-      const text = await readBody(response, 32 * 1024 * 1024);
-      try {
-        return JSON.parse(text);
-      } catch {
-        throw new JafError("DISCOVERY", "Public feed returned invalid JSON.");
-      }
+      return readBody(response, maxBytes);
     }
     throw new JafError("DISCOVERY", "Public feed exceeded the redirect limit.");
   }
@@ -108,7 +149,8 @@ export class PublicHttp {
     for (let redirects = 0; redirects <= 5; redirects++) {
       const response = await this.get(url, "text/plain");
       const { status } = response;
-      if (response.ok) return readBody(response, 512 * 1024);
+      if (status === 200 && !response.headers.has("content-range"))
+        return readBody(response, 512 * 1024);
       await response.body?.cancel();
       const location = response.headers.get("location");
       if (redirectStatuses.has(status) && location) {
@@ -140,13 +182,18 @@ export class PublicHttp {
       throw new JafError("DISCOVERY", "Expected a credential-free HTTPS feed.");
 
     const interval = Math.max(this.intervalMs, crawlDelay);
-    const nextRequest = () =>
-      Math.max(
+    const nextRequest = async () => {
+      const persisted = this.cacheDir
+        ? await readRetryAfter(this.cacheDir, url.origin)
+        : 0;
+      return Math.max(
+        persisted,
         (this.lastRequest.get(url.origin) ?? 0) + interval,
         this.retryAfter.get(url.origin) ?? 0,
       );
+    };
     for (let attempt = 0; ; attempt++) {
-      let wait = nextRequest() - Date.now();
+      let wait = (await nextRequest()) - Date.now();
       while (wait > 0) {
         if (wait > maxBackoff)
           throw new JafError(
@@ -154,7 +201,7 @@ export class PublicHttp {
             "Provider requested a longer request interval. Try again later.",
           );
         await new Promise<void>((resolve) => setTimeout(resolve, wait));
-        wait = nextRequest() - Date.now();
+        wait = (await nextRequest()) - Date.now();
       }
       this.lastRequest.set(url.origin, Date.now());
       let response: Response;
@@ -176,10 +223,20 @@ export class PublicHttp {
         continue;
       }
       if (response.status !== 429 && response.status < 500) return response;
-      const backoff = retryDelay(response.headers.get("retry-after"), attempt);
+      const retryAfter = response.headers.get("retry-after");
+      const backoff = retryDelay(retryAfter, attempt);
+      const until = Date.now() + backoff;
+      if (this.cacheDir && (response.status === 429 || retryAfter)) {
+        await saveRetryAfter(this.cacheDir, url.origin, until).catch(
+          async (error) => {
+            await response.body?.cancel();
+            throw error;
+          },
+        );
+      }
       this.retryAfter.set(
         url.origin,
-        Math.max(this.retryAfter.get(url.origin) ?? 0, Date.now() + backoff),
+        Math.max(this.retryAfter.get(url.origin) ?? 0, until),
       );
       if (attempt >= 2 || backoff > maxBackoff) return response;
       await response.body?.cancel();

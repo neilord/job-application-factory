@@ -32,7 +32,7 @@ export const command: CommandDefinition = {
         );
       const result = await registerBoards(
         store,
-        new PublicHttp(),
+        PublicHttp.forWorkspace(context.workspace),
         proposals.map(({ spec }) => spec),
         "scout",
       );

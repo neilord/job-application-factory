@@ -164,7 +164,7 @@ export interface Answer extends AnswerInput {
 
 export interface ScreenFinding {
   gate: string;
-  result: "pass" | "fail";
+  result: "pass" | "fail" | "flag";
   evidence: string;
 }
 

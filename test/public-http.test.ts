@@ -1,5 +1,7 @@
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { PublicHttp } from "../src/discovery/http.js";
+import { temporaryWorkspace } from "./workspace.js";
 
 const origin = "https://public.example";
 const listings = new URL("/jobs", origin);
@@ -53,5 +55,81 @@ describe("public feed HTTP policy", () => {
       message: expect.stringContaining("outside"),
     });
     expect(external).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("Workable's public jobs endpoint", () => {
+  const documented =
+    "https://www.workable.com/api/accounts/example?details=true";
+  const widget =
+    "https://apply.workable.com/api/v1/widget/accounts/example?details=true";
+
+  it("allows the documented redirect and checks destination robots before fetching", async () => {
+    const request = fakeFetch([
+      new Response(null, { status: 404 }),
+      Response.redirect(widget),
+      new Response(null, { status: 404 }),
+      Response.json({ jobs: [] }),
+    ]);
+    await expect(new PublicHttp(request, 0).json(documented)).resolves.toEqual({
+      jobs: [],
+    });
+    expect(request.mock.calls.map(([url]) => String(url))).toEqual([
+      "https://www.workable.com/robots.txt",
+      documented,
+      "https://apply.workable.com/robots.txt",
+      widget,
+    ]);
+  });
+
+  it("honors destination robots disallow rules", async () => {
+    const request = fakeFetch([
+      new Response(null, { status: 404 }),
+      Response.redirect(widget),
+      new Response("User-agent: *\nDisallow: /api/"),
+    ]);
+    await expect(new PublicHttp(request, 0).json(documented)).rejects.toThrow(
+      "disallows redirect target",
+    );
+    expect(request).toHaveBeenCalledTimes(3);
+  });
+
+  it("persists a Retry-After from destination robots across invocations", async () => {
+    const temp = temporaryWorkspace();
+    try {
+      const cache = join(temp.workspace.root, "cache");
+      const redirect = [
+        new Response(null, { status: 404 }),
+        Response.redirect(widget),
+      ];
+      const first = fakeFetch([
+        ...redirect,
+        new Response(null, { status: 429, headers: { "retry-after": "120" } }),
+      ]);
+      await expect(
+        new PublicHttp(first, 0, cache).json(documented),
+      ).rejects.toThrow("HTTP 429");
+      const second = fakeFetch([
+        new Response(null, { status: 404 }),
+        Response.redirect(widget),
+      ]);
+      await expect(
+        new PublicHttp(second, 0, cache).json(documented),
+      ).rejects.toThrow("Try again later");
+      expect(second).toHaveBeenCalledTimes(2);
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it("rejects a cross-origin redirect that changes the board slug", async () => {
+    const request = fakeFetch([
+      new Response(null, { status: 404 }),
+      Response.redirect(widget.replace("/example?", "/other?")),
+    ]);
+    await expect(new PublicHttp(request, 0).json(documented)).rejects.toThrow(
+      "outside",
+    );
+    expect(request).toHaveBeenCalledTimes(2);
   });
 });

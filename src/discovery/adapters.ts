@@ -1,6 +1,7 @@
 import { decodeHTML } from "entities";
 import { convert } from "html-to-text";
 import { JafError } from "../errors.js";
+import { countryCode, countryName } from "../matching.js";
 import type { BoardSpec } from "../registry/schema.js";
 import type { DiscoveredJob } from "../store/types.js";
 import type { PublicHttp } from "./http.js";
@@ -13,6 +14,7 @@ type JobFields = {
   apply?: unknown;
   location?: unknown;
   secondary?: unknown;
+  countryCode?: unknown;
   mode?: unknown;
   date?: unknown;
   plain?: unknown;
@@ -29,20 +31,38 @@ function row(value: unknown): Row {
     : {};
 }
 
-function location(value: unknown): string | null {
+function location(value: unknown, primaryCountry?: unknown): string | null {
   const fields = row(value);
-  return (
+  const countryValue = text(
+    primaryCountry ?? fields.country_code ?? fields.countryCode,
+  );
+  const code =
+    countryValue &&
+    (countryCode(countryValue) ?? countryCode(countryValue.toUpperCase()));
+  const country = code ? countryName(code) : undefined;
+  const place =
     text(value) ??
     text(fields.name ?? fields.location_str ?? fields.location) ??
     ([
       text(fields.city),
       text(fields.region ?? fields.state_name),
-      text(fields.country ?? fields.country_name),
+      country ?? text(fields.country ?? fields.country_name),
     ]
       .filter(Boolean)
       .join(", ") ||
-      null)
+      null);
+  if (!country) return place;
+  if (!place) return country;
+  const modeScope = /^(remote|hybrid|on[- ]?site)\s*[-,:]\s*(.+)$/iu.exec(
+    place,
   );
+  if (countryCode(modeScope?.[2] ?? place)) {
+    return modeScope ? `${modeScope[1]}, ${country}` : country;
+  }
+  const tail = place.split(",").at(-1)?.trim();
+  return tail?.toLowerCase() === country.toLowerCase()
+    ? place
+    : `${place}, ${country}`;
 }
 
 function workMode(value: unknown): DiscoveredJob["work_mode"] {
@@ -118,7 +138,18 @@ function fields(board: BoardSpec, job: Row): JobFields | null {
         url: job.jobUrl,
         apply: job.applyUrl,
         location: job.location,
-        secondary: job.secondaryLocations,
+        secondary: Array.isArray(job.secondaryLocations)
+          ? job.secondaryLocations.map((entry) => {
+              if (typeof entry === "string") return entry;
+              const fields = row(entry);
+              const address = row(row(fields.address).postalAddress);
+              return {
+                ...fields,
+                country_code: address.addressCountry ?? fields.country_code,
+              };
+            })
+          : job.secondaryLocations,
+        countryCode: row(row(job.address).postalAddress).addressCountry,
         mode: job.workplaceType ?? (job.isRemote === true ? "remote" : null),
         date: job.publishedAt,
         plain: job.descriptionPlain,
@@ -164,6 +195,7 @@ function fields(board: BoardSpec, job: Row): JobFields | null {
         apply: job.careers_apply_url,
         location: job.location,
         secondary: job.locations,
+        countryCode: job.country_code,
         mode:
           job.hybrid === true
             ? "hybrid"
@@ -219,7 +251,7 @@ function normalize(job: JobFields, source: URL, index: number): DiscoveredJob {
     );
   }
   const secondary = Array.isArray(job.secondary)
-    ? job.secondary.map(location)
+    ? job.secondary.map((place) => location(place))
     : [];
   const description =
     text(job.plain) ??
@@ -236,9 +268,13 @@ function normalize(job: JobFields, source: URL, index: number): DiscoveredJob {
     url: url.href,
     apply_url: apply.href,
     location:
-      [...new Set([location(job.location), ...secondary].filter(Boolean))].join(
-        "; ",
-      ) || null,
+      [
+        ...new Set(
+          [location(job.location, job.countryCode), ...secondary].filter(
+            Boolean,
+          ),
+        ),
+      ].join("; ") || null,
     work_mode: workMode(job.mode),
     posted_at: timestamp(job.date),
     description: description || null,
@@ -261,7 +297,7 @@ export function feedUrl({ ats, slug, region }: BoardSpec): URL {
       return new URL(`https://${slug}.recruitee.com/api/offers/`);
     case "workable":
       return new URL(
-        `https://apply.workable.com/api/v1/widget/accounts/${slug}?details=true`,
+        `https://www.workable.com/api/accounts/${slug}?details=true`,
       );
   }
 }
@@ -271,7 +307,28 @@ export async function fetchBoard(
   http: Pick<PublicHttp, "json">,
 ) {
   const source = feedUrl(board);
+  const listing = await readBoard(board, source, http);
+  if (listing.paginated) {
+    // A deletion can shift a still-open posting behind the next offset.
+    // Close only IDs absent from both complete scans, preferring the newer rows.
+    const confirmation = await readBoard(board, source, http);
+    for (const [id, posting] of confirmation.jobs)
+      listing.jobs.set(id, posting);
+  }
+  return {
+    source: source.href,
+    jobs: [...listing.jobs.values()],
+    companyNames: [...listing.companyNames],
+  };
+}
+
+async function readBoard(
+  board: BoardSpec,
+  source: URL,
+  http: Pick<PublicHttp, "json">,
+) {
   const jobs = new Map<string, DiscoveredJob>();
+  const companyNames = new Set<string>();
   const pageSize = 100;
   for (let offset = 0; offset < 20_000; offset += pageSize) {
     const url = new URL(source);
@@ -284,7 +341,16 @@ export async function fetchBoard(
       board.ats === "lever"
         ? response
         : row(response)[board.ats === "recruitee" ? "offers" : "jobs"];
-    const total = row(row(response).meta).total;
+    const metadata = row(response);
+    const company = text(
+      metadata.companyName ??
+        metadata.company_name ??
+        (["greenhouse", "workable"].includes(board.ats)
+          ? metadata.name
+          : undefined),
+    );
+    if (company) companyNames.add(company);
+    const total = row(metadata.meta).total;
     if (
       !Array.isArray(rows) ||
       (board.ats === "greenhouse" &&
@@ -298,7 +364,12 @@ export async function fetchBoard(
       );
     }
     for (const [index, raw] of rows.entries()) {
-      const posting = fields(board, row(raw));
+      const item = row(raw);
+      if (board.ats === "recruitee") {
+        const company = text(item.company_name);
+        if (company) companyNames.add(company);
+      }
+      const posting = fields(board, item);
       if (!posting) continue;
       const normalized = normalize(posting, url, offset + index);
       const existing = jobs.get(normalized.ats_job_id);
@@ -325,7 +396,7 @@ export async function fetchBoard(
       }
     }
     if (board.ats !== "lever" || rows.length < pageSize)
-      return { source: source.href, jobs: [...jobs.values()] };
+      return { jobs, companyNames, paginated: offset > 0 };
   }
   throw new JafError("DISCOVERY", "Feed exceeded the pagination limit.", {
     url: source.href,

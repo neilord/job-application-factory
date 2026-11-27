@@ -62,9 +62,13 @@ describe("ATS adapters", () => {
   ] as const)(
     "normalizes %s postings",
     async (ats, id, mode, location, description, url) => {
-      const { jobs } = await fetchBoard(spec(ats), {
+      const { jobs, source } = await fetchBoard(spec(ats), {
         json: async () => fixture(ats),
       });
+      if (ats === "workable")
+        expect(source).toBe(
+          "https://www.workable.com/api/accounts/example?details=true",
+        );
       expect(jobs).toHaveLength(1);
       expect(jobs[0]).toMatchObject({
         ats_job_id: id,
@@ -101,7 +105,39 @@ describe("ATS adapters", () => {
     ).toEqual([
       ["api.eu.lever.co", "0"],
       ["api.eu.lever.co", "100"],
+      ["api.eu.lever.co", "0"],
+      ["api.eu.lever.co", "100"],
     ]);
+  });
+
+  it("uses the provider country code over a subdivision-shaped location label", async () => {
+    const payload = fixture("workable") as { jobs: Record<string, unknown>[] };
+    const { jobs } = await fetchBoard(spec("workable"), {
+      json: async () => ({
+        jobs: [
+          {
+            ...payload.jobs[0],
+            location: { location_str: "Example City, CA", country_code: "CA" },
+          },
+        ],
+      }),
+    });
+    expect(jobs[0]?.location).toBe("Example City, CA, Canada");
+  });
+
+  it("uses the structured country when the display label is a conflicting country", async () => {
+    const payload = fixture("workable") as { jobs: Record<string, unknown>[] };
+    const { jobs } = await fetchBoard(spec("workable"), {
+      json: async () => ({
+        jobs: [
+          {
+            ...payload.jobs[0],
+            location: { location_str: "CA", country_code: "US" },
+          },
+        ],
+      }),
+    });
+    expect(jobs[0]?.location).toBe("United States");
   });
 
   it("rejects incomplete feeds and unsafe posting URLs", async () => {
