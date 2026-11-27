@@ -22,6 +22,7 @@ import {
   it,
   vi,
 } from "vitest";
+import * as config from "../src/config/index.js";
 import { fetchBoard } from "../src/discovery/adapters.js";
 import { boardUrl } from "../src/registry/schema.js";
 import { type JsonValue, Store } from "../src/store/index.js";
@@ -79,13 +80,6 @@ describe("compiled jaf CLI", () => {
 
   it("starts one detached supervisor, reports workers and logs, and stops cleanly", async () => {
     run(["init"]);
-    const store = Store.open(temp.workspace);
-    try {
-      store.addJob(seed("one", { company: "Example One" }));
-      store.addJob(seed("two", { company: "Example Two" }));
-    } finally {
-      store.close();
-    }
     const fake = fakeAgents(temp.workspace.root);
     const entry = fileURLToPath(
       new URL("./fixtures/workers-cli.mjs", import.meta.url),
@@ -118,6 +112,15 @@ describe("compiled jaf CLI", () => {
       }),
     );
     expect(workers(["stop"])).toMatchObject({ running: false });
+
+    configureWorkerProfile();
+    const store = Store.open(temp.workspace);
+    try {
+      store.addJob(seed("one", { company: "Example One" }));
+      store.addJob(seed("two", { company: "Example Two" }));
+    } finally {
+      store.close();
+    }
 
     const started = workers([
       "start",
@@ -174,10 +177,41 @@ describe("compiled jaf CLI", () => {
     expect(workers(["start"], 4)).toMatchObject({ error: { code: "STOPPED" } });
   }, 30_000);
 
+  function configureWorkerProfile() {
+    const profile = temp.workspace.profile;
+    writeFileSync(
+      profile,
+      readFileSync(profile, "utf8").replace(
+        "alex@example.com",
+        "fixture@example.test",
+      ),
+    );
+  }
+
+  it.skipIf(!("assertRealProfile" in config)).each([
+    { mode: "detached", flags: [] },
+    { mode: "foreground", flags: ["--foreground"] },
+  ])(
+    "rejects the fictional profile before $mode supervisor startup",
+    ({ flags }) => {
+      run(["init"]);
+      expect(
+        run(["workers", "start", ...flags], 2, { ...temp.env, PATH: "" }),
+      ).toMatchObject({
+        error: {
+          code: "INVALID_CONFIG",
+          message: expect.stringContaining("fictional profile"),
+        },
+      });
+      expect(existsSync(join(temp.workspace.logs, "workers.pid"))).toBe(false);
+    },
+  );
+
   it.skipIf(process.platform === "win32").each(["SIGHUP", "SIGKILL"] as const)(
     "cleans up registered agents after supervisor %s",
     async (signal) => {
       run(["init"]);
+      configureWorkerProfile();
       const store = Store.open(temp.workspace);
       const fake = fakeAgents(temp.workspace.root);
       const env = { ...temp.env, ...fake.env, JAF_TEST_AGENT_MODE: "hold" };
