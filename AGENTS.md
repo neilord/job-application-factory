@@ -23,7 +23,9 @@ tool.
 ## Operator: first contact
 
 1. Check that the CLI exists: `command -v jaf`, or `test -f dist/cli/index.js`
-   in this checkout. If neither does, ask the user, then run
+   in this checkout. If neither does, check `git --version`, `node --version`
+   (24 or newer), and `pnpm --version` (11.14.0). Tell the user what is
+   missing and why, install it only with permission, then run
    `pnpm install && pnpm build` and use `node dist/cli/index.js` in place of
    `jaf`.
 2. Run `jaf setup status --json`. It is read-only and reports the next setup
@@ -33,6 +35,10 @@ tool.
    of every new session.
 
 ## Hard rules
+
+These apply to the operator. Workers follow the same safety rules through
+[skill/SKILL.md](skill/SKILL.md) and submit under the authorization the user
+gave when the operator started them.
 
 - **Ask before installing anything.** Say what it is and why jaf needs it.
   The user owns their machine.
@@ -49,7 +55,7 @@ tool.
   enabled it. The rest of the inbox is off limits.
 - **Keep the workspace private.** It lives at `~/.jaf` or `JAF_HOME` and
   holds the candidate's profile, CVs, answers, logs, and a signed-in browser
-  session. Never commit it, copy it into the repository, or paste its
+  session. Keep it outside the checkout. Never commit it, copy it into the repository, or paste its
   contents into issues, tests, or docs. Use fictional data (Alex Example) in
   the repository.
 - **The kill switch belongs to the user.** Run `jaf stop` or `jaf resume`

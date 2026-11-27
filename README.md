@@ -18,8 +18,9 @@ are beta** and tested in CI.
 3. Say "Set me up".
 
 The agent installs what's missing (with your permission), asks for your CV
-and preferences, and runs everything. It asks before each application it
-submits and before starting background workers. Agents read
+and preferences, and runs everything. It pauses for your review before the
+first application and asks before starting background workers, which then
+apply on your authorization. Agents read
 [AGENTS.md](AGENTS.md).
 
 ## Requirements
@@ -46,6 +47,8 @@ clicks.
 
 Keep the workspace (`~/.jaf` by default) private. It holds your profile,
 answers, CVs, application evidence, logs, and a signed-in browser session.
+The agent CLI you choose receives candidate information while preparing an
+application.
 
 ## Is this allowed?
 

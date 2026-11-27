@@ -80,8 +80,8 @@ The steps, in order, are `prerequisites`, `workspace`, `profile`, `answers`,
    jobs.
 10. **Inspect the queue.** Run `jaf queue` to preview the jobs eligible for a
     claim. If it turns up roles you would decline, adjust `preferences.yaml`
-    and run `jaf screen` and `jaf rank` again. `jaf stats --by reason` shows
-    why jobs were parked.
+    and run `jaf screen` and `jaf rank` again. `jaf screen --json` lists the
+    parked job IDs with the evidence for each.
 11. **Try one application interactively.** Start your signed-in Codex CLI or
     Claude Code in the checkout and point it at
     [`skill/SKILL.md`](../skill/SKILL.md). Tell it to use your workspace,

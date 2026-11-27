@@ -34,7 +34,11 @@ If `jaf` is not available yet, start with [Build the CLI](#build-the-cli).
 ## Build the CLI
 
 Check with `command -v jaf`, then `test -f dist/cli/index.js` in the checkout.
-If neither exists, ask the user before installing dependencies, then run:
+If neither exists, check the build prerequisites by hand, because `jaf doctor`
+needs a build: `git --version`, `node --version` (24 or newer), and
+`pnpm --version` (11.14.0; install with `npm install --global pnpm@11.14.0`).
+Tell the user what is missing and why, and install only with permission. Then
+ask before installing dependencies, and run:
 
 ```sh
 pnpm install
@@ -72,7 +76,8 @@ workers and scout to use; you will set `workers.agent` in `preferences`.
 ## workspace
 
 Run `jaf init`. It prints the workspace path: `~/.jaf` by default, or
-`JAF_HOME` if set. Ask the user before choosing a different location, and if
+`JAF_HOME` if set. Keep it outside the checkout. Ask the user before choosing
+a different location, and if
 they do, keep `JAF_HOME` set for every later command and session. `init`
 copies fictional templates (`profile.yaml`, `answers.yaml`,
 `preferences.yaml`, `cv.yaml`) and creates the SQLite database.
@@ -246,8 +251,8 @@ any preference change.
 Run `jaf queue --top 20` and walk the user through it. If it shows roles they
 would decline, ask why and adjust role families, synonyms, exclusions,
 seniority, geography mode, or `max_years_required`. Then rerun `jaf screen`
-and `jaf rank`. If the queue is empty, check `jaf stats --by reason` for why
-jobs were parked.
+and `jaf rank`. If the queue is empty, read `jaf screen --json`: it lists the
+parked job IDs with the evidence for each.
 
 ## first_application
 
@@ -297,7 +302,8 @@ the user asks. See [worker setup, permissions, and recovery](../../docs/workers.
 
 - **Refresh.** Run `jaf discover`, `jaf screen`, `jaf rank`. Run `jaf scout`
   again when the user wants new employers.
-- **Report.** `jaf stats`, `jaf stats --by company`, `jaf stats --by reason`.
+- **Report.** `jaf stats`, `jaf stats --by company`, and `jaf stats --by reason`
+  for skip reasons.
 - **Items for the user.** `jaf stats` reports `needs_user_review`. A
   `SUBMIT_UNCERTAIN` attempt was clicked but not confirmed; ask the user to
   check their email or the ATS, and never retry it. `NEEDS_USER` and
