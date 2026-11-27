@@ -1,83 +1,115 @@
 # Job Application Factory
 
-`jaf` is a local CLI for queuing job applications and keeping an audit trail of
-the answers, CVs, and confirmation evidence associated with them.
+`jaf` is a local, open-source CLI for finding jobs, preparing applications, and
+keeping a record of what you submitted. It reads public applicant tracking
+system (ATS) job boards, screens and ranks postings against your preferences,
+and coordinates Codex CLI or Claude Code in a dedicated Chrome profile. The
+local SQLite workspace keeps your application history for follow-up and
+interview prep.
 
-The project is in pre-alpha. See the [project plan](docs/PLAN.md).
+The project is pre-alpha. **macOS is the primary platform. Linux and Windows
+are beta.**
 
-## Quick start
+## Safety defaults
 
-Requires Node.js 24 or later and pnpm. Run these commands from a checkout.
+Email access is off and workers use the agent's normal permissions. A
+per-company cap defaults to three submissions, with active claims reserving
+slots. A daily cap is optional. The CLI deduplicates across ATSs and records a
+marker before a submit click. If the outcome is unclear, check it yourself
+before taking further action. Workers are instructed to apply only with your
+authorization. Use `jaf stop` to stop workers, new claims, and unmarked submit
+clicks.
 
-```sh
-pnpm install
-pnpm build
-node dist/cli/index.js init
-node dist/cli/index.js doctor
-```
-
-Edit the sample YAML files in `~/.jaf` or the directory set by `JAF_HOME`.
-Import the example boards and fetch their current postings.
-
-```sh
-node dist/cli/index.js boards import example
-node dist/cli/index.js discover
-node dist/cli/index.js screen
-node dist/cli/index.js rank
-node dist/cli/index.js queue
-```
-
-Use `jaf discover --limit 10` to refresh at most ten registered active boards
-in ATS and slug order. Each selected board's feed is read in full. A paginated
-Lever board is scanned twice before missing postings can close. Public feed
-requests honor robots rules and store provider rate-limit deadlines under the
-workspace's `cache/retry-after/` directory.
-
-Run `jaf scout --count 10` to find boards that match `preferences.yaml` using
-the configured agent. Scout registers a proposal only when feed or hosted-board
-metadata corroborates the proposed employer name.
-
-`screen` parks postings with an explicit conflict or a missing description.
-An uncertain sponsorship jurisdiction or a missing work authorization entry
-is saved as a review flag and the posting stays eligible for ranking.
-`rank` scores the remaining postings from `preferences.yaml` and makes them
-available to claim. The [CLI and Store contracts](docs/CONTRACTS.md) describe
-the gates, ranking signals, and how to claim jobs and record applications.
-
-## Build CV variants
-
-Edit `cv.yaml` with your verified experience. Give each entry a unique ID and
-list the IDs each variant should include. Match each variant name to
-`role_families[].cv_variant` in `preferences.yaml`.
-
-```sh
-node dist/cli/index.js cv build --variant engineering
-```
-
-Omit `--variant` to build every variant, including the full `default` CV. Review
-the PDF at the returned path before using it. When the PDF changes, the build
-writes a new file so past applications can still reference the CV they used.
-
-## Apply with the dedicated browser
-
-Run `jaf browser start` to launch Chrome with its own profile in the workspace.
-Use `jaf browser status` to check it and `jaf browser stop` to close it.
-From a checkout, substitute `node dist/cli/index.js` for `jaf`.
-
-The [application skill](skill/SKILL.md) guides an agent through one claimed
-application, from checking the posting to recording the result. The
-[form helper guide](skill/references/forms.md) covers inspection, entry,
-attachments, and marking an attempt before the final click.
-
-## Run application workers
-
-Run `jaf workers start -n 8 --agent codex` to start a background supervisor
-with up to eight workers. Use `jaf workers status`, `jaf workers logs`, and
-`jaf workers stop` to manage it. See the worker contract for configuration,
-browser recovery, and retry behavior. [Worker supervisor](docs/CONTRACTS.md#m6-worker-supervisor)
+Keep the workspace private. It can contain your profile, answers, CVs,
+application evidence, logs, and a signed-in browser session. The selected
+agent can receive candidate information while preparing an application.
 
 ## Is this allowed?
 
-Apply as yourself and answer truthfully. Respect each job board's terms and
-robots directives, and leave CAPTCHA challenges to the user. You are responsible
-for what is submitted.
+Apply as yourself and answer truthfully. Check and respect each ATS's or
+employer's terms, robots directives, and application instructions. Review the
+application and authorize what gets submitted. You are responsible for what
+is submitted. Leave CAPTCHA challenges and account sign-ins to the user. The
+application skill prohibits CAPTCHA solving, account creation, password entry,
+LinkedIn automation, and false “no AI was used” attestations.
+
+## Requirements and installation
+
+- Git, Node.js 24 or newer, and pnpm 11.14.0 for installing from a checkout.
+- Chrome or Chromium for applying.
+- Codex CLI or Claude Code on your PATH, signed in and able to use web search
+  for scouting. You need one agent CLI.
+- The built-in form helpers use Chrome DevTools from Node.js. External
+  `browser-use` and Python helpers are optional if you bring your own.
+
+Install pnpm if needed, then build from GitHub and install the `jaf` command.
+
+```sh
+npm install --global pnpm@11.14.0
+git clone https://github.com/neilord/job-application-factory.git
+cd job-application-factory
+pnpm install
+pnpm build
+npm install --global .
+jaf --help
+```
+
+Keep the checkout available when using this local install. You can also use
+`node dist/cli/index.js` from the checkout in place of `jaf`. If your shell
+cannot find `jaf`, check that npm's global executable directory is on PATH.
+
+## First application
+
+1. **Initialize.** Run `jaf init`. It prints the workspace path, which defaults
+   to `~/.jaf`. Set `JAF_HOME` in your shell before running commands if you want
+   a different workspace.
+2. **Replace the fictional configuration.** Edit `profile.yaml` with your
+   identity, eligibility, and verifiable experience. Edit `answers.yaml` with
+   your standing answers and `preferences.yaml` with your target roles,
+   locations, and selected agent (`workers.agent`). Edit `cv.yaml` with your
+   experience and align its variant names with the role families. Run
+   `jaf doctor` to validate the files and check the installed tools. See the
+   [configuration reference](docs/configuration.md).
+3. **Build and review your CVs.** Run `jaf cv build` and open the PDFs at the
+   returned paths. The default variant includes the full CV.
+4. **Start your dedicated browser.** Run `jaf browser start`. Bring the Chrome
+   window to the foreground if it is minimized. If you want email
+   verification, set `email.enabled: true` and `email.provider: gmail` in
+   `preferences.yaml`, then sign in to Gmail yourself in this window. See
+   [email and verification](skill/references/email.md).
+5. **Scout employers in your field.** Run `jaf scout`. This is a required
+   onboarding step. The agent researches employers matching **your** roles,
+   geography, and preferences. The CLI registers boards when it can verify
+   the employer against public ATS data. Review the results with
+   `jaf boards list`.
+6. **Fetch postings.** Run `jaf discover` to refresh the registered boards.
+7. **Screen.** Run `jaf screen` to apply eligibility and preference gates to
+   the descriptions.
+8. **Rank.** Run `jaf rank` to score the screened jobs.
+9. **Inspect the queue.** Run `jaf queue` to preview the jobs eligible for a
+   claim. Revisit the earlier steps if the queue turns up roles you would
+   decline.
+10. **Try one application interactively.** Start your signed-in Codex CLI or
+    Claude Code and give it the absolute path to
+    [`skill/SKILL.md`](skill/SKILL.md) in the checkout. Tell it to use your
+    workspace, claim one job, and pause for your review before submission.
+    Check the live posting, every answer, and the attached CV. Authorize the
+    final click only when you are satisfied. Review the recorded outcome.
+11. **Start workers when you are ready.** Run `jaf workers start -n 1` initially.
+    Increase the positive worker count after reviewing the results. The
+    default `safe` mode uses the agent's normal permissions, so a background
+    run can be denied actions that need approval. Explicit `unattended` mode
+    bypasses the agent's approval and sandbox or permission checks and can
+    run commands with your local account's access. See
+    [worker setup and recovery](docs/workers.md).
+12. **Review outcomes and prepare for interviews.** Run `jaf stats` or
+    `jaf stats --by company`. Use `jaf export attempt:1` with your attempt ID,
+    `jaf export job:1` with a job ID, or `jaf export "Example Company"` for a
+    company's application history. Add `--out <dir>` to choose the destination.
+    Packs default to the workspace's `exports/` directory and contain the
+    recorded answers, pinned job description, and a hash-verified CV when
+    available.
+
+Run `jaf --help` or `jaf <command> --help` for command syntax. See
+[how it works](docs/how-it-works.md), [adding an ATS](docs/adding-an-ats.md),
+and the [original project plan](docs/PLAN.md).

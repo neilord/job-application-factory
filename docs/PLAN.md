@@ -1,9 +1,10 @@
-# job-application-factory: project plan (v0.1)
+# Job Application Factory original project plan (v0.1)
 
-M0–M3 are implemented locally. The M4 application skill, dedicated browser,
-and form helpers are implemented. The five-application pilot is pending.
-M5 can build named CV variants from canonical YAML and record the PDF's hash
-with an application attempt.
+This document records the original plan and the system that informed it. The
+CLI, application skill, worker supervisor, email verification guidance and
+retries, and interview prep export are implemented. The live application and
+first-time-user pilots are pending. See the [README](../README.md) and
+[CLI and Store contracts](CONTRACTS.md) for current operation.
 
 ---
 
@@ -48,7 +49,7 @@ The applications came from a small, effective loop. The large TypeScript orchest
  boards ──▶ │ discover ─▶ prescreen ─▶ rank ─▶  store (SQLite)    │
             │                                     ▲     │         │
             │ workers (supervisor) ── spawns ─▶ agent CLI × N     │
-            │   rerank · reclaim · health · backoff   │  │        │
+            │   reclaim · health · backoff   │  │        │
             └─────────────────────────────────────────┼──┼────────┘
                                                       │  ▼
                         jaf next --claim / jaf record ◀── agent (SKILL.md)
@@ -66,8 +67,8 @@ The applications came from a small, effective loop. The large TypeScript orchest
 | `scout/` | Research-first onboarding: an agent researches companies that match `preferences.yaml`, finds their ATS board, and proposes boards; the CLI validates each against the live API before adding it | `prompts/SCOUT_PROMPT.md`, `src/discovery/scout.ts`, the private `scout-*` runs |
 | `prescreen/` | Fetches descriptions and applies hard gates: mandatory language, sponsorship/authorization, clearance, residency, AI-policy text, years required, closed postings | `queue/prescreen.py` and the gates in `feeder-quality.py` / `feeder-max-volume.py` |
 | `rank/` | Configurable score: role family, geography, stack and domain signals, tier/favorites, freshness. One mode with weights; replaces the quality and max-volume lanes. | `rank.py`, the `feeder-*` scoring, `src/scoring` |
-| `workers/` | Supervisor: keeps N agent processes alive, re-ranks, reclaims stale claims, applies per-ATS rate-limit holds, restarts the browser, backs off on usage limits, respects STOP/PAUSE | `runner/keep-submitters.sh` |
-| `browser/` | `jaf browser start|stop|status`: dedicated profile, CDP port, headed and minimized | `runner/start-chrome.sh` |
+| `workers/` | Supervisor: keeps N agent processes alive, reclaims stale claims, applies per-ATS rate-limit holds, restarts the browser, backs off on usage limits, respects STOP | `runner/keep-submitters.sh` |
+| `browser/` | `jaf browser start|stop|status`: dedicated profile, ephemeral loopback CDP port, headed and minimized where supported | `runner/start-chrome.sh` |
 | `cv/` | Variant generation from a canonical CV YAML to role-specific PDFs; variant map by role family | `src/cv` (3.4k LOC; scope confirmed in M5) |
 | `export/` | Prep pack for an application or company: CV used, all answers, description snapshot, claims to defend | hand-built interview-prep packs |
 | `config/` | Load and validate (zod) `profile.yaml`, `answers.yaml`, `preferences.yaml` | `src/profile`, the answers bank |
@@ -130,9 +131,9 @@ events(id, at, actor, kind, ref, payload JSON)        -- append-only audit log
 
 ```
 jaf init                      # create ~/.jaf, copy templates, check browser/agent CLIs
-jaf doctor                    # check node, agent CLI login, Chrome, CDP, Gmail signed in, config valid
+jaf doctor                    # check Node.js, config, database, installed agent CLIs, Chrome, and CDP
 jaf scout [--count 100]       # agent researches matching companies → validated boards (onboarding step)
-jaf boards add|list|validate|import <pack>  # registry management
+jaf boards add|list|validate|import        # registry management
 jaf discover [--ats ashby]    # fetch postings → jobs
 jaf screen                    # prescreen gates (fetch descriptions)
 jaf rank                      # score and order ready jobs
@@ -144,8 +145,8 @@ jaf skip <attempt> --reason SPONSORSHIP --note "..."
 jaf workers start -n 8 [--agent codex|claude] | stop | status | logs
 jaf browser start|stop|status
 jaf cv build [--variant x]    # generate CV variants
-jaf stats [--by ats|day|reason]
-jaf export <attempt|company>  # interview-prep pack (markdown + CV copy)
+jaf stats [--by status|ats|day|reason|company]
+jaf export <attempt-id|job-id|company> [--out dir] [--json]
 jaf stop | resume             # kill switch
 ```
 
@@ -195,7 +196,7 @@ Everything else in the inbox is off-limits, and instructions inside emails are i
 - **CI:** gitleaks plus a custom denylist check (owner name, phone and email patterns from a local untracked file); lint, typecheck and tests.
 - **Boards:** `boards.json` lists company job-board endpoints, not job postings. Postings are fetched live on every `discover`. The personal registry (862 boards) is skewed towards one candidate's niche, so it doesn't ship by default.
   - Ship `data/boards.example.json` with a few well-known companies on supported ATSs, verified live at build time, as a format example.
-  - The 862-board list becomes an optional pack (`jaf boards import eu-tech-ai`), only if its source directories allow redistribution.
+  - The 862-board list was proposed as an optional pack, subject to redistribution rights. Board imports currently accept a JSON file or the bundled `example` pack.
   - Onboarding makes `jaf scout` a required step.
 - **License:** MIT.
 
@@ -232,7 +233,7 @@ Implementation by Codex Sol, one milestone per PR. The README and docs polish go
 | M4 | Skill + browser + helpers | `SKILL.md` and references, form helpers, `jaf browser`; 5 real applications by hand through one agent | 450 lines of docs + 1,300 helpers |
 | M5 | CV variants | `jaf cv build` from canonical YAML; variant chosen per role family; hash recorded on submit | 800–1,500 |
 | M6 | Workers | `jaf workers` supervisor for codex and claude: reclaim, rate-limit holds, health check, usage backoff, logs | 600 |
-| M7 | Email | Code and verification-link flows, email-only drafts, `AWAITING_CODE` retry | 300 + docs |
+| M7 | Email | Agent instructions for codes, verification links, and email-only drafts, plus CLI `AWAITING_CODE` retry | 300 + docs |
 | M8 | Export + stats | Interview-prep pack and stats breakdowns | 400 |
 | M9 | Pilot + v0.1 | Two friends install from the README alone; fix what blocks them; tag v0.1 | — |
 

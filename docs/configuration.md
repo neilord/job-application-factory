@@ -1,0 +1,135 @@
+# Configuration
+
+Run `jaf init` to create the YAML templates in `JAF_HOME`. The default workspace
+is `~/.jaf`. Relative `JAF_HOME` paths resolve from the invoking directory.
+Run `jaf doctor` after editing. It reports YAML or validation errors with the
+affected file and field path.
+
+The [workspace schemas](../src/config/schema.ts) and
+[canonical CV schema](../src/cv/schema.ts) define accepted keys and defaults.
+Update this reference when changing a schema. The files use strict objects,
+so unknown fixed keys fail validation. Fields are required unless marked
+optional or defaulted. A nullable field can be set to `null`. Text is trimmed
+and must be nonempty unless noted.
+
+## `profile.yaml`
+
+Store candidate facts and their supporting evidence. Use uppercase two-letter
+country codes such as `US`, and the work modes `remote`, `hybrid`, and `onsite`.
+
+| Field                                               | Value                                                                                       |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `identity.name`                                     | Name to use on applications.                                                                |
+| `identity.email`                                    | Valid email address.                                                                        |
+| `identity.phone`                                    | Phone number as text, including the country prefix when appropriate.                        |
+| `location.city`                                     | Current city.                                                                               |
+| `location.country`                                  | Current country code.                                                                       |
+| `location.region`                                   | Optional region, state, or province.                                                        |
+| `links.<name>`                                      | URL by label, such as a portfolio. Use `{}` for an empty map.                               |
+| `work_authorization.<country>.authorized`           | Boolean for authorization to work in that country. Use `{}` for an empty authorization map. |
+| `work_authorization.<country>.requires_sponsorship` | Boolean for whether employer sponsorship is required.                                       |
+| `availability.notice_days`                          | Nonnegative integer or `null`.                                                              |
+| `availability.start_date`                           | ISO calendar date `YYYY-MM-DD` or `null`. Quote dates in YAML.                              |
+| `availability.willing_to_relocate`                  | Boolean.                                                                                    |
+| `availability.work_modes`                           | List of work modes the candidate can accept.                                                |
+| `security_clearances`                               | List of current clearances. Defaults to `[]`.                                               |
+| `languages[].language`                              | Language name.                                                                              |
+| `languages[].level`                                 | Proficiency string, such as `fluent`.                                                       |
+| `education[].institution`                           | School or institution.                                                                      |
+| `education[].qualification`                         | Qualification or degree.                                                                    |
+| `education[].field`                                 | Optional field of study.                                                                    |
+| `education[].graduation_year`                       | Optional positive integer.                                                                  |
+| `experience_claims[].claim`                         | Factual statement you can substantiate.                                                     |
+| `experience_claims[].evidence`                      | Supporting fact, record, or pointer to evidence.                                            |
+| `salary.expectations.<region>.currency`             | Three-letter uppercase currency code. Use `{}` for an empty expectations map.               |
+| `salary.expectations.<region>.min`                  | Nonnegative number.                                                                         |
+| `salary.expectations.<region>.max`                  | Optional number at least as large as `min`.                                                 |
+| `salary.expectations.<region>.period`               | `annual`, `monthly`, or `hourly`.                                                           |
+| `salary.current_salary_policy`                      | `decline` or `disclose`.                                                                    |
+| `canonical_cv_source`                               | Path to your canonical CV YAML. Relative paths resolve from the workspace.                  |
+| `about_me`                                          | Motivation and context in your own words. May be empty.                                     |
+
+## `answers.yaml`
+
+Use `answers: []` if you have no standing answers. Sensitive categories are
+`diversity` and `salary_history`.
+
+| Field                          | Value                                                                                  |
+| ------------------------------ | -------------------------------------------------------------------------------------- |
+| `sensitive.opt_in`             | Allowed sensitive categories. Defaults to `[]`.                                        |
+| `sensitive.decline_answer`     | Fallback phrasing. Defaults to `Decline to answer`.                                    |
+| `answers[].match`              | At least one phrase or question wording to match.                                      |
+| `answers[].scope.company`      | Limit to this employer. Defaults to `null`.                                            |
+| `answers[].scope.country`      | Limit to this uppercase two-letter country code. Defaults to `null`.                   |
+| `answers[].type`               | Text label for the answer or form control type.                                        |
+| `answers[].answer`             | JSON-compatible YAML value, including text, numbers, booleans, lists, maps, or `null`. |
+| `answers[].source`             | Origin of the answer, such as a profile field.                                         |
+| `answers[].grounding`          | Context explaining why the answer is true and applicable.                              |
+| `answers[].sensitive_category` | A sensitive category or `null` (default). A category requires a matching opt-in.       |
+
+## `preferences.yaml`
+
+Lists may be empty unless a minimum is shown. The seniority levels in order
+are `intern`, `junior`, `mid`, `senior`, `staff`, `principal`, `lead`, `manager`,
+`director`, and `executive`. Use `null` for an open end of a seniority range.
+
+| Field                                 | Value                                                                                                                                     |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `role_families[].name`                | A label for a target family of jobs.                                                                                                      |
+| `role_families[].titles`              | List of at least one preferred title.                                                                                                     |
+| `role_families[].synonyms`            | List of alternate title phrases.                                                                                                          |
+| `role_families[].cv_variant`          | Name of the CV variant to suggest for a match.                                                                                            |
+| `exclusions.titles`                   | List of title phrases to exclude.                                                                                                         |
+| `exclusions.companies`                | List of employers to exclude.                                                                                                             |
+| `exclusions.specialties`              | List of specialty phrases to exclude.                                                                                                     |
+| `geographies`                         | List of preferred locations or countries.                                                                                                 |
+| `work_modes`                          | List of preferred `remote`, `hybrid`, or `onsite` modes.                                                                                  |
+| `seniority.min`                       | Minimum title seniority or `null`.                                                                                                        |
+| `seniority.max`                       | Maximum title seniority or `null`.                                                                                                        |
+| `max_years_required`                  | Maximum required years of experience as a nonnegative integer, or `null` for no limit.                                                    |
+| `ranking_weights.<signal>`            | Numeric weight. See the recognized signals below. Omitted weights contribute zero.                                                        |
+| `ranking_terms.stack`                 | List of tools or technologies to match against descriptions. Defaults to `[]`.                                                            |
+| `ranking_terms.domain`                | List of domain terms to match against titles and descriptions. Defaults to `[]`.                                                          |
+| `favorites`                           | List of preferred employers.                                                                                                              |
+| `caps.per_company`                    | Nonnegative cap on submissions plus active reservations per normalized company. Defaults to `3`.                                          |
+| `caps.daily`                          | Nonnegative cap on today's UTC submissions plus active reservations or `null` for no daily cap. Defaults to `null`.                       |
+| `workers.agent`                       | `codex` (default) or `claude`. Also selects the scout agent.                                                                              |
+| `workers.model`                       | Model name for the selected CLI or `null` for its default. Defaults to `null`.                                                            |
+| `workers.effort`                      | CLI-specific reasoning effort or `null` for its default. Defaults to `null`. The worker flag accepts `low`, `medium`, `high`, or `xhigh`. |
+| `workers.count`                       | Positive number of worker slots as an integer. Defaults to `1`.                                                                           |
+| `workers.permission`                  | `safe` (default) or `unattended`. See [worker permissions](workers.md#permissions).                                                       |
+| `workers.poll_seconds`                | Integer from 1 to 3600. Defaults to `15`.                                                                                                 |
+| `workers.usage_backoff_minutes`       | Integer from 1 to 525600. Defaults to `180`.                                                                                              |
+| `workers.rate_limit_hold_minutes`     | Integer from 0 to 525600. Defaults to `30`. Zero disables ATS holds.                                                                      |
+| `workers.awaiting_code_retry_minutes` | Integer from 1 to 525600. Defaults to `30`.                                                                                               |
+| `workers.max_pages`                   | Positive integer. Restart Chrome when its page count exceeds this. Defaults to `45`.                                                      |
+| `email.enabled`                       | Required boolean. The template sets it to `false`.                                                                                        |
+| `email.provider`                      | Required provider name when enabled, such as `gmail`. May be `null` when disabled, as in the template.                                    |
+
+Ranking recognizes `role_family`, `geography`, `work_mode`, `stack`, `domain`,
+`favorite`, and `freshness`. Role families prefer exact title or synonym
+matches, then whole phrases, using configuration order for ties.
+`freshness` falls to zero over 30 UTC days. See the
+[scoring contract](CONTRACTS.md#m3-prescreen-and-rank). A cap of zero blocks
+claims under that cap. An omitted `workers` object gets all worker defaults.
+
+## Canonical CV (`cv.yaml` in the template)
+
+| Field                             | Value                                                                                    |
+| --------------------------------- | ---------------------------------------------------------------------------------------- |
+| `headline`                        | Optional default headline.                                                               |
+| `summary`                         | Optional summary.                                                                        |
+| `sections[].heading`              | Section heading. Include at least one section.                                           |
+| `sections[].entries[].id`         | Unique entry ID. Include at least one entry per section.                                 |
+| `sections[].entries[].title`      | Entry title.                                                                             |
+| `sections[].entries[].detail`     | Optional detail.                                                                         |
+| `sections[].entries[].dates`      | Optional date or date range as text.                                                     |
+| `sections[].entries[].highlights` | List of achievements or details. Defaults to `[]`.                                       |
+| `variants.<name>.headline`        | Optional override of the default headline. Defaults to the CV's headline when available. |
+| `variants.<name>.include`         | At least one existing entry ID, each used at most once.                                  |
+
+Entry IDs and variant names use lowercase letters and digits separated by
+single hyphens and are at most 48 characters. The `variants` map defaults to
+`{}`. The name `default` is reserved for the built-in full CV. Variants keep
+the source order of sections and entries. Run `jaf cv build` for all variants
+or `jaf cv build --variant engineering` for a configured variant.

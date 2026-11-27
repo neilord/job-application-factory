@@ -1,11 +1,59 @@
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { z } from "zod";
 import {
+  answersSchema,
   loadConfig,
   preferencesSchema,
   prepareWorkspace,
+  profileSchema,
 } from "../src/config/index.js";
+import { cvSchema } from "../src/cv/schema.js";
 import { temporaryWorkspace } from "./workspace.js";
+
+function fieldPaths(
+  schema: z.core.JSONSchema.JSONSchema | boolean,
+  prefix = "",
+): string[] {
+  if (typeof schema === "boolean") return [prefix];
+  if (schema.properties)
+    return Object.entries(schema.properties).flatMap(([name, field]) =>
+      fieldPaths(field, prefix ? `${prefix}.${name}` : name),
+    );
+  if (schema.oneOf?.some((variant) => variant.properties))
+    return schema.oneOf.flatMap((variant) => fieldPaths(variant, prefix));
+  if (
+    typeof schema.items === "object" &&
+    !Array.isArray(schema.items) &&
+    schema.items.properties
+  )
+    return fieldPaths(schema.items, `${prefix}[]`);
+  if (
+    schema.additionalProperties &&
+    typeof schema.additionalProperties === "object"
+  )
+    return fieldPaths(schema.additionalProperties, `${prefix}.<>`);
+  return [prefix];
+}
+
+it("documents every field in the workspace and CV schemas", () => {
+  const markdown = readFileSync(
+    new URL("../docs/configuration.md", import.meta.url),
+    "utf8",
+  );
+  const documented = [...markdown.matchAll(/^\| `([^`]+)`\s+\|/gm)].map(
+    ([, field]) => field?.replace(/<[^>]+>/g, "<>"),
+  );
+  const expected = [
+    profileSchema,
+    answersSchema,
+    preferencesSchema,
+    cvSchema,
+  ].flatMap((schema) => fieldPaths(z.toJSONSchema(schema)));
+  expect([...new Set(documented)].sort()).toEqual(
+    [...new Set(expected)].sort(),
+  );
+});
 
 describe("configuration", () => {
   let temp: ReturnType<typeof temporaryWorkspace>;
