@@ -11,7 +11,8 @@
     "dist",
     "templates",
     "migrations",
-    "data"
+    "data",
+    "skill"
   ],
   "engines": {
     "node": ">=24"

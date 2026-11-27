@@ -66,6 +66,13 @@ function unwrapJob(row: JobRow): Job {
   return { ...row, score_breakdown: JSON.parse(row.score_breakdown) };
 }
 
+function withoutFragment(value: string | null): string | undefined {
+  const url = value === null ? null : URL.parse(value);
+  if (!url) return undefined;
+  url.hash = "";
+  return url.href;
+}
+
 const managed = "EXISTS (SELECT 1 FROM screens WHERE job_id = jobs.id)";
 const readyJobs = `
   SELECT j.* FROM jobs j
@@ -606,7 +613,7 @@ export class Store {
     });
   }
 
-  markClick(attemptId: number): Attempt {
+  markClick(attemptId: number, formUrl?: string): Attempt {
     return transaction(this.db, () => {
       const { company_norm: _, ...attempt } =
         this.requireActiveAttempt(attemptId);
@@ -617,6 +624,21 @@ export class Store {
         );
       }
       this.requireRunning();
+      if (formUrl !== undefined) {
+        const current = withoutFragment(formUrl);
+        const job = this.getJob(attempt.job_id);
+        if (
+          !current ||
+          !job ||
+          ![job.url, job.apply_url].some(
+            (candidate) => withoutFragment(candidate) === current,
+          )
+        )
+          throw new JafError(
+            "CONFLICT",
+            "The tab URL must match the claimed posting or application URL.",
+          );
+      }
       const now = new Date().toISOString();
       this.db
         .prepare("UPDATE attempts SET click_marker_at = ? WHERE id = ?")

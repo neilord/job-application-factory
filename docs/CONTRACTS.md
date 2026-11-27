@@ -17,6 +17,7 @@ interface WorkspacePaths {
   cv: string; // cv/
   logs: string; // logs/
   screenshots: string; // screenshots/
+  browser: string; // chrome/
 }
 
 function resolveWorkspace(root?: string): WorkspacePaths;
@@ -176,7 +177,7 @@ class Store {
   getAnswers(attemptId: number): Answer[];
 
   claimNext(options: ClaimOptions): Claim | null;
-  markClick(attemptId: number): Attempt;
+  markClick(attemptId: number, formUrl?: string): Attempt;
   record(attemptId: number, input: RecordInput): Promise<Attempt>;
   skip(attemptId: number, input: SkipInput): Attempt;
   reclaimStale(maxAgeMinutes: number): ReclaimResult;
@@ -248,7 +249,9 @@ interface StatsRow {
   creation, job transition, reservation, and audit event commit together.
   An empty eligible queue returns `null`.
 - `markClick` requires an active attempt and an absent STOP marker. It persists
-  the pre-click timestamp once. A second call returns `CONFLICT`. After a
+  the pre-click timestamp once. If a form URL is provided, it checks the
+  current posting and application URLs within the same transaction. A second
+  call returns `CONFLICT`. After a
   marked attempt is interrupted, inspect the application before taking any
   further action. `setStopped` serializes writes to STOP with claim and mark
   transactions. An already marked action can finish and outcomes can still be
@@ -371,7 +374,7 @@ Within either match type, configuration order breaks ties. On an empty queue, al
 `next` result fields are null and exit code is zero. `record` reads a JSON
 array of `AnswerInput` and returns the finalized `attempt`. Use `[]` when
 no questions were answered. `doctor` reports `node`, `config`, `database`,
-`codex`, `claude`, and `chrome` checks. Missing programs are warnings.
+`codex`, `claude`, `chrome`, and `browser` checks. Missing programs are warnings.
 
 Errors in JSON mode are written to stdout with this shape. The optional
 `details` is a JSON value. Without `--json`, errors are written to stderr.
@@ -395,6 +398,7 @@ Errors in JSON mode are written to stdout with this shape. The optional
 | 4         | `STOPPED`                                  | STOP prevented the claim or click marker                             |
 | 5         | `DOCTOR_FAILED`                            | Required health checks failed. `details.checks` contains the results |
 | 6         | `DISCOVERY`                                | A public feed or scout operation failed                              |
+| 7         | `BROWSER`                                  | Chrome or a form operation failed                                    |
 
 Store business errors are instances of `JafError` from `src/errors.ts`.
 Underlying SQLite and filesystem operations may throw native errors. The CLI
@@ -510,3 +514,31 @@ scored job.
 checks as the next claim, including caps, active or submitted duplicates,
 and STOP. It orders jobs by score descending, first-seen time ascending,
 then job ID. Previewing creates no claims or cap reservations.
+
+## M4 dedicated browser and application forms
+
+`browser start` launches Chrome in `<workspace>/chrome` and minimizes the
+window when supported. `--headless` is available for local fixture tests.
+Chrome assigns an ephemeral loopback port. The CLI verifies the browser's
+DevTools identity against the workspace profile before connecting.
+`browser status` reports the current profile and endpoint when running.
+`browser stop` closes the dedicated profile. Start and stop are repeatable.
+`browser open <url>` opens an HTTP(S) URL and returns `targetId`.
+`browser tabs` returns tab IDs, URLs, and titles.
+After building, run `node test/smoke/browser.mjs` and
+`node test/smoke/forms.mjs` with Chrome installed to test against local fixtures.
+
+All `form` subcommands require a tab ID and its exact current HTTP(S) URL.
+They run against the main document. See the
+[form helper guide](../skill/references/forms.md) for the edit format and
+supported controls. Each selector must identify one element.
+
+`form submit <attempt>` requires an active unmarked attempt and a tab URL
+that matches its stored posting or application URL, ignoring the fragment.
+It checks the native submit control and form validity, then persists the
+transactional click marker before invoking the control once. With
+`--fields <edits.json>` it also verifies the reviewed values belong to that form
+and match immediately before marking and clicking. Concurrent
+calls contend on the same marker. If Chrome errors after marking, preserve
+the marker and inspect the application for confirmation before recording
+the outcome.

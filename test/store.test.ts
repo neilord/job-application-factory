@@ -189,6 +189,32 @@ describe("Store", () => {
     );
   });
 
+  it("checks the current posting URL in the click-marker transaction", () => {
+    const input = seed("submission");
+    input.job.apply_url = "https://example.com/apply/old";
+    const { job } = store.addJob(input);
+    const { attempt_id } = claim();
+    const updated = "https://example.com/apply/new?source=board";
+    inspect((db) =>
+      db
+        .prepare("UPDATE jobs SET apply_url = ? WHERE id = ?")
+        .run(updated, job.id),
+    );
+
+    for (const url of [
+      input.job.apply_url,
+      updated.replace("?source=board", ""),
+    ]) {
+      expect(() => store.markClick(attempt_id, url)).toThrow(
+        expect.objectContaining({ code: "CONFLICT" }),
+      );
+      expect(store.getAttempt(attempt_id)?.click_marker_at).toBeNull();
+    }
+    expect(
+      store.markClick(attempt_id, `${updated}#apply`).click_marker_at,
+    ).toBeTruthy();
+  });
+
   it("records ordered typed answers, the CV hash, and evidence exactly once", async () => {
     store.addJob(seed("one"));
     const { attempt_id } = claim();

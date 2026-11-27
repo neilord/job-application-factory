@@ -9,6 +9,7 @@ export const exitCodes = {
   STOPPED: 4,
   DOCTOR_FAILED: 5,
   DISCOVERY: 6,
+  BROWSER: 7,
 } as const;
 
 export type ErrorCode = keyof typeof exitCodes;

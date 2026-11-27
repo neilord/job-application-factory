@@ -35,6 +35,17 @@ Run `node dist/cli/index.js scout --count 10` to find boards that match
 available to claim. The [CLI and Store contracts](docs/CONTRACTS.md) describe
 the gates, ranking signals, and how to claim jobs and record applications.
 
+## Apply with the dedicated browser
+
+Run `jaf browser start` to launch Chrome with its own profile in the workspace.
+Use `jaf browser status` to check it and `jaf browser stop` to close it.
+From a checkout, substitute `node dist/cli/index.js` for `jaf`.
+
+The [application skill](skill/SKILL.md) guides an agent through one claimed
+application, from checking the posting to recording the result. The
+[form helper guide](skill/references/forms.md) covers inspection, entry,
+attachments, and marking an attempt before the final click.
+
 ## Is this allowed?
 
 Apply as yourself and answer truthfully. Respect each job board's terms and

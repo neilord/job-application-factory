@@ -12,6 +12,7 @@ export interface WorkspacePaths {
   cv: string;
   logs: string;
   screenshots: string;
+  browser: string;
 }
 
 export function resolveWorkspace(
@@ -28,6 +29,7 @@ export function resolveWorkspace(
     cv: join(root, "cv"),
     logs: join(root, "logs"),
     screenshots: join(root, "screenshots"),
+    browser: join(root, "chrome"),
   };
 }
 

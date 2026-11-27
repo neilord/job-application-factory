@@ -1,6 +1,7 @@
 # job-application-factory: project plan (v0.1)
 
-M0–M3 are implemented locally. M4 adds the application skill, dedicated browser, and form helpers.
+M0–M3 are implemented locally. The M4 application skill, dedicated browser,
+and form helpers are implemented. The five-application pilot is pending.
 
 ---
 
@@ -154,18 +155,18 @@ jaf stop | resume             # kill switch
 skill/
   SKILL.md            the apply loop; generic rules only
   references/
-    ats-ashby.md  ats-greenhouse.md  ats-lever.md  ats-workable.md  ats-recruitee.md
+    ats.md            ATS-specific application surfaces
+    forms.md          live controls, attachments, and the click marker
     writing.md        recruiter-quality answers and anti-template rules
     eligibility.md    how to decide the skip reasons
     email.md          security codes, verification links, email-only drafts
     safety.md         hard rules, with the reason for each
-  scripts/
-    form_helper.py  form_bridge.js
 ```
 
 **How the brief splits up:**
 - Generic workflow and writing rules → `SKILL.md` and `writing.md`.
-- ATS quirks → the ATS reference files.
+- ATS quirks → `ats.md`.
+- Live form handling → `forms.md` and the `jaf form` commands in `src/browser/`.
 - Personal facts and the dated "owner answers" → the user's YAML files.
 - Favorites and recode lanes → config and the `AWAITING_CODE` retry flow.
 - Batch-specific phrase bans → dropped.
@@ -242,7 +243,7 @@ Implementation by Codex Sol, one milestone per PR. The README and docs polish go
 | Risk | Mitigation |
 |---|---|
 | Double submission after a crash | Click marker plus `SUBMIT_UNCERTAIN`; never auto-retry after a click |
-| ATS form changes | Per-ATS references plus helper fixtures; `jaf doctor --forms` smoke test |
+| ATS form changes | ATS references and the local application-form smoke test |
 | Rate limits and bot detection (Workable 429, reCAPTCHA) | Per-ATS holds in the supervisor; headed browser; no CAPTCHA solving |
 | Personal data leaking into the public repo | Fresh history, fictional fixtures, gitleaks plus denylist in CI |
 | Agent CLI usage limits | Backoff file per agent; configurable worker count |

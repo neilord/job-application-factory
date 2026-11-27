@@ -1,0 +1,134 @@
+import { z } from "zod";
+import {
+  attachFile,
+  fillForm,
+  inspectForm,
+  submitForm,
+} from "../../browser/forms.js";
+import { JafError } from "../../errors.js";
+import { httpUrl } from "../../store/types.js";
+import { validate } from "../../validation.js";
+import {
+  attemptId,
+  type CommandDefinition,
+  parseOptions,
+  readJson,
+  required,
+} from "../command.js";
+
+const editFile = z
+  .array(
+    z.strictObject({
+      selector: z.string().trim().min(1),
+      value: z.union([z.string(), z.boolean(), z.array(z.string())]),
+    }),
+  )
+  .min(1)
+  .refine(
+    (edits) =>
+      new Set(edits.map(({ selector }) => selector)).size === edits.length,
+    {
+      message: "Each CSS selector may appear only once.",
+    },
+  );
+
+const target = { tab: { type: "string" }, url: { type: "string" } } as const;
+const selector = { selector: { type: "string" } } as const;
+const fields = { fields: { type: "string" } } as const;
+
+function readEdits(path: string) {
+  return validate(editFile, readJson(path), "form edits");
+}
+
+function formTarget(values: {
+  tab?: string | undefined;
+  url?: string | undefined;
+}) {
+  const tab = required(values.tab, "tab");
+  const url = new URL(
+    validate(httpUrl, required(values.url, "url"), "tab URL"),
+  );
+  if (url.username || url.password)
+    throw new JafError("INVALID_INPUT", "The tab URL must omit credentials.");
+  return [tab, url.href] as const;
+}
+
+export const command: CommandDefinition = {
+  summary: "Inspect and fill application forms in the dedicated Chrome.",
+  usage:
+    "jaf form inspect | fill/check --fields <json-file> | attach --selector <css> --file <path> | submit <attempt> --selector <css> [--fields <json-file>] (all require --tab <id> --url <url>) [--json]",
+  async run([subcommand, ...args], { workspace, withStore }) {
+    if (subcommand === "inspect") {
+      const { values } = parseOptions(args, target);
+      return inspectForm(workspace, ...formTarget(values));
+    }
+    if (subcommand === "fill" || subcommand === "check") {
+      const { values } = parseOptions(args, { ...target, ...fields });
+      const edits = readEdits(required(values.fields, "fields"));
+      return fillForm(
+        workspace,
+        ...formTarget(values),
+        edits,
+        subcommand === "fill",
+      );
+    }
+    if (subcommand === "attach") {
+      const { values } = parseOptions(args, {
+        ...target,
+        ...selector,
+        file: { type: "string" },
+      });
+      return attachFile(
+        workspace,
+        ...formTarget(values),
+        required(values.selector, "selector"),
+        required(values.file, "file"),
+      );
+    }
+    if (subcommand === "submit") {
+      const {
+        values,
+        positionals: [id],
+      } = parseOptions(args, { ...target, ...selector, ...fields }, 1);
+      const number = attemptId(id);
+      const [tab, url] = formTarget(values);
+      const control = required(values.selector, "selector");
+      const edits = values.fields === undefined ? [] : readEdits(values.fields);
+      return withStore(async (store) => {
+        const conflict = () =>
+          new JafError(
+            "CONFLICT",
+            "Application attempt was released or already marked for submission.",
+          );
+        const attempt = store.getAttempt(number);
+        if (!attempt)
+          throw new JafError("NOT_FOUND", "Application attempt not found.");
+        if (attempt.released_at || attempt.click_marker_at) throw conflict();
+        let marked = false;
+        try {
+          return await submitForm(workspace, tab, url, control, edits, () => {
+            const markedAttempt = store.markClick(number, url);
+            marked = true;
+            return markedAttempt;
+          });
+        } catch (error) {
+          if (
+            !marked &&
+            error instanceof JafError &&
+            error.code === "BROWSER"
+          ) {
+            // A concurrent submit can navigate the tab during preflight.
+            const current = store.getAttempt(number);
+            if (current?.released_at || current?.click_marker_at)
+              throw conflict();
+          }
+          throw error;
+        }
+      });
+    }
+    throw new JafError(
+      "USAGE",
+      "Expected form inspect, fill, check, attach, or submit.",
+    );
+  },
+};

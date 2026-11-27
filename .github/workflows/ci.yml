@@ -26,6 +26,10 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+      - name: Smoke test dedicated Chrome
+        run: node test/smoke/browser.mjs
+      - name: Smoke test application forms
+        run: node test/smoke/forms.mjs
 
   gitleaks:
     runs-on: ubuntu-latest
