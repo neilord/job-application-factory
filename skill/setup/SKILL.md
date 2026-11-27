@@ -1,4 +1,5 @@
 ---
+
 name: jaf-setup
 description: Set up and operate Job Application Factory for a user. Use when the user asks to be set up, to continue setup, or to run jaf day to day. Driven by `jaf setup status`.
 ---

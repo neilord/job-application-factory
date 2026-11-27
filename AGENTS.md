@@ -61,18 +61,23 @@ tool.
 
 ## Where things live
 
-| Path | Contents |
-| --- | --- |
-| `src/` | CLI source: `cli/`, `config/`, `registry/`, `scout/`, `discovery/`, `prescreen/`, `rank/`, `store/`, `browser/`, `agents/`, `workers/`, `cv/`, `export/` |
-| `skill/SKILL.md` | Application skill for workers; the supervisor passes this path |
-| `skill/references/` | Eligibility, safety, forms, email, writing, and ATS notes |
-| `skill/setup/SKILL.md` | Operator setup and day-to-day playbook |
-| `templates/` | Fictional YAML copied by `jaf init` |
-| `migrations/` | SQLite schema migrations |
-| `data/` | Example board pack |
-| `docs/` | [Operating manual](docs/operating.md), [configuration](docs/configuration.md), [workers](docs/workers.md), [how it works](docs/how-it-works.md), [application skill](docs/skill.md), [adding an ATS](docs/adding-an-ats.md), [contracts](docs/CONTRACTS.md) |
-| `test/` | Vitest suites, `smoke/` browser checks, `e2e/` agent harness |
-| `~/.jaf` or `JAF_HOME` | The user's private workspace (never in the repository) |
+- `src/`: CLI source (`cli/`, `config/`, `registry/`, `scout/`, `discovery/`,
+  `prescreen/`, `rank/`, `store/`, `browser/`, `agents/`, `workers/`, `cv/`,
+  `export/`).
+- `skill/SKILL.md`: application skill for workers. The supervisor passes this
+  path, so keep it in place.
+- `skill/references/`: eligibility, safety, forms, email, writing, and ATS
+  notes.
+- `skill/setup/SKILL.md`: operator setup and day-to-day playbook.
+- `templates/`: fictional YAML copied by `jaf init`.
+- `migrations/`: SQLite schema migrations. `data/`: example board pack.
+- `docs/`: [operating manual](docs/operating.md),
+  [configuration](docs/configuration.md), [workers](docs/workers.md),
+  [how it works](docs/how-it-works.md), [application skill](docs/skill.md),
+  [adding an ATS](docs/adding-an-ats.md), [contracts](docs/CONTRACTS.md).
+- `test/`: Vitest suites, `smoke/` browser checks, `e2e/` agent harness.
+- `~/.jaf` or `JAF_HOME`: the user's private workspace, never in the
+  repository.
 
 ## Contributing
 
