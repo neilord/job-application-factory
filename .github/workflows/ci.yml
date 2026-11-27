@@ -26,6 +26,9 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+      - name: Probe Chrome startup on Windows
+        if: runner.os == 'Windows'
+        run: node test/smoke/chrome-start-diagnostic.mjs
       - name: Smoke test dedicated Chrome
         run: node test/smoke/browser.mjs
       - name: Smoke test application forms
