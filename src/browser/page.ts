@@ -4,7 +4,12 @@ import type { WorkspacePaths } from "../config/workspace.js";
 import { JafError } from "../errors.js";
 import type { Cdp } from "./cdp.js";
 import { withBrowser } from "./index.js";
-import { requireBrowserActive, requireWebUrl, workerPages } from "./tabs.js";
+import {
+  requireBrowserActive,
+  requireWebUrl,
+  webUrl,
+  workerPages,
+} from "./tabs.js";
 
 export async function workerPage(
   cdp: Cdp,
@@ -22,7 +27,8 @@ export async function workerPage(
       "BROWSER",
       "No matching tab owned by this worker. Run jaf browser tabs.",
     );
-  requireWebUrl(page.url);
+  if (!webUrl(page.url))
+    throw new JafError("BROWSER", "The tab does not currently have a web URL.");
   return page;
 }
 
