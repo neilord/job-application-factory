@@ -44,7 +44,10 @@ const replaceCv = `
 let attempt;
 
 function attemptState() {
-  const db = new DatabaseSync(join(workspace, "jaf.db"), { readOnly: true });
+  const db = new DatabaseSync(join(workspace, "jaf.db"), {
+    readOnly: true,
+    timeout: 5_000,
+  });
   try {
     return db
       .prepare(
@@ -679,7 +682,10 @@ try {
   assert.equal(await readFile(finalStagedCv, "utf8"), cvContent);
   assert.match(warnings?.[0] ?? "", /changed/i);
 
-  const db = new DatabaseSync(join(workspace, "jaf.db"), { readOnly: true });
+  const db = new DatabaseSync(join(workspace, "jaf.db"), {
+    readOnly: true,
+    timeout: 5_000,
+  });
   try {
     const recordedAnswers = db
       .prepare(
