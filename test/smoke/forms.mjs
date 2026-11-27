@@ -612,6 +612,10 @@ try {
   await waitForTab(targetId, confirmation);
   const confirmedTab = await run(["browser", "text", ...tab]);
   assert.equal(confirmedTab.text, confirmation);
+  // Start the capture with the confirmation tab in the background.
+  await withBrowser(paths, (cdp) =>
+    cdp.send("Target.activateTarget", { targetId: otherId }),
+  );
   const screenshot = join(workspace, "screenshots", "confirmation.png");
   const captured = await run([
     "browser",

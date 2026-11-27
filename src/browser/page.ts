@@ -197,6 +197,9 @@ export function screenshotPage(
       new JafError("BROWSER", "The tab changed during screenshot capture.");
     if (frameUrl(before) !== url) throw changed();
     requireBrowserActive(workspace);
+    // Chrome can stall screenshot capture while the target tab is in the background.
+    await send("Page.bringToFront");
+    requireBrowserActive(workspace);
     const { data } = await send<{ data: string }>("Page.captureScreenshot", {
       format: "png",
     });
