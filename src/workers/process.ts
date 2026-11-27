@@ -82,6 +82,17 @@ function runningSupervisor(
   if (state && isCurrent(state, processIdentity(state.pid))) return state;
 }
 
+// Stopping only writes a marker the supervisor reads, so signal it whenever
+// the registered process could still be ours, including an unverified PID.
+function possiblyRunningSupervisor(
+  workspace: WorkspacePaths,
+): SupervisorState | undefined {
+  const state = readState(workspace);
+  if (!state) return;
+  const live = processIdentity(state.pid);
+  if (live === unknownIdentity || isCurrent(state, live)) return state;
+}
+
 function writeState(workspace: WorkspacePaths, state: SupervisorState) {
   const path = pidFile(workspace);
   const temp = `${path}.${state.session}.tmp`;
@@ -106,7 +117,12 @@ function withSupervisorLock<T>(workspace: WorkspacePaths, work: () => T): T {
 export function supervisorStatus(workspace: WorkspacePaths) {
   const state = runningSupervisor(workspace);
   const stopped = workspaceStopped(workspace);
-  if (!state) return { running: false, stopped };
+  if (!state) {
+    const unverified = possiblyRunningSupervisor(workspace);
+    return unverified
+      ? { running: false, stopped, unverified_pid: unverified.pid }
+      : { running: false, stopped };
+  }
   const until = backoffUntil(workspace, state.agent);
   return {
     running: true,
@@ -122,15 +138,15 @@ export function supervisorStatus(workspace: WorkspacePaths) {
 }
 
 export async function requestSupervisorStop(workspace: WorkspacePaths) {
-  if (!runningSupervisor(workspace)) return { running: false };
+  if (!possiblyRunningSupervisor(workspace)) return { running: false };
   const session = withSupervisorLock(workspace, () => {
-    const state = runningSupervisor(workspace);
+    const state = possiblyRunningSupervisor(workspace);
     if (!state) return;
     writeFileSync(stopFile(workspace), state.session, { mode: 0o600 });
     return state.session;
   });
   const deadline = Date.now() + 30_000;
-  while (session && runningSupervisor(workspace)?.session === session) {
+  while (session && possiblyRunningSupervisor(workspace)?.session === session) {
     if (Date.now() >= deadline) return { running: true, stopping: true };
     await setTimeout(100);
   }

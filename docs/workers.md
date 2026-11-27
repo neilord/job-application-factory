@@ -34,7 +34,10 @@ A marked attempt left active becomes `SUBMIT_UNCERTAIN`. Use `jaf resume`
 to clear STOP, then `jaf workers start` to launch again.
 
 `jaf workers status` shows the active workers, permission mode, and any
-usage backoff. Worker logs contain lifecycle messages by default
+usage backoff. If `jaf` cannot verify that the registered supervisor process
+is its own (for example, a slow process lookup on Windows), status reports
+`running: false` with `unverified_pid`, and `jaf workers stop` still signals it
+to stop. Worker logs contain lifecycle messages by default
 (`workers.log_transcripts: false`). Set
 `workers.log_transcripts: true` to include agent output. Recognizable
 verification codes and links are redacted, and transcripts may still contain

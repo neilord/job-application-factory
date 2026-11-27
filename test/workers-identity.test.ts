@@ -1,6 +1,6 @@
 import type { ExecFileSyncOptionsWithStringEncoding } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { temporaryWorkspace } from "./workspace.js";
@@ -31,6 +31,7 @@ vi.mock("node:child_process", async (importOriginal) => ({
 
 let identity: typeof import("../src/workers/identity.js");
 let supervisorStatus: typeof import("../src/workers/process.js").supervisorStatus;
+let requestSupervisorStop: typeof import("../src/workers/process.js").requestSupervisorStop;
 
 beforeAll(async () => {
   // The identity module selects the platform at import time.
@@ -41,7 +42,9 @@ beforeAll(async () => {
   } finally {
     if (platform) Object.defineProperty(process, "platform", platform);
   }
-  ({ supervisorStatus } = await import("../src/workers/process.js"));
+  ({ supervisorStatus, requestSupervisorStop } = await import(
+    "../src/workers/process.js"
+  ));
 });
 
 afterEach(() => powershell.mockReset());
@@ -119,6 +122,43 @@ it("keeps timed-out lookups unknown without reporting a reused PID as running", 
         expect.stringContaining(`if ($identity -ceq '${recorded}'`),
       ]),
     );
+  } finally {
+    cleanup();
+  }
+});
+
+it("signals stop to a supervisor whose identity cannot be verified", async () => {
+  const { workspace, cleanup } = temporaryWorkspace();
+  const recorded = "638700000000000000";
+  const marker = join(workspace.logs, "workers.stop");
+  try {
+    (await import("../src/store/index.js")).Store.open(workspace, {
+      create: true,
+    }).close();
+    mkdirSync(workspace.logs, { recursive: true });
+    writeFileSync(
+      join(workspace.logs, "workers.pid"),
+      JSON.stringify({
+        pid: process.pid,
+        identity: recorded,
+        session: "s1",
+        workers: [],
+      }),
+    );
+    // Lookups time out until the supervisor reads the stop marker and exits.
+    powershell.mockImplementation(() => {
+      if (existsSync(marker)) return "638700000000000001";
+      throw Object.assign(new Error("timed out"), { code: "ETIMEDOUT" });
+    });
+    expect(supervisorStatus(workspace)).toEqual({
+      running: false,
+      stopped: false,
+      unverified_pid: process.pid,
+    });
+    await expect(requestSupervisorStop(workspace)).resolves.toEqual({
+      running: false,
+    });
+    expect(readFileSync(marker, "utf8")).toBe("s1");
   } finally {
     cleanup();
   }
