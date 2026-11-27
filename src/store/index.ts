@@ -27,6 +27,8 @@ import {
   type AddJobInput,
   type Answer,
   type AnswerInput,
+  type ApplicationHistoryRow,
+  type ApplicationSelector,
   type Attempt,
   addJobSchema,
   type Board,
@@ -512,6 +514,39 @@ export class Store {
     return rows.map((row) => ({ ...row, answer: JSON.parse(row.answer) }));
   }
 
+  applicationHistory(selector: ApplicationSelector): ApplicationHistoryRow[] {
+    const [companyKey, parameter] =
+      "attemptId" in selector
+        ? [
+            "(SELECT j.company_norm FROM jobs j JOIN attempts a ON a.job_id = j.id WHERE a.id = ?)",
+            selector.attemptId,
+          ]
+        : "jobId" in selector
+          ? ["(SELECT company_norm FROM jobs WHERE id = ?)", selector.jobId]
+          : ["?", normalizeCompany(selector.company)];
+    const rows = this.db
+      .prepare(`
+      SELECT a.id AS attempt_id, j.id AS job_id, b.company, j.company_norm,
+        j.title, j.url, j.location,
+        COALESCE(a.status, CASE WHEN a.released_at IS NULL THEN 'claimed' ELSE 'reclaimed' END) AS status,
+        a.reason, a.submitted_at, a.confirmation_text, a.confirmation_url,
+        a.cv_variant, a.cv_path, a.cv_attachment_path, a.cv_sha256,
+        s.description, s.fetched_at AS snapshot_fetched_at,
+        (SELECT json_group_array(json_object(
+          'question', q.question, 'answer', json(q.answer), 'field_type', q.field_type
+        ) ORDER BY q.ord) FROM answers q WHERE q.attempt_id = a.id) AS answers
+      FROM attempts a JOIN jobs j ON j.id = a.job_id
+      JOIN boards b ON b.id = j.board_id
+      LEFT JOIN job_snapshots s ON s.id = a.snapshot_id
+      WHERE j.company_norm = ${companyKey}
+      ORDER BY a.id
+    `)
+      .all(parameter) as unknown as (Omit<ApplicationHistoryRow, "answers"> & {
+      answers: string;
+    })[];
+    return rows.map((row) => ({ ...row, answers: JSON.parse(row.answers) }));
+  }
+
   screenJobs(evaluate: (job: Job, description: string) => ScreenFinding[]) {
     return transaction(this.db, () => {
       const now = Date.now();
@@ -970,9 +1005,11 @@ export class Store {
 
   stats(by?: StatsGroup): StatsRow[] {
     const groups = {
+      status: "COALESCE(a.status, 'claimed')",
       ats: "j.ats",
       day: "substr(COALESCE(a.submitted_at, a.released_at, a.claimed_at), 1, 10)",
       reason: "a.reason",
+      company: "j.company_norm",
     } as const;
     const key = by === undefined ? "NULL" : groups[by];
     return this.db
@@ -983,6 +1020,30 @@ export class Store {
       GROUP BY key, a.status ORDER BY key, status
     `)
       .all() as unknown as StatsRow[];
+  }
+
+  statsReport(by?: StatsGroup) {
+    return transaction(
+      this.db,
+      () => {
+        const reasons = this.stats("reason");
+        const summary = {
+          submitted: 0,
+          uncertain: 0,
+          skipped_by_reason: {} as Record<string, number>,
+          blocked: 0,
+        };
+        for (const { key, status, count } of reasons) {
+          if (status === "SUBMITTED") summary.submitted += count;
+          if (status === "SUBMIT_UNCERTAIN") summary.uncertain += count;
+          if (status === "SKIPPED")
+            summary.skipped_by_reason[key ?? "UNKNOWN"] = count;
+          if (status === "BLOCKED") summary.blocked += count;
+        }
+        return { rows: by === "reason" ? reasons : this.stats(by), summary };
+      },
+      "DEFERRED",
+    );
   }
 
   private complete(attemptId: number, data: Completion): Attempt {

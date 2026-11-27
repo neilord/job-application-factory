@@ -24,8 +24,12 @@ function migrationFiles(): string[] {
   return files;
 }
 
-export function transaction<T>(db: DatabaseSync, work: () => T): T {
-  db.exec("BEGIN IMMEDIATE");
+export function transaction<T>(
+  db: DatabaseSync,
+  work: () => T,
+  mode: "IMMEDIATE" | "DEFERRED" = "IMMEDIATE",
+): T {
+  db.exec(`BEGIN ${mode}`);
   try {
     const result = work();
     db.exec("COMMIT");

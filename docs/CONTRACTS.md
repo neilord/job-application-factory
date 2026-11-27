@@ -198,6 +198,7 @@ class Store {
   requeueAwaitingCode(delayMinutes: number): number[];
   setStopped(stopped: boolean): void;
   stats(by?: StatsGroup): StatsRow[];
+  statsReport(by?: StatsGroup): { rows: StatsRow[]; summary: StatsSummary };
 }
 
 interface ClaimOptions {
@@ -236,11 +237,17 @@ interface ReclaimResult {
   requeued: number[];
   uncertain: number[];
 }
-type StatsGroup = "ats" | "day" | "reason";
+type StatsGroup = "status" | "ats" | "day" | "reason" | "company";
 interface StatsRow {
   key: string | null;
   status: OutcomeStatus | "claimed";
   count: number;
+}
+interface StatsSummary {
+  submitted: number;
+  uncertain: number;
+  skipped_by_reason: Record<string, number>;
+  blocked: number;
 }
 ```
 
@@ -316,7 +323,9 @@ interface StatsRow {
   include `ats`.
 - Stats return observed counts by status and optional key. UTC day is the
   submission, release, or claim date, in that order. Reason grouping uses
-  `null` for rows without a reason. Reclaimed unmarked attempts are omitted.
+  `null` for rows without a reason. Company grouping uses the normalized
+  company name. Reclaimed unmarked attempts are omitted. `statsReport`
+  reads the grouped counts and workspace-wide summary under one snapshot.
 
 ### Developer seeding
 
@@ -672,3 +681,39 @@ tail of `logs/workers.log` or `logs/worker-<name>.log`. `workers stop` requests
 shutdown of the current supervisor. The workspace-wide `jaf stop` also
 shuts down the supervisor and blocks starts until `jaf resume`. Use
 `workers start` to launch a new supervisor after shutdown.
+
+## M8 interview prep and stats
+
+```sh
+jaf export <attempt-id|job-id|company> [--out <dir>] [--json]
+jaf stats [--by status|ats|day|reason|company] [--json]
+```
+
+A bare numeric export selector tries the attempt ID first and then the job ID
+if that attempt does not exist. Use `attempt:<id>` or `job:<id>` to specify the
+ID type and `company:<name>` for an explicitly named company. Company names
+match the same normalized key used by caps. Job and company exports cover the
+matching finalized and active attempts. An explicitly selected reclaimed
+attempt can also be exported.
+
+A single pack defaults to `<workspace>/exports/<company>/<role-slug>/`.
+A role slug already used in the company's history gains an attempt ID suffix.
+With `--out`, a single pack goes directly in the supplied directory. Company
+exports put each pack in a role directory and link them from `index.md`. A
+job with multiple attempts also uses separate role directories. The command
+returns `packs`, `index` (a path or null), and `warnings`. Each pack contains
+its attempt ID, job ID, directory, Markdown path, and a verified CV path and
+SHA-256 when available.
+
+The description comes from the snapshot pinned to the claim. The CV copy
+uses the staged attachment when recorded. Records for manual uploads can
+use their recorded source file. A missing file or failed hash match generates
+a warning and the pack has no new CV copy. The pack includes confirmation
+text with verification data redacted and omits confirmation URLs and
+screenshots. Claims are drawn from stored answers and matched to the current
+profile and standing answers when available. Related attempts compare
+matching questions and common topics such as start date and compensation.
+
+Stats always return the workspace-wide summary, plus rows grouped by
+the selected dimension and outcome. Active attempts have status `claimed`.
+With no `--by` option, row keys are null and rows give counts by outcome.

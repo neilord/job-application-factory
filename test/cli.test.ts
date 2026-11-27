@@ -7,7 +7,7 @@ import {
 } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -24,7 +24,7 @@ import {
 } from "vitest";
 import { fetchBoard } from "../src/discovery/adapters.js";
 import { boardUrl } from "../src/registry/schema.js";
-import { Store } from "../src/store/index.js";
+import { type JsonValue, Store } from "../src/store/index.js";
 import { fakeAgents } from "./fake-agent.js";
 import { seed, temporaryWorkspace } from "./workspace.js";
 
@@ -239,12 +239,310 @@ describe("compiled jaf CLI", () => {
       ok: true,
       by: "ats",
       rows: [{ key: "ashby", status: "SUBMITTED", count: 1 }],
+      summary: {
+        submitted: 1,
+        uncertain: 0,
+        skipped_by_reason: {},
+        blocked: 0,
+      },
     });
     expect(run(["next", "--claim", "--worker", "cli-worker"])).toMatchObject({
       ok: true,
       attempt_id: null,
     });
   }, 20_000);
+
+  it("exports the pinned application, verified staged CV, and company history", async () => {
+    run(["init"]);
+    writeFileSync(
+      temp.workspace.answers,
+      `answers:
+  - match: ["catalog project"]
+    type: text
+    answer: Alex Example built a prototype for a community library catalog. It served two teams and cut lookup time by 25%.
+    source: profile.experience_claims
+    grounding: A fictional catalog project.
+`,
+    );
+    const source = join(temp.workspace.cv, "source.pdf");
+    const staged = join(temp.workspace.cv, "staged.pdf");
+    const original = Buffer.from("%PDF-1.7\nFictional CV for Alex Example\n");
+    const sha256 = createHash("sha256").update(original).digest("hex");
+    writeFileSync(source, original);
+    writeFileSync(staged, original);
+    const store = Store.open(temp.workspace);
+    let first: number;
+    let second: number;
+    let jobId: number;
+    let otherJobId: number;
+    let submittedAt: string | null;
+    try {
+      const caps = { per_company: 3 };
+      const claim = () => {
+        const result = store.claimNext({ worker: "fixture", caps });
+        if (!result) throw new Error("No fixture claim.");
+        return result.attempt_id;
+      };
+      const unused = seed("unused", { company: "Fictional Elsewhere" });
+      unused.job.status = "new";
+      store.addJob(unused);
+      const posting = seed("first", { title: "Catalog Engineer" });
+      posting.job.url += "?gh_jid=12345&verificationToken=posting-marker";
+      posting.job.location = "Example City";
+      const { job } = store.addJob(posting);
+      jobId = job.id;
+      first = claim();
+      await store.attachCv(
+        job.url,
+        source,
+        async () => ({
+          attachment: { path: staged, sha256 },
+        }),
+        first,
+      );
+      store.markClick(first);
+      const answer = (question: string, answer: JsonValue) => ({
+        question,
+        answer,
+        field_type: "text",
+      });
+      submittedAt = (
+        await store.record(first, {
+          status: "SUBMITTED",
+          evidence:
+            "Application received. Security code: 627149\nUse code **792163**.\n419 673 is your login code.\nhttps://example.com/a/evidence-marker",
+          confirmation_url: "https://example.com/a/confirmation-marker",
+          cv_variant: "engineering",
+          answers: [
+            answer(
+              "Describe your catalog project.",
+              "Alex Example built a prototype for a community library catalog. It served two teams and cut lookup time by 25%.",
+            ),
+            answer("When can you start?", "2027-01-15"),
+            answer("What are your salary expectations?", 82000),
+            answer("Enter the code sent to your email", 873594),
+            answer("Extra fields", {
+              certification: "Yes",
+              emailSecurityCode: "nested-marker",
+              verificationToken: "token-marker",
+            }),
+            answer(
+              "Application notes",
+              "Keep the receipt. https://example.com/%76erify/url-marker",
+            ),
+          ],
+        })
+      ).submitted_at;
+
+      const board = store.getBoard(posting.board.ats, posting.board.slug);
+      if (!board) throw new Error("Missing fixture board.");
+      store.refreshBoard(
+        board,
+        [
+          {
+            ats_job_id: posting.job.ats_job_id,
+            title: job.title,
+            url: job.url,
+            apply_url: null,
+            location: job.location,
+            work_mode: null,
+            posted_at: null,
+            description: "A later description that was not used for the claim.",
+          },
+        ],
+        "fictional refresh",
+      );
+      expect(store.getLatestSnapshot(jobId)?.description).toContain(
+        "later description",
+      );
+
+      otherJobId = store.addJob(
+        seed("second", {
+          ats: "lever",
+          company: "Example Company LLC",
+          title: "Catalog Engineer!",
+        }),
+      ).job.id;
+      second = claim();
+      await store.record(second, {
+        status: "BLOCKED",
+        evidence: "Requires manual intervention.",
+        cv_variant: "general",
+        answers: [
+          answer("Preferred start date", "2027-02-01"),
+          answer("Desired compensation", 87000),
+        ],
+      });
+    } finally {
+      store.close();
+    }
+    writeFileSync(source, "%PDF-1.7\nEdited later\n");
+
+    const result = run(["export", String(first)]);
+    expect(result).toMatchObject({
+      index: null,
+      warnings: [],
+      packs: [{ attempt_id: first, job_id: jobId, cv: { sha256 } }],
+    });
+    const [pack] = result.packs;
+    expect(pack.directory).toBe(
+      join(
+        temp.workspace.root,
+        "exports",
+        "example-company",
+        "catalog-engineer",
+      ),
+    );
+    expect(readFileSync(pack.cv.path)).toEqual(original);
+    const markdown = readFileSync(pack.markdown, "utf8");
+    for (const expected of [
+      "Catalog Engineer at Example Company",
+      "https://example.com/jobs/first?gh_jid=12345",
+      "Example City",
+      submittedAt,
+      "Application received.",
+      "Verified staged CV",
+      "Build a library catalog.",
+      "Portfolio project notes.",
+      "A fictional catalog project.",
+      "It served two teams and cut lookup time by 25%",
+      "BLOCKED · CV general",
+      "start date: this attempt — 2027-01-15",
+      "salary expectations: this attempt — 82000",
+      "87000",
+      "### 6. Application notes",
+      "redacted verification data",
+    ])
+      expect(markdown).toContain(expected);
+    expect(markdown).not.toMatch(
+      /later description|627149|792163|419 673|873594|(?:posting|evidence|confirmation|nested|token|url)-marker/,
+    );
+    expect(markdown.indexOf("### 2. When can you start?")).toBeLessThan(
+      markdown.indexOf("### 3. What are your salary expectations?"),
+    );
+
+    expect(run(["export", String(jobId)]).packs[0].attempt_id).toBe(second);
+    expect(run(["export", `job:${jobId}`]).packs[0].attempt_id).toBe(first);
+    expect(run(["export", String(otherJobId)]).packs[0].attempt_id).toBe(
+      second,
+    );
+    expect(run(["export", "Fictional Elsewhere"], 3).error.code).toBe(
+      "NOT_FOUND",
+    );
+
+    const company = run([
+      "export",
+      "example company, inc.",
+      "--out",
+      "company-prep",
+    ]);
+    expect(
+      company.packs.map((app: { attempt_id: number }) => app.attempt_id),
+    ).toEqual([first, second]);
+    expect(
+      readdirSync(join(temp.workspace.root, "company-prep")).sort(),
+    ).toEqual([
+      "catalog-engineer",
+      `catalog-engineer--attempt-${second}`,
+      "index.md",
+    ]);
+    expect(readFileSync(company.index, "utf8")).toContain(
+      `(catalog-engineer--attempt-${second}/interview-prep.md)`,
+    );
+
+    writeFileSync(source, original);
+    writeFileSync(staged, "%PDF-1.7\nWrong staged bytes\n");
+    const mismatch = run(["export", `attempt:${first}`, "--out", "mismatch"]);
+    expect(mismatch.warnings[0]).toContain("SHA-256 does not match");
+    expect(mismatch.packs[0].cv).toBeNull();
+    expect(readdirSync(join(temp.workspace.root, "mismatch"))).toEqual([
+      "interview-prep.md",
+    ]);
+    expect(readFileSync(mismatch.packs[0].markdown, "utf8")).toContain(
+      mismatch.warnings[0].split(". ").slice(1).join(". "),
+    );
+  });
+
+  it("reports outcome summaries and all requested stats groupings", async () => {
+    run(["init"]);
+    const store = Store.open(temp.workspace);
+    const caps = { per_company: 10 };
+    const day = "2026-01-10";
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(`${day}T12:00Z`));
+    try {
+      for (const [index, status] of [
+        "SUBMITTED",
+        "SUBMIT_UNCERTAIN",
+        "BLOCKED",
+        "FIT",
+        "FIT",
+        "LANGUAGE",
+      ].entries()) {
+        const ats = index % 2 === 0 ? "ashby" : "lever";
+        const company =
+          index % 2 === 0 ? "Example Company LLC" : "Example Company, Inc.";
+        store.addJob(
+          seed(`count-${index}`, {
+            ats,
+            company,
+            title: `Fictional role ${index}`,
+          }),
+        );
+        const claim = store.claimNext({ worker: "fixture", caps });
+        if (!claim) throw new Error("No fixture claim.");
+        if (status === "FIT" || status === "LANGUAGE")
+          store.skip(claim.attempt_id, {
+            reason: status,
+            note: "Fictional skip",
+          });
+        else if (
+          status === "SUBMITTED" ||
+          status === "SUBMIT_UNCERTAIN" ||
+          status === "BLOCKED"
+        )
+          await store.record(claim.attempt_id, {
+            status,
+            answers: [],
+            evidence: "Fictional outcome",
+          });
+      }
+      store.addJob(seed("reclaim", { title: "Reclaimed role" }));
+      store.claimNext({ worker: "fixture", caps });
+      vi.setSystemTime(new Date(`${day}T13:01Z`));
+      expect(store.reclaimStale(60).requeued).toHaveLength(1);
+      store.claimNext({ worker: "fixture", caps });
+    } finally {
+      vi.useRealTimers();
+      store.close();
+    }
+    const summary = {
+      submitted: 1,
+      uncertain: 1,
+      skipped_by_reason: { FIT: 2, LANGUAGE: 1 },
+      blocked: 1,
+    };
+    for (const [group, key, status, count] of [
+      ["status", "SKIPPED", "SKIPPED", 3],
+      ["ats", "lever", "SUBMIT_UNCERTAIN", 1],
+      ["day", day, "claimed", 1],
+      ["reason", "FIT", "SKIPPED", 2],
+      ["company", "example company", "SKIPPED", 3],
+    ] as const) {
+      expect(run(["stats", "--by", group])).toMatchObject({
+        by: group,
+        summary,
+        rows: expect.arrayContaining([{ key, status, count }]),
+      });
+    }
+    expect(run(["stats"])).toMatchObject({
+      by: null,
+      summary,
+      rows: expect.arrayContaining([
+        { key: null, status: "claimed", count: 1 },
+      ]),
+    });
+  });
 
   it("preserves previous CVs across revisions and validates variant selections", () => {
     run(["init"]);

@@ -4,8 +4,9 @@ import { validate } from "../../validation.js";
 import { type CommandDefinition, parseOptions } from "../command.js";
 
 export const command: CommandDefinition = {
-  summary: "Count attempts overall or by ATS, day, or skip reason.",
-  usage: "jaf stats [--by ats|day|reason] [--json]",
+  summary:
+    "Summarize outcomes and group by status, ATS, day, reason, or company.",
+  usage: "jaf stats [--by status|ats|day|reason|company] [--json]",
   async run(args, { withStore }) {
     const { values } = parseOptions(args, { by: { type: "string" } });
     const by = validate(
@@ -13,7 +14,7 @@ export const command: CommandDefinition = {
       values.by,
       "stats grouping",
     );
-    const rows = await withStore((store) => store.stats(by));
-    return { by: by ?? null, rows };
+    const report = await withStore((store) => store.statsReport(by));
+    return { by: by ?? null, ...report };
   },
 };

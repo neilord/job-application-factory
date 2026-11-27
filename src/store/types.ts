@@ -192,12 +192,45 @@ export interface ReclaimResult {
   uncertain: number[];
 }
 
-export const statsGroups = ["ats", "day", "reason"] as const;
+export const statsGroups = [
+  "status",
+  "ats",
+  "day",
+  "reason",
+  "company",
+] as const;
 export type StatsGroup = (typeof statsGroups)[number];
 export interface StatsRow {
   key: string | null;
   status: OutcomeStatus | "claimed";
   count: number;
+}
+
+export type ApplicationSelector =
+  | { attemptId: number }
+  | { jobId: number }
+  | { company: string };
+
+export interface ApplicationHistoryRow {
+  attempt_id: number;
+  job_id: number;
+  company: string;
+  company_norm: string;
+  title: string;
+  url: string;
+  location: string | null;
+  status: OutcomeStatus | "claimed" | "reclaimed";
+  reason: SkipReason | null;
+  submitted_at: string | null;
+  confirmation_text: string | null;
+  confirmation_url: string | null;
+  cv_variant: string | null;
+  cv_path: string | null;
+  cv_attachment_path: string | null;
+  cv_sha256: string | null;
+  description: string | null;
+  snapshot_fetched_at: string | null;
+  answers: AnswerInput[];
 }
 
 export interface Board {
