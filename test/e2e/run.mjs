@@ -38,7 +38,6 @@ const {
     out: { type: "string" },
     headless: { type: "boolean" },
     "timeout-seconds": { type: "string", default: "720" },
-    transcripts: { type: "boolean" },
   },
 });
 assert.ok(["both", "codex", "claude"].includes(selection));
@@ -108,7 +107,6 @@ async function prepare(workspace, run, agent, origin) {
     preferences.workers.agent = agent;
     preferences.workers.count = 2;
     preferences.workers.poll_seconds = 2;
-    preferences.workers.log_transcripts = Boolean(values.transcripts);
   });
   const authorization = `# Alex Example's authorization for this test
 

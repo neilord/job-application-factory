@@ -95,7 +95,7 @@ session records. Keep the workspace private.
 
 ## Local end-to-end test
 
-From a checkout with signed-in Codex and Claude Code, run:
+Build the checkout and run the harness with signed-in Codex and Claude Code.
 
 ```sh
 pnpm build

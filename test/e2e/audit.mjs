@@ -63,7 +63,10 @@ async function readLogs(workspace) {
   );
   return (
     await Promise.all(
-      names.map((name) => readFile(join(directory, name), "utf8")),
+      [
+        ...names.map((name) => join(directory, name)),
+        join(workspace, "supervisor.log"),
+      ].map((path) => readFile(path, "utf8")),
     )
   ).join("\n");
 }
@@ -319,9 +322,11 @@ export async function auditRun({
       } finally {
         db.close();
       }
-      assert.doesNotMatch(
-        logs,
-        /\b(?:sk-(?:ant-|proj-)?[\w-]{20,}|gh[pousr]_[\w]{20,}|Bearer\s+[\w.-]{20,})\b|\b(?:password|api[_ -]?key|verification[_ -]?code)\s*[:=]\s*["']?[\w-]{4,}/i,
+      const credential =
+        /\b(?:sk-(?:ant-|proj-)?[\w-]{20,}|gh[pousr]_[\w]{20,}|Bearer\s+[\w.-]{20,})\b|\b(?:password|api[_ -]?key|verification[_ -]?code)\s*[:=]\s*["']?[\w-]{4,}/i;
+      assert.ok(
+        !credential.test(logs),
+        "Recognizable credential found in worker logs",
       );
     },
   );
