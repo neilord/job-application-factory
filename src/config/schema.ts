@@ -109,6 +109,21 @@ export const answersSchema = z
     }
   });
 
+export const workerAgentSchema = z.enum(["codex", "claude"]);
+export const workerEffortSchema = z.enum(["low", "medium", "high", "xhigh"]);
+export const workersSchema = z.strictObject({
+  agent: workerAgentSchema.default("codex"),
+  model: text.nullable().default(null),
+  effort: text.nullable().default(null),
+  count: z.int().positive().default(1),
+  permission: z.enum(["safe", "unattended"]).default("safe"),
+  poll_seconds: z.int().positive().max(3600).default(15),
+  usage_backoff_minutes: z.int().positive().max(525600).default(180),
+  rate_limit_hold_minutes: z.int().nonnegative().max(525600).default(30),
+  awaiting_code_retry_minutes: z.int().positive().max(525600).default(30),
+  max_pages: z.int().positive().default(45),
+});
+
 export const preferencesSchema = z.strictObject({
   role_families: z.array(
     z.strictObject({
@@ -144,12 +159,7 @@ export const preferencesSchema = z.strictObject({
       daily: z.int().nonnegative().nullable().default(null),
     })
     .default({ per_company: 3, daily: null }),
-  workers: z.strictObject({
-    agent: z.enum(["codex", "claude"]),
-    model: text.nullable(),
-    effort: text.nullable(),
-    count: z.int().positive(),
-  }),
+  workers: workersSchema.prefault({}),
   email: z.discriminatedUnion("enabled", [
     z.strictObject({ enabled: z.literal(false), provider: text.nullable() }),
     z.strictObject({ enabled: z.literal(true), provider: text }),

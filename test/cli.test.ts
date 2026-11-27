@@ -13,10 +13,19 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { fetchBoard } from "../src/discovery/adapters.js";
 import { boardUrl } from "../src/registry/schema.js";
 import { Store } from "../src/store/index.js";
+import { fakeAgents } from "./fake-agent.js";
 import { seed, temporaryWorkspace } from "./workspace.js";
 
 const project = fileURLToPath(new URL("../", import.meta.url));
@@ -66,6 +75,74 @@ describe("compiled jaf CLI", () => {
     expect(result.status, result.stderr).toBe(code);
     return JSON.parse(result.stdout);
   }
+
+  it("starts one detached supervisor, reports workers and logs, and stops cleanly", async () => {
+    run(["init"]);
+    const fake = fakeAgents(temp.workspace.root);
+    const entry = fileURLToPath(
+      new URL("./fixtures/workers-cli.mjs", import.meta.url),
+    );
+    const env = { ...temp.env, ...fake.env, JAF_TEST_AGENT_MODE: "hold" };
+    function workers(args: string[], code = 0) {
+      const result = spawnSync(
+        process.execPath,
+        [entry, "--json", "workers", ...args],
+        {
+          cwd: temp.workspace.root,
+          env,
+          encoding: "utf8",
+          timeout: 10_000,
+        },
+      );
+      expect(result.error).toBeUndefined();
+      expect(result.status, result.stderr).toBe(code);
+      return JSON.parse(result.stdout);
+    }
+
+    const started = workers([
+      "start",
+      "-n",
+      "2",
+      "--agent",
+      "claude",
+      "--model",
+      "example model",
+    ]);
+    try {
+      expect(started).toMatchObject({ running: true, pid: expect.any(Number) });
+      expect(workers(["start"], 3)).toMatchObject({
+        error: { code: "CONFLICT" },
+      });
+      expect(workers(["status"])).toMatchObject({
+        running: true,
+        pid: started.pid,
+        agent: "claude",
+        count: 2,
+        workers: [
+          { name: "w1", pid: expect.any(Number) },
+          { name: "w2", pid: expect.any(Number) },
+        ],
+      });
+      expect(workers(["logs"]).output).toContain("Started w2");
+      await vi.waitFor(() =>
+        expect(workers(["logs", "--worker", "w1"]).output).toContain(
+          "example model",
+        ),
+      );
+      expect(workers(["logs", "--worker", "../other"], 2)).toMatchObject({
+        error: { code: "USAGE" },
+      });
+    } finally {
+      expect(workers(["stop"])).toMatchObject({ running: false });
+    }
+    expect(workers(["status"])).toMatchObject({
+      running: false,
+      stopped: false,
+    });
+    expect(existsSync(join(temp.workspace.logs, "workers.pid"))).toBe(false);
+    run(["stop"]);
+    expect(workers(["start"], 4)).toMatchObject({ error: { code: "STOPPED" } });
+  }, 15_000);
 
   it("initializes, doctors, seeds, claims, marks, records, and reports stats", () => {
     expect(run(["init"])).toMatchObject({
@@ -374,7 +451,7 @@ describe("compiled jaf CLI", () => {
       true,
       true,
     ]);
-    expect(Store.check(temp.workspace)).toEqual({ schema_version: 2 });
+    expect(Store.check(temp.workspace)).toEqual({ schema_version: 3 });
   }, 20_000);
 
   it("allows only one of two independent processes racing to claim a job", async () => {

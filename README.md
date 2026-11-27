@@ -60,6 +60,13 @@ application, from checking the posting to recording the result. The
 [form helper guide](skill/references/forms.md) covers inspection, entry,
 attachments, and marking an attempt before the final click.
 
+## Run application workers
+
+Run `jaf workers start -n 8 --agent codex` to start a background supervisor
+with up to eight workers. Use `jaf workers status`, `jaf workers logs`, and
+`jaf workers stop` to manage it. See the worker contract for configuration,
+browser recovery, and retry behavior. [Worker supervisor](docs/CONTRACTS.md#m6-worker-supervisor)
+
 ## Is this allowed?
 
 Apply as yourself and answer truthfully. Respect each job board's terms and

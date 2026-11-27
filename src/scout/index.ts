@@ -1,8 +1,8 @@
-import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
+import { runAgent } from "../agents/run.js";
 import type { PreferencesConfig } from "../config/index.js";
 import { JafError } from "../errors.js";
 import { atsSchema, boardSchema } from "../registry/schema.js";
@@ -20,44 +20,36 @@ const proposalsSchema = z.strictObject({
   ),
 });
 
-function runAgent(
-  binary: string,
-  args: string[],
+async function runScout(
+  workers: PreferencesConfig["workers"],
   cwd: string,
   prompt: string,
+  extraArgs: string[],
 ): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const child = execFile(
-      binary,
-      args,
-      {
-        cwd,
-        timeout: 20 * 60 * 1000,
-        maxBuffer: 5 * 1024 * 1024,
-        windowsHide: true,
-      },
-      (error, stdout) => {
-        if (error) {
-          const message =
-            error.code === "ENOENT"
-              ? `Could not find ${binary} on PATH.`
-              : `${binary} scout failed. Check CLI authentication, availability, and the configured model and effort.`;
-          reject(
-            new JafError("DISCOVERY", message, {
-              code: error.code,
-              signal: error.signal,
-            }),
-          );
-        } else {
-          resolve(stdout);
-        }
-      },
-    );
-    child.stdin?.on("error", () => {
-      // An early exit is reported by execFile.
-    });
-    child.stdin?.end(prompt);
-  });
+  try {
+    const result = await runAgent({
+      agent: workers.agent,
+      cwd,
+      prompt,
+      ...(workers.model ? { model: workers.model } : {}),
+      extraArgs,
+      signal: AbortSignal.timeout(20 * 60 * 1000),
+    }).done;
+    if (result.usageLimited)
+      throw new JafError(
+        "DISCOVERY",
+        `${workers.agent} reported a usage limit.`,
+      );
+    if (result.exitCode === 0) return result.output;
+  } catch (error) {
+    if (error instanceof JafError) {
+      throw new JafError("DISCOVERY", error.message);
+    }
+  }
+  throw new JafError(
+    "DISCOVERY",
+    `${workers.agent} scout failed. Check CLI authentication, availability, and the configured model and effort.`,
+  );
 }
 
 export async function scoutBoards(
@@ -98,68 +90,55 @@ ${JSON.stringify(target, null, 2)}`;
     const schema = JSON.stringify(
       z.toJSONSchema(proposalsSchema, { target: "draft-7" }),
     );
-    const model = workers.model ? ["--model", workers.model] : [];
     let raw: string;
     if (workers.agent === "codex") {
       const schemaPath = join(cwd, "schema.json");
       const outputPath = join(cwd, "output.json");
       await writeFile(schemaPath, schema);
-      const effort = workers.effort
-        ? ["-c", `model_reasoning_effort=${JSON.stringify(workers.effort)}`]
-        : [];
-      await runAgent(
-        "codex",
-        [
-          "exec",
-          "--ignore-user-config",
-          "--ephemeral",
-          "--skip-git-repo-check",
-          "--sandbox",
-          "read-only",
-          "--disable",
-          "shell_tool",
-          "-c",
-          'web_search="live"',
-          "--output-schema",
-          schemaPath,
-          "--output-last-message",
-          outputPath,
-          ...model,
-          ...effort,
-          "-",
-        ],
-        cwd,
-        prompt,
-      );
+      await runScout(workers, cwd, prompt, [
+        "--ignore-user-config",
+        "--ephemeral",
+        "--sandbox",
+        "read-only",
+        "--disable",
+        "shell_tool",
+        "-c",
+        'web_search="live"',
+        ...(workers.effort
+          ? ["-c", `model_reasoning_effort=${JSON.stringify(workers.effort)}`]
+          : []),
+        "--output-schema",
+        schemaPath,
+        "--output-last-message",
+        outputPath,
+      ]);
       raw = await readFile(outputPath, "utf8").catch(() => "");
     } else {
-      const effort = workers.effort ? ["--effort", workers.effort] : [];
-      const output = await runAgent(
-        "claude",
-        [
-          "--print",
-          "--output-format",
-          "json",
-          "--json-schema",
-          schema,
-          "--tools",
-          "WebSearch,WebFetch",
-          "--allowedTools",
-          "WebSearch,WebFetch",
-          "--setting-sources",
-          "",
-          "--strict-mcp-config",
-          "--no-chrome",
-          "--no-session-persistence",
-          "--permission-mode",
-          "dontAsk",
-          ...model,
-          ...effort,
-        ],
-        cwd,
-        prompt,
-      );
-      const envelope = parseJson(output);
+      const output = await runScout(workers, cwd, prompt, [
+        "--output-format",
+        "json",
+        "--json-schema",
+        schema,
+        "--tools",
+        "WebSearch,WebFetch",
+        "--allowedTools",
+        "WebSearch,WebFetch",
+        "--setting-sources",
+        "",
+        "--strict-mcp-config",
+        "--no-chrome",
+        "--no-session-persistence",
+        "--permission-mode",
+        "dontAsk",
+        ...(workers.effort ? ["--effort", workers.effort] : []),
+      ]);
+      let envelope: unknown;
+      try {
+        envelope = JSON.parse(output);
+      } catch {
+        // Claude emits one JSON line on stdout. The runner appends any stderr.
+        envelope = parseJson(output.trim().split(/\r?\n/, 1)[0] ?? "");
+      }
       raw = JSON.stringify(
         (envelope as { structured_output?: unknown } | null)
           ?.structured_output ?? null,

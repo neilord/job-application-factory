@@ -1,4 +1,5 @@
-import { findChrome, findOnPath } from "../browser/executable.js";
+import { findAgentCli } from "../agents/run.js";
+import { findChrome } from "../browser/executable.js";
 import { browserStatus } from "../browser/index.js";
 import { loadConfig, type WorkspacePaths } from "../config/index.js";
 import { asJafError } from "./command.js";
@@ -9,7 +10,7 @@ interface Check {
   details?: unknown;
 }
 
-function toolCheck(name: string, path: string | undefined): Check {
+function toolCheck(name: string, path: string | null | undefined): Check {
   return path
     ? { status: "ok", message: `${name} found.`, details: { path } }
     : { status: "warning", message: `${name} was not found.` };
@@ -17,8 +18,8 @@ function toolCheck(name: string, path: string | undefined): Check {
 
 export function checkTools(): Record<"codex" | "claude" | "chrome", Check> {
   return {
-    codex: toolCheck("Codex CLI", findOnPath(["codex"])),
-    claude: toolCheck("Claude CLI", findOnPath(["claude"])),
+    codex: toolCheck("Codex CLI", findAgentCli("codex")),
+    claude: toolCheck("Claude CLI", findAgentCli("claude")),
     chrome: toolCheck("Chrome or Chromium", findChrome()),
   };
 }

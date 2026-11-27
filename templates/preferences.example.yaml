@@ -29,6 +29,13 @@ workers:
   model: null
   effort: null
   count: 1
+  # Unattended mode disables the agent's approval and sandbox/permission checks.
+  permission: safe
+  poll_seconds: 15
+  usage_backoff_minutes: 180
+  rate_limit_hold_minutes: 30
+  awaiting_code_retry_minutes: 30
+  max_pages: 45
 email:
   enabled: false
   provider: null

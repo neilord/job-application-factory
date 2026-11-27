@@ -5,6 +5,10 @@ export class Cdp {
 
   private constructor(private readonly socket: WebSocket) {}
 
+  get url(): string {
+    return this.socket.url;
+  }
+
   static async connect(url: string): Promise<Cdp> {
     const socket = new WebSocket(url);
     try {

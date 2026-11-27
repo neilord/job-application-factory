@@ -1,0 +1,58 @@
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+
+const args = process.argv.slice(2);
+const input = [];
+for await (const chunk of process.stdin) input.push(chunk);
+const invocation = {
+  args,
+  prompt: Buffer.concat(input).toString(),
+  cwd: process.cwd(),
+  name: process.env.JAF_WORKER,
+  home: process.env.JAF_HOME,
+  cdp: process.env.JAF_CDP_URL,
+};
+if (process.env.JAF_TEST_AGENT_LOG)
+  appendFileSync(
+    process.env.JAF_TEST_AGENT_LOG,
+    `${JSON.stringify(invocation)}\n`,
+  );
+
+if (process.env.JAF_TEST_AGENT_MODE === "limit") {
+  const [first, second] =
+    args[0] === "exec"
+      ? ["You've hit your us", "age limit. Try again later."]
+      : ["You've hit your ", "limit · resets in 1 hour"];
+  process.stderr.write(first);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  console.error(second);
+  process.exitCode = 1;
+} else if (args.includes("--output-schema") || args.includes("--json-schema")) {
+  const proposal = {
+    boards: [
+      {
+        ats: "ashby",
+        slug: "example",
+        company: "Example",
+        region: null,
+        evidence_url: "https://example.com/careers",
+      },
+    ],
+  };
+  if (args.includes("--output-schema")) {
+    const schema = JSON.parse(
+      readFileSync(args[args.indexOf("--output-schema") + 1], "utf8"),
+    );
+    if (!schema.properties.boards)
+      throw new Error("Missing boards output schema");
+    writeFileSync(
+      args[args.indexOf("--output-last-message") + 1],
+      JSON.stringify(proposal),
+    );
+  } else {
+    console.log(JSON.stringify({ structured_output: proposal }));
+    console.error("Diagnostic from fake Claude");
+  }
+} else {
+  console.log(JSON.stringify(invocation));
+  if (process.env.JAF_TEST_AGENT_MODE === "hold") setInterval(() => {}, 1_000);
+}

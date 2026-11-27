@@ -73,12 +73,26 @@ function withoutFragment(value: string | null): string | undefined {
   return url.href;
 }
 
+function workerCutoff(now: Date, minutes: number): string {
+  const cutoff = new Date(now.getTime() - minutes * 60_000);
+  if (minutes < 0 || !Number.isFinite(cutoff.getTime())) {
+    throw new JafError(
+      "INVALID_INPUT",
+      "Expected a nonnegative duration in minutes within the supported date range.",
+    );
+  }
+  return cutoff.toISOString();
+}
+
 const managed = "EXISTS (SELECT 1 FROM screens WHERE job_id = jobs.id)";
+const rateLimitReason =
+  /(?:\b429\b|\brate[ _-]+limit(?:ed|ing)?\b|\btoo many requests\b)/i;
 const readyJobs = `
   SELECT j.* FROM jobs j
   LEFT JOIN company_caps c ON c.company_norm = j.company_norm
   WHERE j.status = 'ready' AND j.closed_at IS NULL
     AND COALESCE(c.reserved + c.submitted, 0) < ?
+    AND NOT EXISTS (SELECT 1 FROM ats_holds h WHERE h.ats = j.ats AND h.until_at > ?)
     AND NOT EXISTS (
       SELECT 1 FROM jobs other JOIN attempts a ON a.job_id = other.id
       WHERE other.fingerprint = j.fingerprint
@@ -560,7 +574,7 @@ export class Store {
     if (caps.daily != null && this.dailyUsage(now) >= caps.daily) return [];
     return this.db
       .prepare(readyJobs)
-      .all(caps.per_company, limit) as unknown as JobRow[];
+      .all(caps.per_company, now, limit) as unknown as JobRow[];
   }
 
   claimNext({ worker, caps }: ClaimOptions): Claim | null {
@@ -734,6 +748,78 @@ export class Store {
         (marked ? result.uncertain : result.requeued).push(attempt.id);
       }
       return result;
+    });
+  }
+
+  refreshAtsHolds(holdMinutes: number): { ats: string; until_at: string }[] {
+    const now = new Date();
+    const window = holdMinutes * 60_000;
+    const cutoff = workerCutoff(now, holdMinutes);
+    return transaction(this.db, () => {
+      const blocked = this.db
+        .prepare(`
+        SELECT j.ats, a.released_at, a.reason, a.confirmation_text
+        FROM attempts a JOIN jobs j ON j.id = a.job_id
+        WHERE a.status = 'BLOCKED' AND a.released_at > ?
+        ORDER BY a.released_at DESC
+      `)
+        .all(cutoff) as {
+        ats: string;
+        released_at: string;
+        reason: string | null;
+        confirmation_text: string | null;
+      }[];
+      const holds = new Map<string, string>();
+      for (const attempt of blocked) {
+        if (
+          holds.has(attempt.ats) ||
+          (!rateLimitReason.test(attempt.reason ?? "") &&
+            !rateLimitReason.test(attempt.confirmation_text ?? ""))
+        )
+          continue;
+        holds.set(
+          attempt.ats,
+          new Date(Date.parse(attempt.released_at) + window).toISOString(),
+        );
+      }
+      this.db.exec("DELETE FROM ats_holds");
+      const insert = this.db.prepare(
+        "INSERT INTO ats_holds (ats, until_at) VALUES (?, ?)",
+      );
+      return [...holds].map(([ats, until_at]) => {
+        insert.run(ats, until_at);
+        return { ats, until_at };
+      });
+    });
+  }
+
+  requeueAwaitingCode(delayMinutes: number): number[] {
+    const now = new Date();
+    const cutoff = workerCutoff(now, delayMinutes);
+    return transaction(this.db, () => {
+      const attempts = this.db
+        .prepare(`
+        SELECT a.id, a.job_id FROM attempts a JOIN jobs j ON j.id = a.job_id
+        WHERE a.status = 'AWAITING_CODE' AND a.released_at <= ?
+          AND a.click_marker_at IS NULL AND j.status = 'done' AND j.closed_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM attempts newer WHERE newer.job_id = j.id AND newer.id > a.id)
+        ORDER BY a.id
+      `)
+        .all(cutoff) as { id: number; job_id: number }[];
+      const ready = this.db.prepare(
+        "UPDATE jobs SET status = 'ready' WHERE id = ?",
+      );
+      for (const { id, job_id } of attempts) {
+        ready.run(job_id);
+        this.event(
+          now.toISOString(),
+          "supervisor",
+          "attempt.code_retry_queued",
+          id,
+          { job_id },
+        );
+      }
+      return attempts.map(({ id }) => id);
     });
   }
 

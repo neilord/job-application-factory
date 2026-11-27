@@ -1,6 +1,10 @@
 import { writeFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { loadConfig, prepareWorkspace } from "../src/config/index.js";
+import {
+  loadConfig,
+  preferencesSchema,
+  prepareWorkspace,
+} from "../src/config/index.js";
 import { temporaryWorkspace } from "./workspace.js";
 
 describe("configuration", () => {
@@ -25,6 +29,17 @@ describe("configuration", () => {
       decline_answer: "Decline to answer",
     });
     expect(preferences.caps).toEqual({ per_company: 3, daily: null });
+  });
+
+  it("defaults missing or partial worker preferences in older workspaces", () => {
+    const { workers, ...legacy } = loadConfig(temp.workspace).preferences;
+    expect(preferencesSchema.parse(legacy).workers).toEqual(workers);
+    expect(
+      preferencesSchema.parse({
+        ...legacy,
+        workers: { agent: "claude", effort: "max", count: 2 },
+      }).workers,
+    ).toEqual({ ...workers, agent: "claude", effort: "max", count: 2 });
   });
 
   it("reports YAML and schema issues for multiple files together", () => {

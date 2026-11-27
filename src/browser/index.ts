@@ -1,4 +1,5 @@
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
@@ -6,6 +7,8 @@ import type { WorkspacePaths } from "../config/workspace.js";
 import { JafError } from "../errors.js";
 import { Cdp } from "./cdp.js";
 import { findChrome } from "./executable.js";
+
+const launchedBrowsers = new Map<string, ChildProcess>();
 
 export async function browserStatus({ browser: profile }: WorkspacePaths) {
   try {
@@ -88,6 +91,11 @@ export async function startBrowser(
       reject(new JafError("BROWSER", "Could not launch Chrome.")),
     );
   });
+  launchedBrowsers.set(workspace.browser, child);
+  child.once("exit", () => {
+    if (launchedBrowsers.get(workspace.browser) === child)
+      launchedBrowsers.delete(workspace.browser);
+  });
   child.unref();
 
   const deadline = Date.now() + 10_000;
@@ -146,6 +154,29 @@ export async function stopBrowser(workspace: WorkspacePaths) {
     await setTimeout(100);
   }
   throw new JafError("BROWSER", "Chrome did not stop.");
+}
+
+export async function restartBrowser(workspace: WorkspacePaths) {
+  const owned = launchedBrowsers.get(workspace.browser);
+  try {
+    await stopBrowser(workspace);
+  } catch (error) {
+    if (!owned) throw error;
+  }
+  // The CDP endpoint may have failed while this process's Chrome is still alive.
+  if (owned && owned.exitCode === null && owned.signalCode === null) {
+    try {
+      await once(owned, "exit", { signal: AbortSignal.timeout(750) });
+    } catch (error) {
+      if (!(error instanceof Error && error.name === "AbortError")) throw error;
+      const exited = once(owned, "exit", {
+        signal: AbortSignal.timeout(5_000),
+      });
+      owned.kill("SIGKILL");
+      await exited;
+    }
+  }
+  return startBrowser(workspace, false);
 }
 
 export async function listPages(cdp: Cdp) {
