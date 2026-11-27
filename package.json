@@ -1,6 +1,6 @@
 {
   "name": "job-application-factory",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "A local CLI for managing and auditing job applications",
   "license": "MIT",
   "type": "module",

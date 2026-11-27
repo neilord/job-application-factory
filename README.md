@@ -56,6 +56,10 @@ jaf version
 jaf --help
 ```
 
+npm may warn that `job-application-factory` has an install script that is not
+covered by `allowScripts`. That `prepare` script only builds the CLI from the
+checkout.
+
 Keep the checkout available when using this local install. You can also use
 `node dist/cli/index.js` from the checkout in place of `jaf`. If your shell
 cannot find `jaf`, check that npm's global executable directory is on PATH.
@@ -83,9 +87,12 @@ cannot find `jaf`, check that npm's global executable directory is on PATH.
 5. **Scout employers in your field.** Run `jaf scout`. This is a required
    onboarding step. The agent researches employers matching **your** roles,
    geography, and preferences. The CLI registers boards when it can verify
-   the employer against public ATS data. Review the results with
-   `jaf boards list`.
+   the employer against public ATS data. It proposes up to 100 boards by
+   default; use `jaf scout --count 10` for a smaller first run. Review the
+   results with `jaf boards list`.
 6. **Fetch postings.** Run `jaf discover` to refresh the registered boards.
+   `--limit <n>` limits the number of boards fetched, not postings; one board
+   can list hundreds of jobs.
 7. **Screen.** Run `jaf screen` to apply eligibility and preference gates to
    the descriptions.
 8. **Rank.** Run `jaf rank` to score the screened jobs.
