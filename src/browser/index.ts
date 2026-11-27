@@ -15,6 +15,7 @@ export { listPages } from "./tabs.js";
 const launchedBrowsers = new Map<string, ChildProcess>();
 
 const processFile = "jaf-browser-process.json";
+const missingDevToolsPort = "DevToolsActivePort is missing";
 
 function validPid(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
@@ -82,7 +83,7 @@ async function probeDevTools(profile: string, signal?: AbortSignal) {
       return {
         ready: false,
         hasPortFile: false,
-        reason: "DevToolsActivePort is missing",
+        reason: missingDevToolsPort,
       } as const;
     return {
       ready: false,
@@ -179,6 +180,8 @@ function chromeStartupError(cause: string, stderr: string) {
   );
 }
 
+class ChromeStartupStalled extends JafError {}
+
 async function finishStartup(
   workspace: WorkspacePaths,
   status: Extract<Awaited<ReturnType<typeof browserStatus>>, { running: true }>,
@@ -236,6 +239,38 @@ export async function startBrowser(
     throw new JafError("BROWSER", "Could not find Chrome or Chromium.");
   await mkdir(workspace.browser, { recursive: true, mode: 0o700 });
   requireBrowserActive(workspace);
+  const deadline = performance.now() + 18_000;
+  const launch = (retry: boolean) =>
+    launchChrome(workspace, chrome, {
+      headless,
+      noSandbox,
+      deadline,
+      retry,
+    });
+  try {
+    return await launch(false);
+  } catch (error) {
+    if (!(error instanceof ChromeStartupStalled)) throw error;
+    requireBrowserActive(workspace);
+    return launch(true);
+  }
+}
+
+async function launchChrome(
+  workspace: WorkspacePaths,
+  chrome: string,
+  {
+    headless,
+    noSandbox,
+    deadline,
+    retry,
+  }: {
+    headless: boolean;
+    noSandbox: boolean;
+    deadline: number;
+    retry: boolean;
+  },
+) {
   const child = spawn(
     chrome,
     [
@@ -246,6 +281,8 @@ export async function startBrowser(
       "--no-default-browser-check",
       "--enable-logging=stderr",
       ...(headless ? ["--headless", "--disable-background-networking"] : []),
+      // A pre-listener headless stall can occur during graphics initialization.
+      ...(retry ? ["--disable-gpu"] : []),
       ...(noSandbox ? ["--no-sandbox"] : []),
       "about:blank",
     ],
@@ -272,10 +309,27 @@ export async function startBrowser(
   });
   child.unref();
 
-  let stage = "waiting for DevToolsActivePort";
-  const deadline = globalThis.setTimeout(() => {
-    fail(`did not start DevTools for the workspace profile (${stage})`);
-  }, 18_000);
+  let stage = missingDevToolsPort;
+  const timedOut = () => {
+    const attempt = retry ? " after retrying with software rendering" : "";
+    fail(
+      `did not start DevTools for the workspace profile${attempt} (${stage})`,
+    );
+  };
+  const timer = globalThis.setTimeout(
+    timedOut,
+    Math.max(0, deadline - performance.now()),
+  );
+  let stalled = false;
+  const stallTimer =
+    headless && !retry
+      ? globalThis.setTimeout(() => {
+          if (stage === missingDevToolsPort && !startup.signal.aborted) {
+            stalled = true;
+            timedOut();
+          }
+        }, 7_000)
+      : undefined;
   let ready = false;
   try {
     for (;;) {
@@ -314,13 +368,28 @@ export async function startBrowser(
         signal: AbortSignal.timeout(75),
       }).catch(() => {});
     }
-    throw chromeStartupError(
+    const diagnostic = chromeStartupError(
       failure ??
         `did not finish DevTools startup (${(error as Error).message})`,
       stderr,
     );
+    if (stalled && child.pid !== undefined) {
+      // Release Chrome's profile lock before retrying. The child handle
+      // identifies only the process we just launched.
+      if (child.exitCode === null && child.signalCode === null) {
+        const exited = once(child, "exit", {
+          signal: AbortSignal.timeout(750),
+        });
+        child.kill("SIGKILL");
+        await exited.catch(() => {});
+      }
+      if (child.exitCode !== null || child.signalCode !== null)
+        throw new ChromeStartupStalled("BROWSER", diagnostic.message);
+    }
+    throw diagnostic;
   } finally {
-    clearTimeout(deadline);
+    clearTimeout(timer);
+    clearTimeout(stallTimer);
     if (!ready && child.exitCode === null && child.signalCode === null)
       child.kill();
     child.stderr.destroy();

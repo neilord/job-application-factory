@@ -26,14 +26,20 @@ export async function workerPage(
   return page;
 }
 
+type PageSend = <R>(method: string, params?: object) => Promise<R>;
+
+function isHeadless(send: PageSend): Promise<boolean> {
+  return send<{ product: string }>("Browser.getVersion").then(
+    ({ product }) => product.startsWith("HeadlessChrome/"),
+    () => false,
+  );
+}
+
 async function withWorkerPage<T>(
   workspace: WorkspacePaths,
   worker: string,
   tab: string | undefined,
-  run: (
-    send: <R>(method: string, params?: object) => Promise<R>,
-    pageUrl: string,
-  ) => Promise<T>,
+  run: (send: PageSend, pageUrl: string) => Promise<T>,
 ) {
   requireBrowserActive(workspace);
   return withBrowser(workspace, async (cdp) => {
@@ -146,6 +152,9 @@ export function runPageAction(
         "BROWSER",
         "The tab URL changed. Read it again before continuing.",
       );
+    // Headless Chrome can stall opening a popup from a background tab.
+    if (action.kind !== "text" && (await isHeadless(send)))
+      await send("Page.bringToFront");
     const {
       frameTree: { frame },
     } = await send<{ frameTree: { frame: { id: string } } }>(
@@ -205,10 +214,7 @@ export function screenshotPage(
     };
     const screenshot = () =>
       send<{ data: string }>("Page.captureScreenshot", { format: "png" });
-    const headless = await send<{ product: string }>("Browser.getVersion").then(
-      ({ product }) => product.startsWith("HeadlessChrome/"),
-      () => false,
-    );
+    const headless = await isHeadless(send);
     if (headless) await activate();
     let data: string;
     try {

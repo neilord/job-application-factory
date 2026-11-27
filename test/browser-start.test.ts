@@ -7,6 +7,8 @@ vi.mock("../src/browser/executable.js", () => ({
   findChrome: () => process.execPath,
 }));
 
+const scripts = vi.hoisted(() => [] as string[]);
+
 vi.mock("node:child_process", async (importOriginal) => {
   const { spawn: original } =
     await importOriginal<typeof import("node:child_process")>();
@@ -16,7 +18,8 @@ vi.mock("node:child_process", async (importOriginal) => {
         process.execPath,
         [
           "-e",
-          "process.stderr.write('x'.repeat(5000) + '\\nFixture: no usable sandbox\\n'); process.exitCode = 23",
+          scripts.shift() ??
+            "process.stderr.write('x'.repeat(5000) + '\\nFixture: no usable sandbox\\n'); process.exitCode = 23",
           "--",
           ...args,
         ],
@@ -26,7 +29,10 @@ vi.mock("node:child_process", async (importOriginal) => {
   };
 });
 
-afterEach(() => vi.clearAllMocks());
+afterEach(() => {
+  scripts.length = 0;
+  vi.clearAllMocks();
+});
 
 it("reports an early Chrome exit and recent stderr before the startup timeout", async () => {
   const { workspace, cleanup } = temporaryWorkspace();
@@ -53,3 +59,19 @@ it("reports an early Chrome exit and recent stderr before the startup timeout", 
     cleanup();
   }
 }, 10_000);
+
+it("restarts a stalled headless launch with software rendering", async () => {
+  const { workspace, cleanup } = temporaryWorkspace();
+  scripts.push("setInterval(() => {}, 1_000)");
+  try {
+    await expect(startBrowser(workspace, true)).rejects.toMatchObject({
+      code: "BROWSER",
+      message: expect.stringContaining("exited with code 23"),
+    });
+    expect(spawn).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(spawn).mock.calls[0]?.[1]).not.toContain("--disable-gpu");
+    expect(vi.mocked(spawn).mock.calls[1]?.[1]).toContain("--disable-gpu");
+  } finally {
+    cleanup();
+  }
+}, 20_000);

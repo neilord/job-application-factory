@@ -60,8 +60,11 @@ export class Cdp {
     const id = ++this.id;
     const listeners = new AbortController();
     const options = { signal: listeners.signal };
-    const failure = () =>
-      new JafError("BROWSER", `Chrome DevTools did not complete ${method}.`);
+    const failure = (reason: string) =>
+      new JafError(
+        "BROWSER",
+        `Chrome DevTools did not complete ${method}: ${reason}.`,
+      );
     try {
       return await new Promise<T>((resolve, reject) => {
         this.socket.addEventListener(
@@ -71,22 +74,36 @@ export class Cdp {
             const response = JSON.parse(data) as {
               id?: number;
               result?: T;
-              error?: unknown;
+              error?: { message?: string };
             };
             if (response.id !== id) return;
-            if (response.error !== undefined || response.result === undefined)
-              reject(failure());
+            if (response.error !== undefined)
+              reject(failure(response.error.message ?? "protocol error"));
+            else if (response.result === undefined)
+              reject(failure("missing result"));
             else resolve(response.result);
           },
           options,
         );
-        this.socket.addEventListener("close", () => reject(failure()), options);
-        this.socket.addEventListener("error", () => reject(failure()), options);
+        this.socket.addEventListener(
+          "close",
+          () => reject(failure("connection closed")),
+          options,
+        );
+        this.socket.addEventListener(
+          "error",
+          () => reject(failure("connection error")),
+          options,
+        );
         const timeout = AbortSignal.timeout(5_000);
         (signal
           ? AbortSignal.any([signal, timeout])
           : timeout
-        ).addEventListener("abort", () => reject(failure()), options);
+        ).addEventListener(
+          "abort",
+          () => reject(failure("timed out")),
+          options,
+        );
         this.socket.send(JSON.stringify({ id, method, params, sessionId }));
       });
     } finally {
