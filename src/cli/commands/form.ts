@@ -5,9 +5,10 @@ import {
   inspectForm,
   submitForm,
 } from "../../browser/forms.js";
+import { browserWorker, requireBrowserActive } from "../../browser/tabs.js";
 import { assertRealProfile } from "../../config/index.js";
 import { JafError } from "../../errors.js";
-import { httpUrl } from "../../store/types.js";
+import { type Attempt, httpUrl } from "../../store/types.js";
 import { validate } from "../../validation.js";
 import {
   attemptId,
@@ -33,7 +34,11 @@ const editFile = z
     },
   );
 
-const target = { tab: { type: "string" }, url: { type: "string" } } as const;
+const target = {
+  tab: { type: "string" },
+  url: { type: "string" },
+  worker: { type: "string" },
+} as const;
 const selector = { selector: { type: "string" } } as const;
 const fields = { fields: { type: "string" } } as const;
 
@@ -57,11 +62,16 @@ function formTarget(values: {
 export const command: CommandDefinition = {
   summary: "Inspect and fill application forms in the dedicated Chrome.",
   usage:
-    "jaf form inspect | fill/check --fields <json-file> | attach [--attempt <id>] --selector <css> --file <path> | submit <attempt> --selector <css> [--fields <json-file>] (all require --tab <id> --url <url>) [--json]",
+    "jaf form inspect | fill/check --fields <json-file> | attach [--attempt <id>] --selector <css> --file <path> | submit <attempt> --selector <css> [--fields <json-file>] [--claim-token <token> or JAF_CLAIM_TOKEN] (all require --tab <id> --url <url> and --worker <name> or JAF_WORKER) [--json]",
   async run([subcommand, ...args], { workspace, withStore }) {
+    requireBrowserActive(workspace);
     if (subcommand === "inspect") {
       const { values } = parseOptions(args, target);
-      return inspectForm(workspace, ...formTarget(values));
+      return inspectForm(
+        workspace,
+        ...formTarget(values),
+        browserWorker(values.worker),
+      );
     }
     if (subcommand === "fill" || subcommand === "check") {
       const { values } = parseOptions(args, { ...target, ...fields });
@@ -71,6 +81,7 @@ export const command: CommandDefinition = {
         ...formTarget(values),
         edits,
         subcommand === "fill",
+        browserWorker(values.worker),
       );
     }
     if (subcommand === "attach") {
@@ -83,13 +94,14 @@ export const command: CommandDefinition = {
       const [tab, url] = formTarget(values);
       const control = required(values.selector, "selector");
       const file = required(values.file, "file");
+      const worker = browserWorker(values.worker);
       const number =
         values.attempt === undefined ? undefined : attemptId(values.attempt);
       return withStore(async (store) => {
         const { attachment, ...result } = await store.attachCv(
           url,
           file,
-          (source) => attachFile(workspace, tab, url, control, source),
+          (source) => attachFile(workspace, tab, url, control, source, worker),
           number,
         );
         return { ...result, sha256: attachment?.sha256 ?? null };
@@ -99,12 +111,26 @@ export const command: CommandDefinition = {
       const {
         values,
         positionals: [id],
-      } = parseOptions(args, { ...target, ...selector, ...fields }, 1);
+      } = parseOptions(
+        args,
+        {
+          ...target,
+          ...selector,
+          ...fields,
+          "claim-token": { type: "string" },
+        },
+        1,
+      );
       const number = attemptId(id);
       const [tab, url] = formTarget(values);
       const control = required(values.selector, "selector");
       assertRealProfile(workspace);
       const edits = values.fields === undefined ? [] : readEdits(values.fields);
+      const token = required(
+        values["claim-token"] ?? process.env.JAF_CLAIM_TOKEN,
+        "claim-token",
+      );
+      const worker = browserWorker(values.worker);
       return withStore(async (store) => {
         const conflict = () =>
           new JafError(
@@ -114,7 +140,20 @@ export const command: CommandDefinition = {
         const attempt = store.getAttempt(number);
         if (!attempt)
           throw new JafError("NOT_FOUND", "Application attempt not found.");
+        if (attempt.worker !== worker || attempt.claim_token !== token)
+          throw new JafError(
+            "CONFLICT",
+            "The worker or claim token does not match the attempt.",
+          );
         if (attempt.released_at || attempt.click_marker_at) throw conflict();
+        // Pass the owner to the transactional marker. The preflight also checks
+        // ownership before reading from the tab.
+        const markClick: (
+          id: number,
+          formUrl: string,
+          attachment: string | null,
+          owner: { claim_token: string },
+        ) => Attempt = store.markClick.bind(store);
         let marked = false;
         try {
           return await submitForm(
@@ -124,15 +163,17 @@ export const command: CommandDefinition = {
             control,
             edits,
             () => {
-              const markedAttempt = store.markClick(
+              const markedAttempt = markClick(
                 number,
                 url,
                 attempt.cv_attachment_path,
+                { claim_token: token },
               );
               marked = true;
               return markedAttempt;
             },
             attempt.cv_attachment_path,
+            worker,
           );
         } catch (error) {
           if (

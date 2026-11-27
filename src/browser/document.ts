@@ -84,6 +84,46 @@ export function formAction(this: FormReview, url: string, request: Request) {
     return matches.length === 1 ? matches[0] : undefined;
   }
 
+  function submitter(element: Element | undefined): element is Submitter {
+    return (
+      (element instanceof HTMLButtonElement ||
+        element instanceof HTMLInputElement) &&
+      ["submit", "image"].includes(element.type) &&
+      element.form !== null
+    );
+  }
+
+  function stableSelector(element: Submitter): string {
+    const parts: string[] = [];
+    for (
+      let current: Element | null = element;
+      current;
+      current = current.parentElement
+    ) {
+      const id = current.id ? `#${CSS.escape(current.id)}` : "";
+      if (id && select(id) === current) {
+        parts.unshift(id);
+        break;
+      }
+      const tag = current.localName;
+      const name = current.getAttribute("name");
+      const named = name ? `${tag}[name=${CSS.escape(name)}]` : "";
+      if (named && select(named) === current) {
+        parts.unshift(named);
+        break;
+      }
+      const siblings = Array.from(current.parentElement?.children ?? []).filter(
+        (sibling) => sibling.localName === tag,
+      );
+      parts.unshift(
+        siblings.length > 1
+          ? `${tag}:nth-of-type(${siblings.indexOf(current) + 1})`
+          : tag,
+      );
+    }
+    return parts.join(" > ");
+  }
+
   function enabled(element: Element): boolean {
     return (
       !element.matches(":disabled") &&
@@ -140,11 +180,13 @@ export function formAction(this: FormReview, url: string, request: Request) {
     return documentError();
   }
 
-  function submissionState(submitter: Submitter, form: HTMLFormElement) {
+  function submissionState(
+    submitter: Submitter,
+    form: HTMLFormElement,
+    action: string,
+  ) {
     const formAttribute = (name: string) =>
       Element.prototype.getAttribute.call(form, name);
-    const action =
-      submitter.getAttribute("formaction") ?? formAttribute("action");
     // A named control can shadow properties on HTMLFormElement.
     const elements = Object.getOwnPropertyDescriptor(
       HTMLFormElement.prototype,
@@ -154,7 +196,8 @@ export function formAction(this: FormReview, url: string, request: Request) {
       submitter,
       form,
       settings: JSON.stringify([
-        action ? new URL(action, document.baseURI).href : location.href,
+        action,
+        submitter.type,
         submitter.getAttribute("formmethod") ?? formAttribute("method"),
         submitter.getAttribute("formenctype") ?? formAttribute("enctype"),
         submitter.getAttribute("formtarget") ??
@@ -221,6 +264,22 @@ export function formAction(this: FormReview, url: string, request: Request) {
 
   if (request.kind === "inspect") {
     return {
+      submit_controls: Array.from(
+        document.querySelectorAll(
+          "button, input:is([type=submit], [type=image])",
+        ),
+      )
+        .filter(submitter)
+        .filter(visible)
+        .map((control) => ({
+          selector: stableSelector(control),
+          label:
+            control.getAttribute("aria-label") ||
+            (control instanceof HTMLInputElement
+              ? control.getAttribute("alt") || control.value || "Submit"
+              : control.textContent.trim()),
+          disabled: !enabled(control),
+        })),
       fields: Array.from(document.querySelectorAll<Field>(controls))
         .filter(
           (field) =>
@@ -372,11 +431,7 @@ export function formAction(this: FormReview, url: string, request: Request) {
   }
 
   if (
-    !(
-      element instanceof HTMLButtonElement ||
-      element instanceof HTMLInputElement
-    ) ||
-    element.type !== "submit" ||
+    !submitter(element) ||
     !element.form ||
     !visible(element) ||
     !enabled(element)
@@ -399,7 +454,20 @@ export function formAction(this: FormReview, url: string, request: Request) {
     if (mismatches.length)
       return { error: "The form differs from the reviewed edits.", mismatches };
   }
-  const current = submissionState(element, element.form);
+  const action =
+    element.getAttribute("formaction") ??
+    Element.prototype.getAttribute.call(element.form, "action");
+  const destination = URL.parse(action || location.href, document.baseURI);
+  if (
+    !destination ||
+    !["http:", "https:"].includes(destination.protocol) ||
+    destination.username ||
+    destination.password
+  )
+    return {
+      error: "The form destination must use HTTP or HTTPS without credentials.",
+    };
+  const current = submissionState(element, element.form, destination.href);
   if (request.kind === "check-submit") {
     const files = current.controls.flatMap(([, , name, enabled, ...values]) =>
       enabled && name ? values.filter((value) => value instanceof File) : [],

@@ -14,11 +14,24 @@ prohibits AI assistance outright, skip with `AI_POLICY`. Use the candidate’s
 facts and consent, including for optional disclosures.
 
 Every submit requires a successfully written `jaf mark-click` marker.
-`jaf form submit` writes the same marker internally. For a manual-style
-submit, run `jaf mark-click <attempt>` immediately before the single click.
-Stop if the marker command fails. Once marked, record only `SUBMITTED` if
-there is explicit confirmation or `SUBMIT_UNCERTAIN` if the result is
-inconclusive. Never retry `SUBMIT_UNCERTAIN` or click again on a marked attempt.
+`jaf form submit` writes the same marker internally. Pass the current claim's
+`--claim-token <token>` or set `JAF_CLAIM_TOKEN` for `form submit`, `mark-click`,
+`record`, and `skip`. For a manual-style submit, run
+`jaf mark-click <attempt> --claim-token <token>` immediately before the single
+click. Stop if the marker command fails.
+
+Once marked, record one of these outcomes.
+
+- `SUBMITTED` for an explicit receipt for the current application.
+- `ALREADY` when the site explicitly confirms a prior application.
+- `AWAITING_CODE` when a verification challenge requires user action. After
+  the configured delay it becomes `SUBMIT_UNCERTAIN` for user review, with no
+  re-queue.
+- `SUBMIT_UNCERTAIN` when the click result is inconclusive, including a browser
+  helper error after marking and with no definitive confirmation.
+
+Never retry a `SUBMIT_UNCERTAIN` attempt or click again on a marked attempt.
+An unmarked `AWAITING_CODE` can re-queue at most twice, then becomes `NEEDS_USER`.
 
 Keep application data in the workspace. Use email only when opted in as
 described in [email and verification](email.md). Exclude passwords, security

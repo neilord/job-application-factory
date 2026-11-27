@@ -21,3 +21,38 @@ When DevTools is unreachable and process exit cannot be confirmed, the
 command returns a browser error. `jaf browser status` reports
 `state: "unreachable"` for that condition and `state: "stopped"` when
 the tracked process is gone.
+
+## Worker browser commands
+
+Start the workspace browser with `jaf browser start`. Set `JAF_WORKER` to
+an unused name in an interactive shell. The supervisor sets it automatically
+for background workers. Pass `--worker <name>` to use a name explicitly.
+
+```sh
+jaf browser close-tabs --worker "$JAF_WORKER"
+jaf browser open 'https://example.com/jobs/1' --worker "$JAF_WORKER"
+jaf browser tabs --worker "$JAF_WORKER"
+jaf browser text --tab '<tab-id>'
+jaf browser click --tab '<tab-id>' --url '<current-url>' --text 'Apply'
+jaf form inspect --tab '<tab-id>' --url '<current-url>'
+jaf browser screenshot --tab '<tab-id>' --out '<workspace>/screenshots/application.png'
+```
+
+Use `--selector <css>` in place of `--text` for CSS matching. Text matching
+requires a unique visible link or button label. Text output includes the page
+URL, title, and up to 20,000 characters. A screenshot creates a new PNG file.
+Omit `--tab` from browser text, click, or screenshot when you have one tab.
+The tab commands respect STOP and scope access to the named worker's tabs.
+Close your tabs after recording the outcome, except during a pre-click code
+wait. Close them before the next claim.
+
+Use the `submit_controls` selectors returned by `form inspect` with
+`jaf form submit`. Pass `--claim-token <token>` or set `JAF_CLAIM_TOKEN` from
+`jaf next --claim`. An agent with a CDP browser tool can connect via
+`JAF_CDP_URL` and use its own tagged tabs. In an interactive session, find
+the endpoint with `jaf browser status --json`.
+
+On Linux, Chrome startup errors include the exit cause and recent stderr.
+If no display is available, use `jaf browser start --headless`. Chrome keeps
+its sandbox enabled by default. In an isolated container that cannot run the
+Chrome sandbox, `jaf browser start --headless --no-sandbox` explicitly disables it.
