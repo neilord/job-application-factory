@@ -1,10 +1,6 @@
 import { resolve } from "node:path";
 import { findAgentCli } from "../../agents/run.js";
-import {
-  loadPreferences,
-  workerAgentSchema,
-  workerEffortSchema,
-} from "../../config/index.js";
+import * as config from "../../config/index.js";
 import { JafError } from "../../errors.js";
 import {
   readWorkerLog,
@@ -40,7 +36,7 @@ export const command: CommandDefinition = {
         };
         let ready = false;
         try {
-          const settings = loadPreferences(workspace).workers;
+          const { caps, workers: settings } = config.loadPreferences(workspace);
           if (values.count !== undefined) {
             try {
               settings.count = attemptId(values.count);
@@ -52,13 +48,13 @@ export const command: CommandDefinition = {
             }
           }
           if (values.agent !== undefined) {
-            const agent = workerAgentSchema.safeParse(values.agent);
+            const agent = config.workerAgentSchema.safeParse(values.agent);
             if (!agent.success)
               throw new JafError("USAGE", "Expected --agent codex or claude.");
             settings.agent = agent.data;
           }
           if (values.effort !== undefined) {
-            const effort = workerEffortSchema.safeParse(values.effort);
+            const effort = config.workerEffortSchema.safeParse(values.effort);
             if (!effort.success)
               throw new JafError(
                 "USAGE",
@@ -68,21 +64,39 @@ export const command: CommandDefinition = {
           }
           if (values.model !== undefined)
             settings.model = required(values.model, "model");
+          // The profile guard is supplied by the config release branch.
+          if (
+            "assertRealProfile" in config &&
+            typeof config.assertRealProfile === "function"
+          )
+            config.assertRealProfile(workspace);
           if (!findAgentCli(settings.agent))
             throw new JafError(
               "NOT_FOUND",
               `Could not find ${settings.agent} on PATH.`,
             );
           if (values.foreground) {
-            await runSupervisor(workspace, settings, (pid) => {
+            await runSupervisor(workspace, settings, caps, (pid) => {
               ready = true;
+              if (!process.connected && settings.permission === "unattended")
+                process.stderr.write(
+                  "Warning: unattended workers bypass agent approval and sandbox or permission checks.\n",
+                );
               tellParent({ pid });
             });
-            return { running: false, pid: process.pid };
+            return {
+              running: false,
+              pid: process.pid,
+              permission: settings.permission,
+            };
           }
+          if (settings.permission === "unattended")
+            process.stderr.write(
+              "Warning: unattended workers bypass agent approval and sandbox or permission checks.\n",
+            );
           const entry = resolve(process.argv[1] ?? "");
           const { pid } = await startDetached(workspace, entry, args);
-          return { running: true, pid };
+          return { running: true, pid, permission: settings.permission };
         } catch (error) {
           if (!ready && values.foreground) {
             const { code, message } = asJafError(error);

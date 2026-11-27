@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type BoardSpec, boardUrl } from "../src/registry/schema.js";
 import { type Board, type DiscoveredJob, Store } from "../src/store/index.js";
 import { seed, temporaryWorkspace } from "./workspace.js";
@@ -113,11 +113,15 @@ describe("discovery storage", () => {
     expect(store.previewQueue(options.caps, 5).jobs).toEqual([]);
     expect(store.claimNext(options)).toBeNull();
 
-    await store.record(claim.attempt_id, {
-      status: "SUBMITTED",
-      evidence: "Application received",
-      answers: [],
-    });
+    await store.record(
+      claim.attempt_id,
+      {
+        status: "SUBMITTED",
+        evidence: "Application received",
+        answers: [],
+      },
+      { claim_token: claim.claim_token },
+    );
     expect(store.claimNext(options)).toBeNull();
   });
 
@@ -233,7 +237,7 @@ it("migrates a version-one database with a manually seeded job", () => {
         added_by: "test",
       });
       expect(store.refreshBoard(board, [], src).closed).toBe(0);
-      expect(Store.check(temp.workspace)).toEqual({ schema_version: 4 });
+      expect(Store.check(temp.workspace)).toEqual({ schema_version: 5 });
       expect(store.getJob(1)).toMatchObject({
         status: "ready",
         score: 3,
@@ -297,15 +301,22 @@ it("migrates alias fingerprints, cap reservations and submissions from schema th
       expect(store.getAttempt(2)?.claim_fingerprint).toBe(
         '["example","curator"]',
       );
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-01-01T00:02Z"));
       const options = { worker: "w1", caps: { per_company: 2 } };
       expect(store.claimNext(options)).toBeNull();
-      await store.record(2, {
-        status: "BLOCKED",
-        evidence: "Application closed",
-        answers: [],
-      });
+      await store.record(
+        2,
+        {
+          status: "BLOCKED",
+          evidence: "Application closed",
+          answers: [],
+        },
+        { claim_token: "token-2" },
+      );
       expect(store.claimNext(options)?.job.id).toBe(4);
     } finally {
+      vi.useRealTimers();
       store.close();
     }
   } finally {

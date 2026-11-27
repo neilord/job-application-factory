@@ -1,20 +1,40 @@
 import { loadConfig } from "../../config/index.js";
 import { JafError } from "../../errors.js";
 import { roleFamily } from "../../rank/index.js";
+import {
+  defaultVerificationRetries,
+  type WorkerSettings,
+} from "../../workers/settings.js";
 import { type CommandDefinition, parseOptions, required } from "../command.js";
 
 export const command: CommandDefinition = {
   summary: "Claim the highest-scoring eligible job.",
-  usage: "jaf next --claim --worker <name> [--json]",
+  usage:
+    "jaf next --claim [--worker <name>] (or JAF_WORKER) [--json] (returns claim_token for later commands)",
   async run(args, { workspace, withStore }) {
     const { values } = parseOptions(args, {
       claim: { type: "boolean" },
       worker: { type: "string" },
     });
     if (!values.claim) throw new JafError("USAGE", "--claim is required.");
-    const worker = required(values.worker, "worker");
-    const { caps, role_families: families } = loadConfig(workspace).preferences;
-    const claim = await withStore((store) => store.claimNext({ worker, caps }));
+    const worker = required(values.worker ?? process.env.JAF_WORKER, "worker");
+    const {
+      caps,
+      role_families: families,
+      workers,
+    } = loadConfig(workspace).preferences;
+    const settings: WorkerSettings = workers;
+    const claim = await withStore((store) => {
+      store.requeueAwaitingCode(
+        settings.awaiting_code_retry_minutes,
+        settings.awaiting_code_max_retries ?? defaultVerificationRetries,
+      );
+      return store.claimNext({
+        worker,
+        caps,
+        worker_session: process.env.JAF_WORKER_SESSION,
+      });
+    });
     if (!claim)
       return {
         job: null,

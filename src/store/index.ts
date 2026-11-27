@@ -4,13 +4,20 @@ import {
   createReadStream,
   lstatSync,
   openSync,
+  readFileSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from "node:fs";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { WorkspacePaths } from "../config/workspace.js";
 import { JafError } from "../errors.js";
+import {
+  confirmationEvidence,
+  scrubAnswer,
+  scrubText,
+} from "../export/privacy.js";
 import {
   boardFromRow,
   type RegistryBoard,
@@ -35,6 +42,7 @@ import {
   type Claim,
   type ClaimCaps,
   type ClaimOptions,
+  type ClaimOwner,
   type DiscoveredJob,
   type Job,
   type JobRanking,
@@ -58,6 +66,8 @@ type JobRow = Omit<Job, "score_breakdown"> & { score_breakdown: string };
 type AttemptState = Attempt & {
   needs_rescreen: number;
   cv_attachment_pending: number;
+  worker_session: string | null;
+  ats_rate_limited: number;
 };
 
 type ActiveAttempt = AttemptState & { company_norm: string };
@@ -78,11 +88,14 @@ interface Completion {
   confirmation_url?: string | undefined;
   screenshot_path?: string | undefined;
   expected_attachment?: string | null;
+  rate_limit_hold_minutes?: number;
 }
 
 function publicAttempt({
   needs_rescreen: _rescreen,
   cv_attachment_pending: _pending,
+  worker_session: _session,
+  ats_rate_limited: _rate_limited,
   ...attempt
 }: AttemptState): Attempt {
   return attempt;
@@ -122,19 +135,27 @@ const rateLimitReason =
   /(?:\b429\b|\brate[ _-]+limit(?:ed|ing)?\b|\btoo many requests\b)/i;
 const protectsDuplicate = `(
   a.released_at IS NULL OR a.click_marker_at IS NOT NULL
-  OR a.status IN ('SUBMITTED', 'SUBMIT_UNCERTAIN')
+  OR a.status IN ('SUBMITTED', 'SUBMIT_UNCERTAIN', 'ALREADY')
 )`;
+const possibleSubmission = `a.released_at IS NOT NULL AND
+  (a.click_marker_at IS NOT NULL OR a.status IN ('SUBMITTED', 'SUBMIT_UNCERTAIN'))`;
+export const staleClaimMinutes = 60;
+
 const postClickOutcomes = new Set<OutcomeStatus>([
   "SUBMITTED",
   "SUBMIT_UNCERTAIN",
   "ALREADY",
   "AWAITING_CODE",
 ]);
-const readyJobs = `
-  SELECT j.* FROM jobs j
-  LEFT JOIN company_caps c ON c.company_norm = j.company_norm
+const companyUsage = `COALESCE(c.reserved + c.submitted, 0) + (
+  SELECT count(*) FROM jobs other JOIN attempts a ON a.job_id = other.id
+  WHERE other.company_norm = j.company_norm AND ${possibleSubmission}
+    AND a.status IS NOT 'SUBMITTED'
+)`;
+const readyJobFilter = `
+  FROM jobs j LEFT JOIN company_caps c ON c.company_norm = j.company_norm
   WHERE j.status = 'ready' AND j.closed_at IS NULL
-    AND COALESCE(c.reserved + c.submitted, 0) < ?
+    AND ${companyUsage} < ?
     AND NOT EXISTS (SELECT 1 FROM ats_holds h WHERE h.ats = j.ats AND h.until_at > ?)
     AND NOT EXISTS (
       SELECT 1 FROM attempts a
@@ -144,9 +165,9 @@ const readyJobs = `
       SELECT 1 FROM jobs other JOIN attempts a ON a.job_id = other.id
       WHERE other.fingerprint = j.fingerprint AND ${protectsDuplicate}
     )
-  ORDER BY j.score DESC, j.first_seen_at ASC, j.id ASC
-  LIMIT ?
 `;
+const queueOrder = "score DESC, first_seen_at, id";
+const readyJobs = `SELECT j.* ${readyJobFilter} ORDER BY ${queueOrder} LIMIT ?`;
 
 export class Store {
   private constructor(
@@ -647,13 +668,50 @@ export class Store {
   }
 
   previewQueue(caps: ClaimCaps, limit: number) {
-    return transaction(this.db, () => {
-      const stopped = this.isStopped();
-      const jobs = stopped
-        ? []
-        : this.eligibleJobs(caps, limit, new Date().toISOString());
-      return { stopped, jobs: jobs.map(unwrapJob) };
-    });
+    return transaction(
+      this.db,
+      () => {
+        const stopped = this.isStopped();
+        const jobs = stopped
+          ? []
+          : this.eligibleJobs(caps, limit, new Date().toISOString());
+        return { stopped, jobs: jobs.map(unwrapJob) };
+      },
+      "DEFERRED",
+    );
+  }
+
+  claimableSlots(caps: ClaimCaps, limit: number): number {
+    return transaction(
+      this.db,
+      () => {
+        if (this.isStopped()) return 0;
+        const now = new Date().toISOString();
+        const slots =
+          caps.daily == null
+            ? limit
+            : Math.min(limit, caps.daily - this.dailyUsage(now));
+        if (slots <= 0) return 0;
+        const row = this.db
+          .prepare(`
+        WITH candidates AS (
+          SELECT j.id, j.score, j.first_seen_at, j.company_norm,
+            ${companyUsage} AS company_used,
+            row_number() OVER (PARTITION BY j.fingerprint ORDER BY ${queueOrder}) AS duplicate_rank
+          ${readyJobFilter}
+        ), company_candidates AS (
+          SELECT *, row_number() OVER (PARTITION BY company_norm ORDER BY ${queueOrder}) AS company_rank
+          FROM candidates WHERE duplicate_rank = 1
+        )
+        SELECT count(*) AS slots FROM (
+          SELECT id FROM company_candidates WHERE company_rank <= ? - company_used LIMIT ?
+        )
+      `)
+          .get(caps.per_company, now, caps.per_company, slots);
+        return Number(row?.slots);
+      },
+      "DEFERRED",
+    );
   }
 
   private eligibleJobs(caps: ClaimCaps, limit: number, now: string): JobRow[] {
@@ -663,7 +721,7 @@ export class Store {
       .all(caps.per_company, now, limit) as unknown as JobRow[];
   }
 
-  claimNext({ worker, caps }: ClaimOptions): Claim | null {
+  claimNext({ worker, caps, worker_session }: ClaimOptions): Claim | null {
     worker = worker.trim();
     if (
       !worker ||
@@ -680,7 +738,10 @@ export class Store {
 
     return transaction(this.db, () => {
       this.requireRunning();
-      const now = new Date().toISOString();
+      this.requireWorkerRunning(worker_session);
+      const time = new Date();
+      this.reclaimStaleWithinTransaction(staleClaimMinutes, time);
+      const now = time.toISOString();
       const [row] = this.eligibleJobs(caps, 1, now);
       if (!row) return null;
 
@@ -688,10 +749,18 @@ export class Store {
       const token = randomUUID();
       const inserted = this.db
         .prepare(`
-        INSERT INTO attempts (job_id, worker, claim_token, claimed_at, snapshot_id, claim_fingerprint)
-        VALUES (?, ?, ?, ?, ?, ?)
+        INSERT INTO attempts (job_id, worker, claim_token, claimed_at, snapshot_id, claim_fingerprint, worker_session)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
       `)
-        .run(row.id, worker, token, now, snapshot?.id ?? null, row.fingerprint);
+        .run(
+          row.id,
+          worker,
+          token,
+          now,
+          snapshot?.id ?? null,
+          row.fingerprint,
+          worker_session ?? null,
+        );
       const attemptId = Number(inserted.lastInsertRowid);
       this.db
         .prepare("UPDATE jobs SET status = 'claimed' WHERE id = ?")
@@ -717,9 +786,11 @@ export class Store {
     attemptId: number,
     formUrl?: string,
     expectedAttachment?: string | null,
+    owner?: ClaimOwner,
   ): Attempt {
     return transaction(this.db, () => {
       const attempt = this.requireActiveAttempt(attemptId);
+      this.requireOwner(attempt, owner);
       this.requireNoPendingAttachment(attempt);
       if (attempt.click_marker_at !== null) {
         throw new JafError(
@@ -728,6 +799,7 @@ export class Store {
         );
       }
       this.requireRunning();
+      this.requireWorkerRunning(attempt.worker_session);
       if (formUrl !== undefined) this.requireFormUrl(attempt, formUrl);
       if (
         expectedAttachment !== undefined &&
@@ -802,9 +874,12 @@ export class Store {
   async record(
     attemptId: number,
     input: RecordInput,
+    owner?: ClaimOwner,
+    holdMinutes = 30,
   ): Promise<Attempt & { warnings?: string[] }> {
     const data = validate(recordSchema, input, "application record");
     const current = this.requireActiveAttempt(attemptId);
+    this.requireOwner(current, owner);
     this.requireRecordable(current, data.status);
     const cvPath =
       data.cv_path === undefined ? undefined : resolve(data.cv_path);
@@ -816,6 +891,7 @@ export class Store {
           ? undefined
           : resolve(data.screenshot_path),
       expected_attachment: current.cv_attachment_path,
+      rate_limit_hold_minutes: holdMinutes,
     };
     if (current.cv_attachment_path !== null && current.cv_path !== null) {
       if (cvPath !== undefined && cvPath !== current.cv_path)
@@ -824,7 +900,7 @@ export class Store {
           "Use the CV path recorded at attachment or omit --cv-path.",
         );
       const currentHash = await hashFile(current.cv_path).catch(() => null);
-      const attempt = this.complete(attemptId, completion);
+      const attempt = this.complete(attemptId, completion, owner);
       return currentHash === current.cv_sha256
         ? attempt
         : {
@@ -844,16 +920,20 @@ export class Store {
         });
       }
     }
-    return this.complete(attemptId, completion);
+    return this.complete(attemptId, completion, owner);
   }
 
-  skip(attemptId: number, input: SkipInput): Attempt {
+  skip(attemptId: number, input: SkipInput, owner?: ClaimOwner): Attempt {
     const { reason, note } = validate(skipSchema, input, "skip reason or note");
-    return this.complete(attemptId, {
-      status: "SKIPPED",
-      reason,
-      evidence: note,
-    });
+    return this.complete(
+      attemptId,
+      {
+        status: "SKIPPED",
+        reason,
+        evidence: note,
+      },
+      owner,
+    );
   }
 
   reclaimStale(maxAgeMinutes: number): ReclaimResult {
@@ -864,53 +944,91 @@ export class Store {
       );
     }
 
+    return transaction(this.db, () =>
+      this.reclaimStaleWithinTransaction(maxAgeMinutes, new Date()),
+    );
+  }
+
+  private reclaimStaleWithinTransaction(maxAgeMinutes: number, now: Date) {
+    const threshold = new Date(now.getTime() - maxAgeMinutes * 60_000);
+    if (!Number.isFinite(threshold.getTime()))
+      return { requeued: [], uncertain: [] };
+    const stale = this.db
+      .prepare(`
+      SELECT a.*, j.company_norm FROM attempts a JOIN jobs j ON j.id = a.job_id
+      WHERE a.released_at IS NULL AND a.claimed_at < ?
+        AND (a.click_marker_at IS NULL OR a.click_marker_at < ?)
+      ORDER BY a.claimed_at, a.id
+    `)
+      .all(
+        threshold.toISOString(),
+        threshold.toISOString(),
+      ) as unknown as ActiveAttempt[];
+    return this.releaseAttempts(stale, now.toISOString());
+  }
+
+  markedWorkers(workers: string[], session?: string): string[] {
+    return this.db
+      .prepare(`
+      SELECT DISTINCT worker FROM attempts
+      WHERE worker IN (SELECT value FROM json_each(?))
+        AND worker_session IS ? AND released_at IS NULL AND click_marker_at IS NOT NULL
+    `)
+      .all(JSON.stringify(workers), session ?? null)
+      .map(({ worker }) => String(worker));
+  }
+
+  reclaimWorkers(workers: string[], session?: string): ReclaimResult {
     return transaction(this.db, () => {
-      const now = new Date();
-      const at = now.toISOString();
-      const threshold = new Date(now.getTime() - maxAgeMinutes * 60_000);
-      if (!Number.isFinite(threshold.getTime()))
-        return { requeued: [], uncertain: [] };
-      const cutoff = threshold.toISOString();
-      const stale = this.db
+      const attempts = this.db
         .prepare(`
         SELECT a.*, j.company_norm FROM attempts a JOIN jobs j ON j.id = a.job_id
-        WHERE a.released_at IS NULL AND a.claimed_at < ? ORDER BY a.claimed_at, a.id
+        WHERE a.worker IN (SELECT value FROM json_each(?)) AND a.worker_session IS ? AND a.released_at IS NULL
+        ORDER BY a.id
       `)
-        .all(cutoff) as unknown as ActiveAttempt[];
-      const update = this.db.prepare(
-        "UPDATE attempts SET released_at = ?, status = ?, cv_attachment_pending = 0 WHERE id = ?",
-      );
-      const job = this.db.prepare(`
-        UPDATE jobs SET status = ?, score = CASE WHEN ? THEN 0 ELSE score END,
-          score_breakdown = CASE WHEN ? THEN '{}' ELSE score_breakdown END
-        WHERE id = ?
-      `);
-      const result: ReclaimResult = { requeued: [], uncertain: [] };
-
-      for (const attempt of stale) {
-        const marked = attempt.click_marker_at !== null;
-        update.run(at, marked ? "SUBMIT_UNCERTAIN" : null, attempt.id);
-        const rescreen = marked ? 0 : attempt.needs_rescreen;
-        job.run(
-          marked ? "done" : rescreen ? "new" : "ready",
-          rescreen,
-          rescreen,
-          attempt.job_id,
-        );
-        this.releaseCap(attempt.company_norm, false);
-        this.event(
-          at,
-          "supervisor",
-          marked ? "attempt.submit_uncertain" : "attempt.reclaimed",
-          attempt.id,
-          {
-            job_id: attempt.job_id,
-          },
-        );
-        (marked ? result.uncertain : result.requeued).push(attempt.id);
-      }
-      return result;
+        .all(
+          JSON.stringify(workers),
+          session ?? null,
+        ) as unknown as ActiveAttempt[];
+      return this.releaseAttempts(attempts, new Date().toISOString());
     });
+  }
+
+  private releaseAttempts(
+    attempts: ActiveAttempt[],
+    at: string,
+  ): ReclaimResult {
+    const update = this.db.prepare(
+      "UPDATE attempts SET released_at = ?, status = ?, cv_attachment_pending = 0 WHERE id = ?",
+    );
+    const job = this.db.prepare(`
+      UPDATE jobs SET status = ?, score = CASE WHEN ? THEN 0 ELSE score END,
+        score_breakdown = CASE WHEN ? THEN '{}' ELSE score_breakdown END
+      WHERE id = ?
+    `);
+    const result: ReclaimResult = { requeued: [], uncertain: [] };
+
+    for (const attempt of attempts) {
+      const marked = attempt.click_marker_at !== null;
+      update.run(at, marked ? "SUBMIT_UNCERTAIN" : null, attempt.id);
+      const rescreen = marked ? 0 : attempt.needs_rescreen;
+      job.run(
+        marked ? "done" : rescreen ? "new" : "ready",
+        rescreen,
+        rescreen,
+        attempt.job_id,
+      );
+      this.releaseCap(attempt.company_norm, false);
+      this.event(
+        at,
+        "supervisor",
+        marked ? "attempt.submit_uncertain" : "attempt.reclaimed",
+        attempt.id,
+        { job_id: attempt.job_id },
+      );
+      (marked ? result.uncertain : result.requeued).push(attempt.id);
+    }
+    return result;
   }
 
   refreshAtsHolds(holdMinutes: number): { ats: string; until_at: string }[] {
@@ -920,7 +1038,7 @@ export class Store {
     return transaction(this.db, () => {
       const blocked = this.db
         .prepare(`
-        SELECT j.ats, a.released_at, a.reason, a.confirmation_text
+        SELECT j.ats, a.released_at, a.reason, a.confirmation_text, a.ats_rate_limited
         FROM attempts a JOIN jobs j ON j.id = a.job_id
         WHERE a.status = 'BLOCKED' AND a.released_at > ?
         ORDER BY a.released_at DESC
@@ -930,12 +1048,14 @@ export class Store {
         released_at: string;
         reason: string | null;
         confirmation_text: string | null;
+        ats_rate_limited: number;
       }[];
       const holds = new Map<string, string>();
       for (const attempt of blocked) {
         if (
           holds.has(attempt.ats) ||
-          (!rateLimitReason.test(attempt.reason ?? "") &&
+          (!attempt.ats_rate_limited &&
+            !rateLimitReason.test(attempt.reason ?? "") &&
             !rateLimitReason.test(attempt.confirmation_text ?? ""))
         )
           continue;
@@ -955,15 +1075,45 @@ export class Store {
     });
   }
 
-  requeueAwaitingCode(delayMinutes: number): number[] {
+  requeueAwaitingCode(delayMinutes: number, maxRetries = 2) {
     const now = new Date();
     const cutoff = workerCutoff(now, delayMinutes);
+    if (!Number.isSafeInteger(maxRetries) || maxRetries < 0)
+      throw new JafError(
+        "INVALID_INPUT",
+        "Expected a nonnegative integer verification retry limit.",
+      );
     return transaction(this.db, () => {
+      const result = {
+        requeued: [] as number[],
+        uncertain: [] as number[],
+        needs_user: [] as number[],
+      };
+      const at = now.toISOString();
+      const expired = this.db
+        .prepare(`
+        UPDATE attempts SET status = 'SUBMIT_UNCERTAIN'
+        WHERE status = 'AWAITING_CODE' AND released_at <= ? AND click_marker_at IS NOT NULL
+        RETURNING id, job_id
+      `)
+        .all(cutoff) as { id: number; job_id: number }[];
+      for (const { id, job_id } of expired) {
+        this.event(at, "supervisor", "attempt.submit_uncertain", id, {
+          job_id,
+          reason: "verification_timeout",
+        });
+        result.uncertain.push(id);
+      }
       const attempts = this.db
         .prepare(`
-        SELECT a.id, a.job_id, a.needs_rescreen FROM attempts a JOIN jobs j ON j.id = a.job_id
+        SELECT a.id, a.job_id, a.needs_rescreen, j.closed_at, (
+          SELECT count(*) FROM attempts earlier WHERE earlier.job_id = a.job_id
+            AND earlier.id < a.id AND earlier.status = 'AWAITING_CODE'
+            AND earlier.click_marker_at IS NULL
+        ) AS prior_attempts
+        FROM attempts a JOIN jobs j ON j.id = a.job_id
         WHERE a.status = 'AWAITING_CODE' AND a.released_at <= ?
-          AND a.click_marker_at IS NULL AND j.status = 'done' AND j.closed_at IS NULL
+          AND a.click_marker_at IS NULL AND j.status = 'done'
           AND NOT EXISTS (SELECT 1 FROM attempts newer WHERE newer.job_id = j.id AND newer.id > a.id)
         ORDER BY a.id
       `)
@@ -971,28 +1121,44 @@ export class Store {
         id: number;
         job_id: number;
         needs_rescreen: number;
+        closed_at: string | null;
+        prior_attempts: number;
       }[];
       const ready = this.db.prepare(`
         UPDATE jobs SET status = ?, score = CASE WHEN ? THEN 0 ELSE score END,
           score_breakdown = CASE WHEN ? THEN '{}' ELSE score_breakdown END
         WHERE id = ?
       `);
-      for (const { id, job_id, needs_rescreen } of attempts) {
-        ready.run(
-          needs_rescreen ? "new" : "ready",
-          needs_rescreen,
-          needs_rescreen,
-          job_id,
-        );
-        this.event(
-          now.toISOString(),
-          "supervisor",
-          "attempt.code_retry_queued",
-          id,
-          { job_id },
-        );
+      const exhausted = this.db.prepare(
+        "UPDATE attempts SET status = 'NEEDS_USER' WHERE id = ?",
+      );
+      for (const {
+        id,
+        job_id,
+        needs_rescreen,
+        closed_at,
+        prior_attempts,
+      } of attempts) {
+        if (prior_attempts >= maxRetries) {
+          exhausted.run(id);
+          this.event(at, "supervisor", "attempt.code_retry_exhausted", id, {
+            job_id,
+          });
+          result.needs_user.push(id);
+        } else if (closed_at === null) {
+          ready.run(
+            needs_rescreen ? "new" : "ready",
+            needs_rescreen,
+            needs_rescreen,
+            job_id,
+          );
+          this.event(at, "supervisor", "attempt.code_retry_queued", id, {
+            job_id,
+          });
+          result.requeued.push(id);
+        }
       }
-      return attempts.map(({ id }) => id);
+      return result;
     });
   }
 
@@ -1030,12 +1196,15 @@ export class Store {
         const summary = {
           submitted: 0,
           uncertain: 0,
+          needs_user_review: 0,
           skipped_by_reason: {} as Record<string, number>,
           blocked: 0,
         };
         for (const { key, status, count } of reasons) {
           if (status === "SUBMITTED") summary.submitted += count;
           if (status === "SUBMIT_UNCERTAIN") summary.uncertain += count;
+          if (status === "SUBMIT_UNCERTAIN" || status === "NEEDS_USER")
+            summary.needs_user_review += count;
           if (status === "SKIPPED")
             summary.skipped_by_reason[key ?? "UNKNOWN"] = count;
           if (status === "BLOCKED") summary.blocked += count;
@@ -1046,9 +1215,14 @@ export class Store {
     );
   }
 
-  private complete(attemptId: number, data: Completion): Attempt {
+  private complete(
+    attemptId: number,
+    data: Completion,
+    owner?: ClaimOwner,
+  ): Attempt {
     return transaction(this.db, () => {
       const attempt = this.requireActiveAttempt(attemptId);
+      this.requireOwner(attempt, owner);
       this.requireRecordable(attempt, data.status);
       if (
         data.expected_attachment !== undefined &&
@@ -1060,11 +1234,13 @@ export class Store {
         );
       const at = new Date().toISOString();
       const submitted = data.status === "SUBMITTED";
+      const rateLimited =
+        data.status === "BLOCKED" && rateLimitReason.test(data.evidence);
       const updated = this.db
         .prepare(`
         UPDATE attempts
         SET released_at = ?, status = ?, reason = ?, cv_variant = ?, cv_path = ?, cv_sha256 = ?,
-          confirmation_text = ?, confirmation_url = ?, screenshot_path = ?, submitted_at = ?
+          confirmation_text = ?, confirmation_url = ?, screenshot_path = ?, submitted_at = ?, ats_rate_limited = ?
         WHERE id = ?
         RETURNING *
       `)
@@ -1075,10 +1251,13 @@ export class Store {
           data.cv_variant ?? null,
           data.cv_path ?? attempt.cv_path,
           data.cv_sha256 ?? attempt.cv_sha256,
-          data.evidence,
-          data.confirmation_url ?? null,
+          confirmationEvidence(data.evidence),
+          data.confirmation_url
+            ? (URL.parse(scrubText(data.confirmation_url))?.href ?? null)
+            : null,
           data.screenshot_path ?? null,
           submitted ? at : null,
+          Number(rateLimited),
           attemptId,
         ) as unknown as AttemptState;
 
@@ -1086,7 +1265,8 @@ export class Store {
         const insert = this.db.prepare(`
           INSERT INTO answers (attempt_id, ord, question, answer, field_type) VALUES (?, ?, ?, ?, ?)
         `);
-        for (const [ord, answer] of data.answers.entries()) {
+        for (const [ord, input] of data.answers.entries()) {
+          const answer = scrubAnswer(input);
           insert.run(
             attemptId,
             ord,
@@ -1100,6 +1280,20 @@ export class Store {
         .prepare("UPDATE jobs SET status = 'done' WHERE id = ?")
         .run(attempt.job_id);
       this.releaseCap(attempt.company_norm, submitted);
+      if (rateLimited) {
+        const minutes = data.rate_limit_hold_minutes ?? 30;
+        if (minutes > 0) {
+          const until = new Date(
+            Date.parse(at) + minutes * 60_000,
+          ).toISOString();
+          this.db
+            .prepare(`
+            INSERT INTO ats_holds (ats, until_at) SELECT ats, ? FROM jobs WHERE id = ?
+            ON CONFLICT (ats) DO UPDATE SET until_at = MAX(ats_holds.until_at, excluded.until_at)
+          `)
+            .run(until, attempt.job_id);
+        }
+      }
       this.event(at, attempt.worker, "attempt.recorded", attemptId, {
         job_id: attempt.job_id,
         status: data.status,
@@ -1114,10 +1308,35 @@ export class Store {
     const row = this.db
       .prepare(`
       SELECT (SELECT count(*) FROM attempts WHERE released_at IS NULL)
-        + (SELECT count(*) FROM attempts WHERE submitted_at >= ?) AS used
+        + (SELECT count(*) FROM attempts a WHERE ${possibleSubmission}
+          AND COALESCE(a.submitted_at, a.click_marker_at, a.released_at) >= ?) AS used
     `)
       .get(today);
     return Number(row?.used);
+  }
+
+  setWorkerDrain(session: string | null): void {
+    transaction(this.db, () => {
+      const path = join(this.workspace.logs, "workers.drain");
+      if (session === null) rmSync(path, { force: true });
+      else writeFileSync(path, session, { mode: 0o600 });
+    });
+  }
+
+  private requireWorkerRunning(session?: string | null): void {
+    if (!session) return;
+    let draining: string;
+    try {
+      draining = readFileSync(
+        join(this.workspace.logs, "workers.drain"),
+        "utf8",
+      );
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw error;
+    }
+    if (draining === session)
+      throw new JafError("STOPPED", "The worker supervisor is draining.");
   }
 
   private isStopped(): boolean {
@@ -1131,6 +1350,18 @@ export class Store {
         "Workspace is stopped. Run jaf resume to continue.",
       );
     }
+  }
+
+  private requireOwner(attempt: AttemptState, owner?: ClaimOwner): void {
+    const matches =
+      owner?.claim_token !== undefined
+        ? owner.claim_token === attempt.claim_token
+        : owner?.worker === attempt.worker;
+    if (!matches)
+      throw new JafError(
+        "CONFLICT",
+        "Attempt ownership does not match. Supply its claim token or worker name.",
+      );
   }
 
   private requireActiveAttempt(attemptId: number): ActiveAttempt {

@@ -1,10 +1,13 @@
 import { spawn } from "node:child_process";
 import { closeSync, openSync, writeSync } from "node:fs";
 import { resolve } from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import { resolveExecutable } from "../browser/executable.js";
 import { JafError } from "../errors.js";
+import { scrubText } from "../export/privacy.js";
 
 export type AgentKind = "codex" | "claude";
+export type AgentPermission = "safe" | "scoped" | "unattended";
 export interface RunAgentOptions {
   agent: AgentKind;
   prompt: string;
@@ -14,7 +17,9 @@ export interface RunAgentOptions {
   logFile?: string;
   env?: Record<string, string>;
   signal?: AbortSignal;
-  permission?: "safe" | "unattended";
+  permission?: AgentPermission;
+  captureOutput?: boolean;
+  onSpawn?(pid: number): void;
   extraArgs?: string[];
 }
 export interface AgentRun {
@@ -61,6 +66,7 @@ export function runAgent(o: RunAgentOptions): AgentRun {
       `Could not find a launchable ${o.agent} on PATH.`,
     );
   const unattended = o.permission === "unattended";
+  const scoped = o.permission === "scoped";
   const extra = o.extraArgs ?? [];
   const args =
     o.agent === "codex"
@@ -73,6 +79,16 @@ export function runAgent(o: RunAgentOptions): AgentRun {
           ...(o.effort
             ? ["-c", `model_reasoning_effort=${JSON.stringify(o.effort)}`]
             : []),
+          ...(scoped
+            ? [
+                "--sandbox",
+                "workspace-write",
+                "-c",
+                'approval_policy="never"',
+                "-c",
+                "sandbox_workspace_write.network_access=true",
+              ]
+            : []),
           ...(unattended ? ["--dangerously-bypass-approvals-and-sandbox"] : []),
           ...extra,
           "-",
@@ -80,6 +96,15 @@ export function runAgent(o: RunAgentOptions): AgentRun {
       : [
           "-p",
           ...(o.model ? ["--model", o.model] : []),
+          ...(scoped
+            ? [
+                "--permission-mode",
+                "dontAsk",
+                "--allowedTools",
+                "Bash(jaf *)",
+                "Write(./**)",
+              ]
+            : []),
           ...(unattended ? ["--dangerously-skip-permissions"] : []),
           ...extra,
         ];
@@ -144,19 +169,44 @@ export function runAgent(o: RunAgentOptions): AgentRun {
     function collect(stream: typeof child.stdout, chunks: Buffer[]) {
       let size = 0;
       let recent = "";
-      stream.on("data", (chunk: Buffer) => {
-        if (log !== undefined && !failure) {
-          try {
-            writeSync(log, chunk);
-          } catch (error) {
-            failure = error as Error;
-            kill();
+      const decoder = new StringDecoder("utf8");
+      let line = "";
+      let truncated = false;
+
+      function writeLines(decoded: string, flush = false) {
+        if (log === undefined || failure) return;
+        try {
+          const parts = decoded.split("\n");
+          for (const [index, part] of parts.entries()) {
+            if (!truncated) {
+              if (line.length + part.length <= 64 * 1024) line += part;
+              else truncated = true;
+            }
+            const newline = index < parts.length - 1;
+            if (!newline && !flush) continue;
+            if (newline || truncated || line)
+              writeSync(
+                log,
+                (truncated
+                  ? "[oversized transcript line omitted]"
+                  : scrubText(line)) + (newline ? "\n" : ""),
+              );
+            line = "";
+            truncated = false;
           }
+        } catch (error) {
+          failure = error as Error;
+          kill();
         }
+      }
+
+      stream.once("end", () => writeLines(decoder.end(), true));
+      stream.on("data", (chunk: Buffer) => {
+        writeLines(decoder.write(chunk));
         recent += chunk.toString();
         usageLimited ||= usageLimits[o.agent].test(recent);
         recent = recent.slice(-256);
-        if (size < outputLimit) {
+        if (o.captureOutput !== false && size < outputLimit) {
           chunks.push(chunk.subarray(0, outputLimit - size));
           size += chunk.length;
         }
@@ -170,6 +220,8 @@ export function runAgent(o: RunAgentOptions): AgentRun {
     child.stdin.on("error", () => {
       // An agent may exit before reading stdin.
     });
+    // Kill lingering tools before waiting on pipes they may still hold open.
+    if (!windows) child.once("exit", () => killGroup("SIGKILL"));
     child.once("close", (exitCode) => {
       finished = true;
       if (forceKill) {
@@ -191,7 +243,14 @@ export function runAgent(o: RunAgentOptions): AgentRun {
       }
     });
     o.signal?.addEventListener("abort", kill, { once: true });
-    child.stdin.end(o.prompt);
+    try {
+      if (child.pid) o.onSpawn?.(child.pid);
+      child.stdin.end(o.prompt);
+    } catch (error) {
+      failure = error as Error;
+      child.stdin.end();
+      kill();
+    }
   });
 
   return { pid: child.pid ?? 0, done, kill };

@@ -1,10 +1,9 @@
 # Application workers
 
 Try one application interactively with the [application skill](../skill/SKILL.md)
-before running a pool. Review your configuration, CVs, queue, and dedicated
-Chrome profile. Use `jaf doctor` to check which tools are installed.
-
-## Start, inspect, and stop
+before running a pool. Review your configuration, CVs, and queue. Install
+`jaf` and the selected agent CLI on PATH and use `jaf doctor` to check the
+setup.
 
 ```sh
 jaf workers start -n 1
@@ -14,59 +13,76 @@ jaf workers logs --worker w1
 jaf workers stop
 ```
 
-The supervisor starts in the background by default and keeps up to the
-specified number of worker slots filled. Use `jaf workers start --foreground`
-to keep it attached to your terminal. The settings under `workers` in
-`preferences.yaml` apply at startup. The `-n`, `--agent`, `--model`, and
-`--effort` flags override the corresponding settings for this run.
-`--effort` is used by Codex workers. See the
-[configuration reference](configuration.md#preferencesyaml).
+The supervisor runs in the background. Use `jaf workers start --foreground`
+to keep it attached to your terminal. It starts an agent only when an eligible
+job could fill a free slot. The queue can change between that check and the
+agent's claim. The `-n`, `--agent`, `--model`, and `--effort` flags override
+preferences for this run. Codex workers use `--effort`.
 
-The worker names are `w1`, `w2`, and so on. Each gets the workspace path,
-its worker name, the dedicated Chrome DevTools endpoint, and the application
-skill. The CLI reserves claims and checks company and daily caps in SQLite.
-Refresh the queue with `jaf discover`, `jaf screen`, and `jaf rank` as needed.
+Each worker gets its name, workspace, dedicated Chrome DevTools endpoint, and
+the path to the application skill. The CLI reserves company and daily cap
+slots in SQLite. Refresh the queue with `jaf discover`, `jaf screen`, and
+`jaf rank` as needed.
 
-`jaf workers stop` shuts down the supervisor and its agents. Use `jaf stop`
-when you also want to block new claims and unmarked submit clicks across
-the workspace. A click that already has a marker can still finish. Use
-`jaf resume` to clear STOP, then `jaf workers start` to launch a supervisor
-again. Use `jaf browser stop` to close the dedicated Chrome profile.
+`jaf workers stop` starts a drain. It can report `stopping: true` while the
+drain continues. Use `jaf stop` to also block new claims and submit markers
+across the workspace. A worker with a click marker gets up to
+`workers.drain_grace_minutes` to finish and record, 10 minutes by default.
+Other workers are terminated and their claims are immediately released.
+A marked attempt left active becomes `SUBMIT_UNCERTAIN`. Use `jaf resume`
+to clear STOP, then `jaf workers start` to launch again.
 
-Keep `logs/workers.log` and `logs/worker-<name>.log` private. They can contain
-agent output from your applications. `jaf workers status` shows the
-supervisor, active slots, and any usage backoff.
+`jaf workers status` shows the active workers, permission mode, and any
+usage backoff. Worker logs contain lifecycle messages by default. Set
+`workers.log_transcripts: true` to include agent output. Recognizable
+verification codes and links are redacted, and transcripts may still contain
+secrets or private application data. Agent CLIs can also keep their own
+session records. Keep the workspace private.
 
 ## Permissions
 
-- **`safe` (default)** keeps the agent CLI's normal approval and permission
-  behavior. Background sessions may be unable to complete steps that need
-  interactive approval. Establish what the agent can do in an interactive
-  run first.
-- **`unattended`** requires an explicit choice in `preferences.yaml`. Codex
-  bypasses approvals and its sandbox. Claude Code skips permission checks.
-  A worker can run commands with your local account's access and use the
-  dedicated browser's signed-in sessions. A malicious posting or a mistaken
-  agent decision can cause real changes. Scope the authorization you give
-  the worker and review outcomes. The skill's submission rules still apply.
+- **`scoped` (default)** gives Codex a workspace-write sandbox with network
+  access and approvals set to `never`. The network access enables the
+  built-in `jaf browser` and `jaf form` commands to reach the dedicated
+  Chrome CDP endpoint. The sandbox permits other shell commands within
+  its filesystem and network policy. [Codex configuration reference](https://developers.openai.com/codex/config-reference)
+- For **Claude in `scoped` mode**, `dontAsk` denies actions that would prompt.
+  The worker pre-approves `jaf` Bash commands and workspace file writes so the
+  built-in browser and form commands can run and the agent can save answer
+  JSON. A separate browser MCP server needs to be configured for that
+  dedicated endpoint and its specific tools pre-approved in Claude settings.
+  Existing user and managed rules can affect access.
+  [Claude Code permissions](https://code.claude.com/docs/en/permissions)
+- **`safe`** uses the agent CLI's configured permissions. Run interactively
+  or configure approvals in the selected agent before relying on it in the
+  background. A headless agent may be denied the workspace writes or browser
+  access it needs.
+- **`unattended`** is an explicit choice in `preferences.yaml` and prints a
+  warning on startup. Codex bypasses approvals and its sandbox. Claude Code
+  skips permission checks. Commands and the dedicated browser can act with
+  the local account's access. The skill's submission rules still apply.
 
 ## Recovery
 
-- **Interrupted claim.** After 60 minutes, the supervisor releases stale
-  unmarked claims. Eligible jobs can be claimed again. A stale marked
-  attempt becomes `SUBMIT_UNCERTAIN`. Inspect it yourself before taking
-  further action.
-- **Browser down or too many tabs.** The supervisor drains workers before
-  trying to restart the workspace browser. If a Chrome instance that you
-  started still owns the profile and is unresponsive, close that instance
+- **Interrupted claim.** A dead worker's claims are reclaimed on exit or
+  orphan recovery. An interactive claim also reclaims claims stale for 60
+  minutes. Unmarked jobs can become eligible again. Check any
+  `SUBMIT_UNCERTAIN` attempt before deciding what to do next.
+- **Browser down or too many tabs.** The supervisor first tries to close
+  idle workers' tagged tabs when the page count is high. It drains workers
+  before restarting Chrome or using a changed DevTools endpoint. If a Chrome
+  instance you started still owns the profile and is unresponsive, close it
   so the supervisor can recover.
-- **ATS rate limit.** A recent `BLOCKED` attempt with rate-limit evidence holds
+- **ATS rate limit.** Recording `BLOCKED` with rate-limit evidence holds
   claims for that ATS for the configured interval. Feed request backoff is
-  handled separately by discovery.
+  handled by discovery.
 - **Agent usage limit.** The supervisor pauses launches for the configured
-  interval. The deadline is specific to the agent CLI and survives a
-  supervisor restart.
+  interval. The deadline applies to the selected agent CLI and survives
+  restart.
 - **Email verification pending.** An eligible pre-click `AWAITING_CODE`
-  attempt can return to the queue after the configured delay. Its history
-  remains recorded and the new worker gets a fresh attempt. Handle post-click
-  verification manually. See [email and verification](../skill/references/email.md).
+  can be retried after `workers.awaiting_code_retry_minutes`, at most
+  `workers.awaiting_code_max_retries` times. The default is two retries.
+  Exhaustion becomes `NEEDS_USER`. A post-click attempt waits for the same
+  delay, then becomes `SUBMIT_UNCERTAIN` and appears in the
+  `needs_user_review` count from `jaf stats`.
+  [Email and verification](../skill/references/email.md)

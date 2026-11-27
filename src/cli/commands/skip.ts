@@ -1,6 +1,11 @@
 import { skipSchema } from "../../store/types.js";
 import { validate } from "../../validation.js";
 import {
+  claimOwner,
+  claimOwnerHelp,
+  claimOwnerOptions,
+} from "../../workers/ownership.js";
+import {
   attemptId,
   type CommandDefinition,
   parseOptions,
@@ -9,7 +14,7 @@ import {
 
 export const command: CommandDefinition = {
   summary: "Close a claimed job with a skip reason and note.",
-  usage: "jaf skip <attempt> --reason <code> --note <text> [--json]",
+  usage: `jaf skip <attempt> --reason <code> --note <text> ${claimOwnerHelp} [--json]`,
   async run(args, { withStore }) {
     const {
       positionals: [id],
@@ -17,6 +22,7 @@ export const command: CommandDefinition = {
     } = parseOptions(
       args,
       {
+        ...claimOwnerOptions,
         reason: { type: "string" },
         note: { type: "string" },
       },
@@ -31,7 +37,9 @@ export const command: CommandDefinition = {
       },
       "skip reason or note",
     );
-    const attempt = await withStore((store) => store.skip(attemptNumber, data));
+    const attempt = await withStore((store) =>
+      store.skip(attemptNumber, data, claimOwner(values)),
+    );
     return { attempt };
   },
 };
