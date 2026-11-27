@@ -20,6 +20,7 @@ export interface CVBuild {
 }
 
 const maxPdfBytes = 5 * 1024 * 1024;
+const pdfMagic = Buffer.from("%PDF-");
 
 export function loadCVSource(
   workspace: WorkspacePaths,
@@ -42,21 +43,27 @@ async function hashPdf(path: string, limit: number): Promise<string> {
     const info = await file.stat();
     if (!info.isFile()) throw new Error("Expected a regular file.");
     if (info.size > limit) throw new Error(`PDF exceeds ${limit} bytes.`);
-    const header = Buffer.alloc(5);
-    await file.read(header, 0, header.length, 0);
-    if (header.toString() !== "%PDF-")
-      throw new Error("Expected a %PDF- header.");
-
     const hash = createHash("sha256");
     let bytes = 0;
+    let header = Buffer.alloc(0);
     for await (const chunk of file.createReadStream({
       start: 0,
       end: limit,
       autoClose: false,
     })) {
+      if (header.length < pdfMagic.length) {
+        header = Buffer.concat([
+          header,
+          chunk.subarray(0, pdfMagic.length - header.length),
+        ]);
+        if (header.length === pdfMagic.length && !header.equals(pdfMagic))
+          throw new Error("Expected a %PDF- header.");
+      }
       bytes += chunk.length;
       hash.update(chunk);
     }
+    if (header.length < pdfMagic.length)
+      throw new Error("Expected a %PDF- header.");
     if (bytes !== info.size) throw new Error("PDF size changed while reading.");
     return hash.digest("hex");
   } finally {
@@ -116,8 +123,8 @@ async function prepareVariant(
 export async function listCVs(
   workspace: WorkspacePaths,
   profile = loadYamlConfig(workspace.profile, profileSchema),
+  source = loadCVSource(workspace, profile),
 ): Promise<CVBuild[]> {
-  const source = loadCVSource(workspace, profile);
   const builds: CVBuild[] = [];
   for (const name of cvVariantNames(source.cv)) {
     try {

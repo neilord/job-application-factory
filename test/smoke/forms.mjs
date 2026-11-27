@@ -633,6 +633,7 @@ try {
   assert.equal(successes.length, 1, JSON.stringify(duplicate));
   assert.equal(successes[0].clicked, true);
   assert.equal(successes[0].attempt.click_marker_at, clickMarker());
+  assert.equal(successes[0].attempt.cv_sha256, expectedHash);
   assert.equal(duplicate.find(({ ok }) => !ok).error.code, "CONFLICT");
   assert.equal((await run(submit, 3)).error.code, "CONFLICT");
   await waitForTitle(targetId, confirmation);

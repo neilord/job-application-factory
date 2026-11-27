@@ -109,9 +109,13 @@ export function openDatabase(path: string, create: boolean): DatabaseSync {
   }
 }
 
-export function checkDatabase(path: string): { schema_version: number } {
+export function openReadOnlyDatabase(path: string): DatabaseSync {
   requireDatabase(path);
-  const db = new DatabaseSync(path, { timeout: busyTimeout, readOnly: true });
+  return new DatabaseSync(path, { timeout: busyTimeout, readOnly: true });
+}
+
+export function checkDatabase(path: string): { schema_version: number } {
+  const db = openReadOnlyDatabase(path);
   try {
     const version = schemaVersion(db);
     if (version !== migrationFiles().length) {

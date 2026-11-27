@@ -13,6 +13,14 @@ Run `jaf doctor` after editing. It reports placeholder identities and YAML or
 validation errors with the affected file and field path. It also validates the
 canonical CV at `canonical_cv_source` and every role family's CV variant.
 
+Run `jaf setup status` for the next setup step. With `--json`, the report
+includes all step states and the next command when one is available. It checks
+that the profile has been personalized, the standing answers are valid, at
+least one role family is customized, and a usable CV is available. It also
+checks board registration, discovery, the claimable queue, and a recorded
+application outcome. The dedicated browser profile, email integration, and
+worker supervisor are optional for setup completion.
+
 The [workspace schemas](../src/config/schema.ts) and
 [canonical CV schema](../src/cv/schema.ts) define accepted keys and defaults.
 Update this reference when changing a schema. The files use strict objects,
@@ -168,7 +176,7 @@ previously screened postings are reevaluated.
 | `sections[].entries[].highlights` | List of achievements or details. Defaults to `[]`.                                       |
 | `variants.<name>.headline`        | Optional override of the default headline. Defaults to the CV's headline when available. |
 | `variants.<name>.include`         | At least one existing entry ID, each used at most once.                                  |
-| `variants.<name>.file`            | PDF path, absolute or relative to `JAF_HOME`. Use this by itself for a supplied PDF.      |
+| `variants.<name>.file`            | PDF path, absolute or relative to `JAF_HOME`. Use this by itself for a supplied PDF.     |
 
 Entry IDs and variant names use lowercase letters and digits separated by
 single hyphens and are at most 48 characters. The `variants` map defaults to

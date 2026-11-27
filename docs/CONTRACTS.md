@@ -166,6 +166,35 @@ with `"Decline to answer"` as the fallback. Each sensitive standing answer
 requires an opt-in for its category. Caps default to `{ per_company: 3, daily:
 null }`. Zero disables claims under the corresponding cap.
 
+### Setup status
+
+`jaf setup status [--json]` is read-only. It does not initialize a workspace,
+apply migrations, build CVs, launch Chrome, or claim jobs. SQLite opens in
+read-only mode and may maintain its WAL coordination files. The status command
+exits 0 for both complete and incomplete setup. Its JSON fields are
+`{ ok: true, complete: boolean, next, steps }`. Each step is
+`{ id: string, status: "done" | "todo" | "optional", detail: string }`.
+`next` is `{ step: string, detail: string, command?: string }` for the first
+`todo` step, or `null` when `complete` is true. If the workspace is absent,
+`next` points to `workspace` with `command: "jaf init"`, even with missing
+prerequisites. Interactive setup decisions are handled by the caller.
+
+| Step in order       | Condition for `done`                                                                  |
+| ------------------- | ------------------------------------------------------------------------------------- |
+| `prerequisites`     | Doctor's Node, Chrome, and agent checks pass.                                         |
+| `workspace`         | The initialized workspace database is readable.                                       |
+| `profile`           | The profile is valid and passes the same placeholder check as claims.                 |
+| `answers`           | Standing answers are valid.                                                           |
+| `preferences`       | Preferences are valid and at least one role family differs from the shipped template. |
+| `cv`                | At least one current generated PDF or usable supplied PDF is available.               |
+| `browser`           | The dedicated browser profile directory exists. Otherwise optional.                   |
+| `email`             | Email is disabled or enabled with a provider. Otherwise optional.                     |
+| `boards`            | At least one public ATS board is registered.                                          |
+| `postings`          | At least one posting has been discovered.                                             |
+| `queue`             | At least one screened and ranked job is claimable now.                                |
+| `first_application` | At least one released attempt has a recorded outcome, including skips.                |
+| `workers`           | Optional.                                                                             |
+
 ## Store API
 
 Import from `src/store/index.ts` using a `.js` extension in TypeScript
@@ -475,7 +504,8 @@ records a hash of the file at record time. An unknown variant returns
 ## CLI output and errors
 
 All commands accept `--json` and write a single compact JSON object to stdout.
-The default success output is indented JSON, with text for help and `doctor`. For
+The default success output is indented JSON, with text for help, `doctor`, and
+`setup status`. For
 `jobs add --json <file>`, the flag takes the seed file and enables compact
 output. The global form `jaf --json jobs add --json <file>` is also supported.
 

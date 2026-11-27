@@ -51,7 +51,9 @@ try {
   );
   const agent = process.platform === "win32" ? "codex.exe" : "codex";
   await writeFile(join(workspace, agent), "fixture", { mode: 0o700 });
-  env.PATH = [workspace, env.PATH].filter(Boolean).join(delimiter);
+  const pathKey =
+    Object.keys(env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
+  env[pathKey] = [workspace, env[pathKey]].filter(Boolean).join(delimiter);
   assert.equal((await run(["browser", "status"])).state, "stopped");
 
   const browser = await run(["browser", "start", "--headless"]);
