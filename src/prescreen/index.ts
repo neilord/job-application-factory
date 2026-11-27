@@ -68,34 +68,28 @@ function languageRequirement(
   const mentioned = languages.filter((language) => hasPhrase(clause, language));
   if (mentioned.length === 0) return false;
   const level = languageLevel(clause);
+  const normalized = normalizeIdentity(clause).replace(/[.!?;:]+$/u, "");
+  const prefix = proficiency.exec(normalized);
+  const afterLevel =
+    prefix?.index === 0
+      ? normalized.slice(prefix[0].length).trimStart().replace(/^in /u, "")
+      : "";
   if (
     !/\b(?:language|speaking|written|spoken|write|speak|proficiency|command of)\b/iu.test(
       clause,
     ) &&
     !mentioned.some((language) => {
-      const normalized = normalizeIdentity(clause).replace(/[.!?;:]+$/u, "");
       const name = normalizeIdentity(language);
       return (
-        mandatory.test(clause) &&
-        (normalized.endsWith(` ${name}`) ||
-          normalized.includes(`${name} is required`) ||
-          normalized.includes(`${name} required`))
+        (mandatory.test(clause) &&
+          (normalized.endsWith(` ${name}`) ||
+            normalized.includes(`${name} is required`) ||
+            normalized.includes(`${name} required`))) ||
+        (level > 0 && normalized.startsWith(`${name} (`)) ||
+        (afterLevel.startsWith(name) &&
+          !/^[\p{L}\p{N}]/u.test(afterLevel.slice(name.length)))
       );
-    }) &&
-    !(
-      level > 0 &&
-      mentioned.some((language) =>
-        normalizeIdentity(clause).startsWith(
-          `${normalizeIdentity(language)} (`,
-        ),
-      )
-    ) &&
-    !(
-      level > 0 &&
-      /^(?:fluen\w*|native|bilingual|professional|business|advanced|intermediate|conversational|basic)\b/iu.test(
-        clause,
-      )
-    )
+    })
   )
     return false;
   const meets = (language: string) =>
@@ -109,9 +103,9 @@ function languageRequirement(
     : !mentioned.every(meets);
 }
 
-function requiredClauses(description: string): string[] {
+function postingClauses(description: string) {
   let optionalSection = false;
-  const clauses: string[] = [];
+  const clauses: { text: string; optional: boolean }[] = [];
   for (const line of description.split(/\r?\n/u)) {
     const heading = line.trim().replace(/:\s*$/u, "");
     if (
@@ -134,13 +128,12 @@ function requiredClauses(description: string): string[] {
       /(?<!\b[UA]\.[SK]\.)(?<=[.!?;])\s+(?=[\p{Lu}\d])/u,
     )) {
       const value = clause.trim().replace(/^[-*•]\s+/u, "");
-      if (
-        value &&
-        !optional.test(value) &&
-        (!optionalSection || mandatory.test(value))
-      ) {
-        clauses.push(value);
-      }
+      if (value)
+        clauses.push({
+          text: value,
+          optional:
+            optional.test(value) || (optionalSection && !mandatory.test(value)),
+        });
     }
   }
   return clauses;
@@ -254,7 +247,16 @@ export function screenJob(
       ].map((language) => [normalizeIdentity(language), language]),
     ).values(),
   ];
-  for (const clause of requiredClauses(description)) {
+  for (const { text: clause, optional } of postingClauses(description)) {
+    if (
+      aiPolicy.test(clause) &&
+      /\b(?:applicants?|applications?|apply|hiring|recruitment|interviews?|assessments?|submissions?|answers?|résumés?|resumes?|cover letters?|candidates?|responses?)\b/iu.test(
+        clause,
+      )
+    ) {
+      block("ai_policy", clause);
+    }
+    if (optional) continue;
     if (languageRequirement(clause, profile, languages))
       block("language", clause);
     const maxYears = preferences.max_years_required;
@@ -299,14 +301,6 @@ export function screenJob(
       ) {
         block("clearance", clause);
       }
-    }
-    if (
-      aiPolicy.test(clause) &&
-      /\b(?:applicants?|applications?|apply|hiring|recruitment|interviews?|assessments?|submissions?|answers?|résumés?|resumes?|cover letters?|candidates?|responses?)\b/iu.test(
-        clause,
-      )
-    ) {
-      block("ai_policy", clause);
     }
   }
 

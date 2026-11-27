@@ -48,10 +48,15 @@ const job: Job = {
 describe("prescreen gates", () => {
   it.each([
     ["Requirements:\n* Fluent Japanese and English", "language"],
+    ["Fluency in Japanese is required.", "language"],
     ["Applicants must currently reside in Canada.", "residency"],
     ["We require an active Top Secret clearance.", "clearance"],
     [
       "AI-generated responses are not allowed in your application.",
+      "ai_policy",
+    ],
+    [
+      "Preferred qualifications:\n- Fluent Japanese\nAI-generated responses are prohibited in applications.",
       "ai_policy",
     ],
     ["Requirements:\n* 6–8 years of software engineering experience.", "years"],
@@ -65,6 +70,7 @@ describe("prescreen gates", () => {
   it.each([
     "Fluent German or English required.",
     "French market experience is required.",
+    "Professional experience with French customers is required.",
     "Preferred qualifications:\n- Fluent Japanese\n- 7 years of experience",
     "Active clearance is not required. Ability to obtain a clearance is required.",
     "You must be able to obtain an active Top Secret clearance.",
