@@ -25,9 +25,11 @@ import {
   addJobSchema,
   type Board,
   type Claim,
+  type ClaimCaps,
   type ClaimOptions,
   type DiscoveredJob,
   type Job,
+  type JobRanking,
   type JobSnapshot,
   type JsonValue,
   normalizeIdentity,
@@ -35,6 +37,7 @@ import {
   type ReclaimResult,
   type RecordInput,
   recordSchema,
+  type ScreenFinding,
   type SkipInput,
   type SkipReason,
   type StatsGroup,
@@ -62,6 +65,21 @@ interface Completion {
 function unwrapJob(row: JobRow): Job {
   return { ...row, score_breakdown: JSON.parse(row.score_breakdown) };
 }
+
+const managed = "EXISTS (SELECT 1 FROM screens WHERE job_id = jobs.id)";
+const readyJobs = `
+  SELECT j.* FROM jobs j
+  LEFT JOIN company_caps c ON c.company_norm = j.company_norm
+  WHERE j.status = 'ready' AND j.closed_at IS NULL
+    AND COALESCE(c.reserved + c.submitted, 0) < ?
+    AND NOT EXISTS (
+      SELECT 1 FROM jobs other JOIN attempts a ON a.job_id = other.id
+      WHERE other.fingerprint = j.fingerprint
+        AND (a.released_at IS NULL OR a.status IN ('SUBMITTED', 'SUBMIT_UNCERTAIN'))
+    )
+  ORDER BY j.score DESC, j.first_seen_at ASC, j.id ASC
+  LIMIT ?
+`;
 
 export class Store {
   private constructor(
@@ -254,7 +272,7 @@ export class Store {
       ).toISOString();
       const company = normalizeIdentity(board.company);
       const find = this.db.prepare(
-        "SELECT id, company_norm FROM jobs WHERE ats = ? AND ats_job_id = ?",
+        "SELECT * FROM jobs WHERE ats = ? AND ats_job_id = ?",
       );
       const insert = this.db.prepare(`
         INSERT INTO jobs (board_id, ats, ats_job_id, company_norm, title, title_norm, fingerprint,
@@ -266,6 +284,10 @@ export class Store {
           url = ?, apply_url = ?, location = ?, work_mode = ?, posted_at = ?, closed_at = NULL
         WHERE id = ?
       `);
+      const invalidate = this.db.prepare(`
+        UPDATE jobs SET status = 'new', score = 0, score_breakdown = '{}'
+        WHERE id = ? AND status IN ('screened', 'ready', 'parked') AND ${managed}
+      `);
       const track = this.db.prepare(
         "INSERT OR IGNORE INTO board_postings (board_id, job_id) VALUES (?, ?)",
       );
@@ -274,7 +296,7 @@ export class Store {
       let snapshots = 0;
       for (const job of jobs) {
         const existing = find.get(board.ats, job.ats_job_id) as
-          | { id: number; company_norm: string }
+          | JobRow
           | undefined;
         const title = normalizeIdentity(job.title);
         const fields = [
@@ -313,11 +335,21 @@ export class Store {
         }
         seen.push(id);
         track.run(board.id, id);
-        if (
+        const changedDescription =
           job.description !== null &&
-          this.saveSnapshot(id, job.description, source, now)
+          job.description.trim() !== "" &&
+          this.saveSnapshot(id, job.description, source, now);
+        if (changedDescription) snapshots++;
+        if (
+          existing &&
+          (changedDescription ||
+            existing.title !== job.title ||
+            existing.location !== job.location ||
+            existing.work_mode !== job.work_mode ||
+            existing.posted_at !== job.posted_at ||
+            existing.closed_at !== null)
         )
-          snapshots++;
+          invalidate.run(id);
       }
 
       const missing = this.db
@@ -408,6 +440,122 @@ export class Store {
     return rows.map((row) => ({ ...row, answer: JSON.parse(row.answer) }));
   }
 
+  screenJobs(evaluate: (job: Job, description: string) => ScreenFinding[]) {
+    return transaction(this.db, () => {
+      const now = Date.now();
+      const rows = this.db
+        .prepare(`
+        SELECT * FROM jobs
+        WHERE status IN ('new', 'screened')
+          OR (status IN ('ready', 'parked') AND ${managed})
+        ORDER BY id
+      `)
+        .all() as unknown as JobRow[];
+      const latest = this.db.prepare(`
+        SELECT gate, result, evidence, at FROM screens
+        WHERE job_id = ? AND at = (SELECT MAX(at) FROM screens WHERE job_id = ?)
+        ORDER BY gate
+      `);
+      const save = this.db.prepare(`
+        INSERT INTO screens (job_id, gate, result, evidence, at) VALUES (?, ?, ?, ?, ?)
+      `);
+      const update = this.db.prepare(`
+        UPDATE jobs SET status = ?, score = 0, score_breakdown = '{}' WHERE id = ?
+      `);
+      let screened = 0;
+      const parked: { job_id: number; findings: ScreenFinding[] }[] = [];
+      for (const row of rows) {
+        const findings = evaluate(
+          unwrapJob(row),
+          this.getLatestSnapshot(row.id)?.description ?? "",
+        );
+        const previous = latest.all(
+          row.id,
+          row.id,
+        ) as unknown as (ScreenFinding & {
+          at: string;
+        })[];
+        const status = findings.some(({ result }) => result === "fail")
+          ? "parked"
+          : row.status === "ready"
+            ? "ready"
+            : "screened";
+        if (status !== row.status) update.run(status, row.id);
+        if (
+          findings.length !== previous.length ||
+          findings.some(
+            (finding) =>
+              !previous.some(
+                ({ gate, result, evidence }) =>
+                  gate === finding.gate &&
+                  result === finding.result &&
+                  evidence === finding.evidence,
+              ),
+          )
+        ) {
+          const at = new Date(
+            Math.max(now, previous[0] ? Date.parse(previous[0].at) + 1 : now),
+          ).toISOString();
+          for (const finding of findings)
+            save.run(
+              row.id,
+              finding.gate,
+              finding.result,
+              finding.evidence,
+              at,
+            );
+        }
+        if (status === "parked") parked.push({ job_id: row.id, findings });
+        else screened++;
+      }
+      return { screened, parked };
+    });
+  }
+
+  rankJobs(evaluate: (job: Job, description: string, now: Date) => JobRanking) {
+    return transaction(this.db, () => {
+      const now = new Date();
+      const rows = this.db
+        .prepare(`
+        SELECT * FROM jobs WHERE closed_at IS NULL AND (
+          status = 'screened' OR (status = 'ready' AND ${managed})
+        ) ORDER BY id
+      `)
+        .all() as unknown as JobRow[];
+      const update = this.db.prepare(`
+        UPDATE jobs SET status = 'ready', score = ?, score_breakdown = ?
+        WHERE id = ? AND (status <> 'ready' OR score <> ? OR score_breakdown <> ?)
+      `);
+      for (const row of rows) {
+        const { score, score_breakdown } = evaluate(
+          unwrapJob(row),
+          this.getLatestSnapshot(row.id)?.description ?? "",
+          now,
+        );
+        const breakdown = JSON.stringify(score_breakdown);
+        update.run(score, breakdown, row.id, score, breakdown);
+      }
+      return { ranked: rows.length };
+    });
+  }
+
+  previewQueue(caps: ClaimCaps, limit: number) {
+    return transaction(this.db, () => {
+      const stopped = this.isStopped();
+      const jobs = stopped
+        ? []
+        : this.eligibleJobs(caps, limit, new Date().toISOString());
+      return { stopped, jobs: jobs.map(unwrapJob) };
+    });
+  }
+
+  private eligibleJobs(caps: ClaimCaps, limit: number, now: string): JobRow[] {
+    if (caps.daily != null && this.dailyUsage(now) >= caps.daily) return [];
+    return this.db
+      .prepare(readyJobs)
+      .all(caps.per_company, limit) as unknown as JobRow[];
+  }
+
   claimNext({ worker, caps }: ClaimOptions): Claim | null {
     worker = worker.trim();
     if (
@@ -426,23 +574,7 @@ export class Store {
     return transaction(this.db, () => {
       this.requireRunning();
       const now = new Date().toISOString();
-      if (caps.daily != null && this.dailyUsage(now) >= caps.daily) return null;
-
-      const row = this.db
-        .prepare(`
-        SELECT j.* FROM jobs j
-        LEFT JOIN company_caps c ON c.company_norm = j.company_norm
-        WHERE j.status = 'ready' AND j.closed_at IS NULL
-          AND COALESCE(c.reserved + c.submitted, 0) < ?
-          AND NOT EXISTS (
-            SELECT 1 FROM jobs other JOIN attempts a ON a.job_id = other.id
-            WHERE other.fingerprint = j.fingerprint
-              AND (a.released_at IS NULL OR a.status IN ('SUBMITTED', 'SUBMIT_UNCERTAIN'))
-          )
-        ORDER BY j.score DESC, j.first_seen_at ASC, j.id ASC
-        LIMIT 1
-      `)
-        .get(caps.per_company) as JobRow | undefined;
+      const [row] = this.eligibleJobs(caps, 1, now);
       if (!row) return null;
 
       const snapshot = this.getLatestSnapshot(row.id);
@@ -557,13 +689,16 @@ export class Store {
       const update = this.db.prepare(
         "UPDATE attempts SET released_at = ?, status = ? WHERE id = ?",
       );
-      const job = this.db.prepare("UPDATE jobs SET status = ? WHERE id = ?");
+      const job = this.db.prepare(`
+        UPDATE jobs SET status = CASE WHEN ? THEN 'done' WHEN ${managed} THEN 'new' ELSE 'ready' END
+        WHERE id = ?
+      `);
       const result: ReclaimResult = { requeued: [], uncertain: [] };
 
       for (const attempt of stale) {
         const marked = attempt.click_marker_at !== null;
         update.run(at, marked ? "SUBMIT_UNCERTAIN" : null, attempt.id);
-        job.run(marked ? "done" : "ready", attempt.job_id);
+        job.run(Number(marked), attempt.job_id);
         this.releaseCap(attempt.company_norm, false);
         this.event(
           at,
@@ -669,8 +804,12 @@ export class Store {
     return Number(row?.used);
   }
 
+  private isStopped(): boolean {
+    return Boolean(lstatSync(this.workspace.stop, { throwIfNoEntry: false }));
+  }
+
   private requireRunning(): void {
-    if (lstatSync(this.workspace.stop, { throwIfNoEntry: false })) {
+    if (this.isStopped()) {
       throw new JafError(
         "STOPPED",
         "Workspace is stopped. Run jaf resume to continue.",

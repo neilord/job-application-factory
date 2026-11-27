@@ -17,6 +17,9 @@ ranking_weights:
   role_family: 3
   geography: 2
   freshness: 1
+ranking_terms:
+  stack: []
+  domain: []
 favorites: []
 caps:
   per_company: 3

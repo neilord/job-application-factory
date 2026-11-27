@@ -9,9 +9,12 @@ import { once } from "node:events";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { fetchBoard } from "../src/discovery/adapters.js";
+import { boardUrl } from "../src/registry/schema.js";
 import { Store } from "../src/store/index.js";
 import { seed, temporaryWorkspace } from "./workspace.js";
 
@@ -135,6 +138,94 @@ describe("compiled jaf CLI", () => {
       ok: true,
       attempt_id: null,
     });
+  }, 20_000);
+
+  it("screens, ranks, and claims a discovered posting, then invalidates changed inputs", async () => {
+    run(["init"]);
+    const spec = { ats: "ashby", slug: "example", company: "Example" } as const;
+    const { jobs, source } = await fetchBoard(spec, {
+      async json() {
+        return JSON.parse(
+          readFileSync(
+            new URL("./fixtures/discovery/ashby.json", import.meta.url),
+            "utf8",
+          ),
+        );
+      },
+    });
+    const posting = jobs[0];
+    if (!posting) throw new Error("Expected a posting in the Ashby fixture");
+    const store = Store.open(temp.workspace);
+    try {
+      const board = store.registerBoard({
+        ...spec,
+        url: boardUrl(spec),
+        added_by: "test",
+      });
+      const post = { ...posting, title: "Senior Software Engineer" };
+      const other = { ...post, ats_job_id: "other", title: "Indexer" };
+      store.refreshBoard(board, [post, other], source);
+
+      expect(run(["rank"])).toMatchObject({ ranked: 0 });
+      expect(run(["screen"])).toMatchObject({ screened: 2, parked: [] });
+      expect(run(["rank"])).toMatchObject({ ranked: 2 });
+      expect(run(["queue", "--top", "1"])).toMatchObject({
+        jobs: [
+          { ats_job_id: post.ats_job_id, score_breakdown: { role_family: 3 } },
+        ],
+      });
+      expect(run(["queue", "--top", "0"], 2)).toMatchObject({
+        error: { code: "USAGE" },
+      });
+      const claim = run(["next", "--claim", "--worker", "worker"]);
+      expect(claim).toMatchObject({
+        job: { ats_job_id: post.ats_job_id },
+        suggested_cv_variant: "engineering",
+      });
+
+      const latestBoard = store.getBoard(board.ats, board.slug);
+      if (!latestBoard) throw new Error("Expected a registered board");
+      store.refreshBoard(
+        latestBoard,
+        [
+          { ...post, description: "Must speak fluent German." },
+          {
+            ...other,
+            description:
+              "Applicants must have 8+ years of relevant experience.",
+          },
+        ],
+        source,
+      );
+      expect(run(["rank"])).toMatchObject({ ranked: 0 });
+      expect(run(["queue"])).toMatchObject({ jobs: [] });
+      expect(store.getSnapshot(claim.snapshot.id)?.description).toBe(
+        post.description,
+      );
+      expect(run(["screen"])).toMatchObject({
+        screened: 0,
+        parked: [{ findings: [{ gate: "years" }] }],
+      });
+      const db = new DatabaseSync(temp.workspace.db);
+      try {
+        expect(
+          db
+            .prepare(
+              "SELECT gate, result FROM screens WHERE job_id = 2 ORDER BY at",
+            )
+            .all(),
+        ).toEqual([
+          { gate: "eligibility", result: "pass" },
+          { gate: "years", result: "fail" },
+        ]);
+      } finally {
+        db.close();
+      }
+      run(["stop"]);
+      expect(run(["queue"])).toMatchObject({ stopped: true, jobs: [] });
+    } finally {
+      store.close();
+    }
   }, 20_000);
 
   it("reports errors and preserves the STOP marker and edited configuration across init", () => {

@@ -71,6 +71,7 @@ interface ProfileConfig {
   identity: { name: string; email: string; phone: string };
   location: { city: string; country: string; region?: string };
   links: Record<string, string>;
+  security_clearances: string[];
   work_authorization: Record<
     string,
     { authorized: boolean; requires_sponsorship: boolean }
@@ -131,6 +132,7 @@ interface PreferencesConfig {
   seniority: { min: Seniority | null; max: Seniority | null };
   max_years_required: number | null;
   ranking_weights: Record<string, number>;
+  ranking_terms: { stack: string[]; domain: string[] };
   favorites: string[];
   caps: { per_company: number; daily: number | null };
   workers: {
@@ -363,8 +365,9 @@ The default success output is indented JSON, with text for help. For
 output. The global form `jaf --json jobs add --json <file>` is also supported.
 
 Success includes `"ok": true` plus the command's fields. `next` adds
-`suggested_cv_variant` by looking for the first role family with an exact
-normalized match in its titles or synonyms. On an empty queue, all five
+`suggested_cv_variant` from the same role-family matcher used by ranking.
+An exact normalized title or synonym wins before a whole-phrase match.
+Within either match type, configuration order breaks ties. On an empty queue, all five
 `next` result fields are null and exit code is zero. `record` reads a JSON
 array of `AnswerInput` and returns the finalized `attempt`. Use `[]` when
 no questions were answered. `doctor` reports `node`, `config`, `database`,
@@ -429,8 +432,10 @@ an upper limit and defaults to 100.
 
 Successful discovery reports `fetched`, `added`, `refreshed`, `closed`, and
 `snapshots` per board. Jobs are upserted by ATS and posting ID. Newly discovered
-jobs start in `new`, and updates preserve the score and queue state of existing
-jobs. Snapshots store description text and are appended when that text changes.
+jobs start in `new`. Changes to a screened posting's title, location, work
+mode, publication date, or description reset an unclaimed job to `new`.
+Reopening a screened posting also resets it to `new`. Snapshots store
+description text and are appended when that text changes.
 An empty or missing description yields no new snapshot. Open postings are
 tracked per board. Discovery sets `closed_at` only when a complete refresh
 omits a previously seen posting and no other tracked board still lists it.
@@ -451,3 +456,57 @@ Batch commands report individual failures with successful results. A batch
 with any failed board exits with `DISCOVERY` (6). For JSON output, the results
 and failures are in `error.details`. Successful boards in the same batch are
 persisted. A failed refresh leaves that board's prior jobs and timestamp intact.
+
+## M3 prescreen and rank
+
+```sh
+jaf discover
+jaf screen
+jaf rank
+jaf queue [--top <count>]
+```
+
+`screen` uses the latest description snapshot from discovery. It checks open
+and closed jobs with status `new` or `screened` and revisits jobs with
+previous screen results. Passing jobs become `screened` or keep their
+existing `ready` status. A blocked job becomes `parked`. The response
+contains a passing count and the parked job IDs with evidence. The
+`screens` table retains each changed result. A later pass allows a parked
+job to be ranked.
+
+Gates check closure, description availability, configured title, company
+and specialty exclusions, known work mode, and recognizable title seniority.
+Description checks look for explicit language, minimum experience,
+work-authorization, sponsorship, current security-clearance, country
+residency, and application AI-policy requirements. The checks recognize
+English-language wording and common language names. Add current security
+clearances to `profile.yaml` as `security_clearances`, for example
+`[Top Secret]`. Missing authorization entries and ambiguous country
+references leave authorization for later review. A missing description
+parks the job until a subsequent discovery run supplies one.
+
+`rank` scores open screened jobs and updates already ranked jobs. It
+stores the sum and its components, then makes the jobs `ready`. Set
+`ranking_weights` in `preferences.yaml` to control each component.
+
+| Key           | Signal                                                                          |
+| ------------- | ------------------------------------------------------------------------------- |
+| `role_family` | Title matches a configured title or synonym                                     |
+| `geography`   | Posting location matches a configured place or country                          |
+| `work_mode`   | Posting work mode matches a configured preference                               |
+| `stack`       | Description matches any term in `ranking_terms.stack`                           |
+| `domain`      | Title or description matches any term in `ranking_terms.domain`                 |
+| `favorite`    | Company matches a configured favorite                                           |
+| `freshness`   | Starts at 1 and falls to 0 over 30 UTC days from publication or first discovery |
+
+Each signal contributes its value times its weight. Omitted weights are
+zero. Stack and domain terms default to empty lists. Existing
+`profile.yaml` and `preferences.yaml` files can omit the new settings.
+Run `screen` followed by `rank` after editing gates or ranking
+preferences. Use `jaf jobs add` with a `ready` seed to supply a manually
+scored job.
+
+`queue` previews up to 20 jobs by default. It uses the same eligibility
+checks as the next claim, including caps, active or submitted duplicates,
+and STOP. It orders jobs by score descending, first-seen time ascending,
+then job ID. Previewing creates no claims or cap reservations.

@@ -5,7 +5,7 @@ const country = z
   .string()
   .regex(/^[A-Z]{2}$/, "Expected a two-letter uppercase country code");
 const workMode = z.enum(["remote", "hybrid", "onsite"]);
-const seniority = [
+export const seniorityLevels = [
   "intern",
   "junior",
   "mid",
@@ -36,6 +36,7 @@ export const profileSchema = z.strictObject({
     willing_to_relocate: z.boolean(),
     work_modes: z.array(workMode),
   }),
+  security_clearances: z.array(text).default([]),
   languages: z.array(z.strictObject({ language: text, level: text })),
   education: z.array(
     z.strictObject({
@@ -125,11 +126,17 @@ export const preferencesSchema = z.strictObject({
   geographies: z.array(text),
   work_modes: z.array(workMode),
   seniority: z.strictObject({
-    min: z.enum(seniority).nullable(),
-    max: z.enum(seniority).nullable(),
+    min: z.enum(seniorityLevels).nullable(),
+    max: z.enum(seniorityLevels).nullable(),
   }),
   max_years_required: z.int().nonnegative().nullable(),
   ranking_weights: z.record(text, z.number()),
+  ranking_terms: z
+    .strictObject({
+      stack: z.array(text).default([]),
+      domain: z.array(text).default([]),
+    })
+    .default({ stack: [], domain: [] }),
   favorites: z.array(text),
   caps: z
     .strictObject({

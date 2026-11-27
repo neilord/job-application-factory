@@ -22,15 +22,18 @@ Import the example boards and fetch their current postings.
 ```sh
 node dist/cli/index.js boards import example
 node dist/cli/index.js discover
+node dist/cli/index.js screen
+node dist/cli/index.js rank
+node dist/cli/index.js queue
 ```
 
 Run `node dist/cli/index.js scout --count 10` to find boards that match
 `preferences.yaml` using the configured agent.
 
-Discovery stores postings as `new` for the planned prescreen step. Use
-`jaf jobs add` to seed the claim queue during development. The
-[CLI and Store contracts](docs/CONTRACTS.md) describe the seed format and
-how to manage boards, claim jobs, and record applications.
+`screen` parks postings with an explicit conflict or a missing description.
+`rank` scores the remaining postings from `preferences.yaml` and makes them
+available to claim. The [CLI and Store contracts](docs/CONTRACTS.md) describe
+the gates, ranking signals, and how to claim jobs and record applications.
 
 ## Is this allowed?
 

@@ -1,6 +1,6 @@
 import { loadConfig } from "../../config/index.js";
 import { JafError } from "../../errors.js";
-import { normalizeIdentity } from "../../store/types.js";
+import { roleFamily } from "../../rank/index.js";
 import { type CommandDefinition, parseOptions, required } from "../command.js";
 
 export const command: CommandDefinition = {
@@ -23,11 +23,7 @@ export const command: CommandDefinition = {
         claim_token: null,
         suggested_cv_variant: null,
       };
-    const family = families.find(({ titles, synonyms }) =>
-      [...titles, ...synonyms].some(
-        (title) => normalizeIdentity(title) === claim.job.title_norm,
-      ),
-    );
+    const family = roleFamily(claim.job.title, families);
     return { ...claim, suggested_cv_variant: family?.cv_variant ?? null };
   },
 };

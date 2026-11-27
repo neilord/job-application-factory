@@ -162,9 +162,22 @@ export interface Answer extends AnswerInput {
   ord: number;
 }
 
+export interface ScreenFinding {
+  gate: string;
+  result: "pass" | "fail";
+  evidence: string;
+}
+
+export type JobRanking = Pick<Job, "score" | "score_breakdown">;
+
+export interface ClaimCaps {
+  per_company: number;
+  daily?: number | null;
+}
+
 export interface ClaimOptions {
   worker: string;
-  caps: { per_company: number; daily?: number | null };
+  caps: ClaimCaps;
 }
 
 export interface Claim {

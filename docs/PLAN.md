@@ -1,6 +1,6 @@
 # job-application-factory: project plan (v0.1)
 
-M0–M2 are implemented locally. M3 adds prescreening and ranking for discovered postings.
+M0–M3 are implemented locally. M4 adds the application skill, dedicated browser, and form helpers.
 
 ---
 

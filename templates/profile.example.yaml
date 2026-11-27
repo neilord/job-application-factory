@@ -16,6 +16,7 @@ availability:
   start_date: null
   willing_to_relocate: false
   work_modes: [remote, hybrid]
+security_clearances: []
 languages:
   - language: English
     level: fluent
