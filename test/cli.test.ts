@@ -7,7 +7,13 @@ import {
 } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  truncateSync,
+  writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -543,6 +549,63 @@ describe("compiled jaf CLI", () => {
     });
   }, 20_000);
 
+  it("validates supplied PDFs and resolves explicit and implicit defaults", () => {
+    run(["init"]);
+    const yaml = join(temp.workspace.root, "cv.yaml");
+    const template = readFileSync(yaml, "utf8");
+    const pdf = join(temp.workspace.root, "supplied.pdf");
+    writeFileSync(
+      yaml,
+      "sections: []\nvariants:\n  supplied: { file: supplied.pdf }\n",
+    );
+    expect(
+      run(["cv", "build", "--variant", "default"], 3).error.details.available,
+    ).toEqual(["supplied"]);
+    const unusable = (message: RegExp) =>
+      expect(run(["cv", "build"], 2).error).toMatchObject({
+        code: "INVALID_CONFIG",
+        details: [
+          {
+            file: yaml,
+            path: "variants.supplied.file",
+            message: expect.stringMatching(message),
+          },
+        ],
+      });
+    unusable(/ENOENT/);
+    writeFileSync(pdf, "Fictional text file");
+    unusable(/%PDF-/);
+    writeFileSync(pdf, "%PDF-1.7\nFictional PDF\n");
+    truncateSync(pdf, 5 * 1024 * 1024 + 1);
+    unusable(/exceeds/);
+    writeFileSync(yaml, "variants:\n  supplied: { file: cv }\n");
+    unusable(/regular file|EISDIR/);
+
+    writeFileSync(pdf, "%PDF-1.7\nFictional PDF\n");
+    writeFileSync(
+      yaml,
+      `variants:\n  default: { file: ${JSON.stringify(pdf)} }\n`,
+    );
+    const [supplied] = run(["cv", "build"]).builds;
+    expect(supplied).toMatchObject({ path: pdf, variant: "default" });
+    writeFileSync(yaml, `${template}  supplied: { file: supplied.pdf }\n`);
+    expect(run(["cv", "list"]).variants).toEqual([
+      { ...supplied, variant: "supplied" },
+    ]);
+    const { builds } = run(["cv", "build"]);
+    expect(builds.map(({ variant }: { variant: string }) => variant)).toEqual([
+      "default",
+      "engineering",
+      "supplied",
+    ]);
+    expect(run(["cv", "list"]).variants).toEqual(builds);
+    writeFileSync(
+      yaml,
+      `${template}  supplied: { file: supplied.pdf, include: [library-catalog] }\n`,
+    );
+    expect(run(["cv", "build"], 2).error.code).toBe("INVALID_CONFIG");
+  }, 20_000);
+
   it("exports the pinned application, verified staged CV, and company history", async () => {
     run(["init"]);
     writeFileSync(
@@ -561,6 +624,13 @@ describe("compiled jaf CLI", () => {
     const sha256 = createHash("sha256").update(original).digest("hex");
     writeFileSync(source, original);
     writeFileSync(staged, original);
+    writeFileSync(
+      join(temp.workspace.root, "cv.yaml"),
+      "variants:\n  engineering:\n    file: cv/source.pdf\n",
+    );
+    const [built] = run(["cv", "build"]).builds;
+    expect(built).toEqual({ variant: "engineering", path: source, sha256 });
+    expect(run(["cv", "list"]).variants).toEqual([built]);
     const store = Store.open(temp.workspace);
     let first: number;
     let second: number;
@@ -585,10 +655,11 @@ describe("compiled jaf CLI", () => {
       first = claim();
       await store.attachCv(
         job.url,
-        source,
-        async () => ({
-          attachment: { path: staged, sha256 },
-        }),
+        built.path,
+        async (path) => {
+          expect(readFileSync(path)).toEqual(original);
+          return { attachment: { path: staged, sha256: built.sha256 } };
+        },
         first,
       );
       store.markClick(first, undefined, undefined, { worker: "fixture" });

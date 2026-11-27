@@ -450,12 +450,21 @@ Commands can use `parseOptions`, `required`, and `readJson` from
 `jaf cv build [--variant <name>]` reads the path in
 `profile.yaml` → `canonical_cv_source`, resolving relative paths against the
 workspace. The canonical YAML defines ordered sections of entries and optional
-named variants that select entries by ID. The `default` variant includes every
-entry. Variant selection preserves canonical section and entry order.
+named variants. A variant either selects entries by ID with `include` and an
+optional `headline`, or supplies a PDF with `file`. File paths resolve from the
+workspace root. Generated variants preserve canonical section and entry order.
+The implicit `default` includes every canonical entry when sections exist. A
+`variants.default.file` entry supplies the default explicitly. File-only YAML
+can omit `sections` or set it to `[]` and has a default only if explicitly
+defined. Role-family mappings may name any configured or implicit variant.
 
-The command returns `builds: Array<{ variant: string; path: string; sha256: string }>`.
-PDFs are saved under `cv/` with their SHA-256 in the filename. Build the
-`suggested_cv_variant` returned by `next`, then pass the actual variant to
+A build returns `builds: Array<{ variant: string; path: string; sha256: string }>`.
+Generated PDFs are saved under `cv/` with their SHA-256 in the filename. Supplied
+PDFs must be readable regular files, start with `%PDF-`, and be at most 5 MiB.
+Build reports the supplied file's absolute path and SHA-256. `jaf cv list`
+returns `variants` with the same item shape and lists valid supplied PDFs and
+generated PDFs whose on-disk bytes match the current inputs. Listing is read-only.
+Build the `suggested_cv_variant` returned by `next`, then pass the actual variant to
 `record --cv-variant`. With a verified `form attach`, `record` uses the stored
 source path and attachment hash, and `--cv-path` can be omitted. If the source
 has changed or is unreadable, `record` returns a warning with the original

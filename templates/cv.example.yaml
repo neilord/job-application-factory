@@ -17,3 +17,5 @@ variants:
   engineering:
     headline: Software Engineer
     include: [library-catalog]
+  # supplied:
+  #   file: resumes/fictional-cv.pdf

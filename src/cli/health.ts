@@ -1,4 +1,3 @@
-import { resolve } from "node:path";
 import { findAgentCli } from "../agents/run.js";
 import { findChrome } from "../browser/executable.js";
 import { browserStatus } from "../browser/index.js";
@@ -6,10 +5,9 @@ import {
   assertRealProfile,
   type ConfigIssue,
   loadConfig,
-  loadYamlConfig,
   type WorkspacePaths,
 } from "../config/index.js";
-import { cvSchema } from "../cv/schema.js";
+import { cvVariantNames, loadCVSource } from "../cv/index.js";
 import { JafError } from "../errors.js";
 import { asJafError } from "./command.js";
 
@@ -63,16 +61,14 @@ export async function checkWorkspace(
       };
   const config = await runCheck(() => {
     const { profile, preferences } = loadConfig(workspace);
-    const source = resolve(workspace.root, profile.canonical_cv_source);
-    const { variants } = loadYamlConfig(source, cvSchema);
+    const available = cvVariantNames(loadCVSource(workspace, profile).cv);
     const issues: ConfigIssue[] = [];
     for (const [index, { cv_variant }] of preferences.role_families.entries()) {
-      if (cv_variant === "default" || Object.hasOwn(variants, cv_variant))
-        continue;
+      if (available.includes(cv_variant)) continue;
       issues.push({
         file: workspace.preferences,
         path: `role_families.${index}.cv_variant`,
-        message: `Unknown CV variant "${cv_variant}". Available variants: ${["default", ...Object.keys(variants)].join(", ")}.`,
+        message: `Unknown CV variant "${cv_variant}". Available variants: ${available.join(", ")}.`,
       });
     }
     if (issues.length) {

@@ -155,7 +155,7 @@ previously screened postings are reevaluated.
 | --------------------------------- | ---------------------------------------------------------------------------------------- |
 | `headline`                        | Optional default headline.                                                               |
 | `summary`                         | Optional summary.                                                                        |
-| `sections[].heading`              | Section heading. Include at least one section.                                           |
+| `sections[].heading`              | Section heading. Include at least one section for generated CVs.                         |
 | `sections[].entries[].id`         | Unique entry ID. Include at least one entry per section.                                 |
 | `sections[].entries[].title`      | Entry title.                                                                             |
 | `sections[].entries[].detail`     | Optional detail.                                                                         |
@@ -163,12 +163,26 @@ previously screened postings are reevaluated.
 | `sections[].entries[].highlights` | List of achievements or details. Defaults to `[]`.                                       |
 | `variants.<name>.headline`        | Optional override of the default headline. Defaults to the CV's headline when available. |
 | `variants.<name>.include`         | At least one existing entry ID, each used at most once.                                  |
+| `variants.<name>.file`            | PDF path, absolute or relative to `JAF_HOME`. Use this by itself for a supplied PDF.      |
 
 Entry IDs and variant names use lowercase letters and digits separated by
 single hyphens and are at most 48 characters. The `variants` map defaults to
-`{}`. The name `default` is reserved for the built-in full CV. Variants keep
-the source order of sections and entries. Run `jaf cv build` for all variants
-or `jaf cv build --variant engineering` for a configured variant.
+`{}`. Generated variants keep the source order of sections and entries. With
+sections, the implicit `default` includes the full CV. To supply the default
+PDF explicitly, set `variants.default.file`. For a file-only CV, omit `sections`
+or set it to `[]`. Define a named PDF variant and use its name for the role
+family's `cv_variant`.
+
+```yaml
+variants:
+  engineering:
+    file: resumes/fictional-engineering.pdf
+```
+
+Run `jaf cv build` for all variants or `jaf cv build --variant engineering` for
+one. Supplied PDFs must be regular files with a `%PDF-` header and a maximum
+size of 5 MiB. Build returns the path and SHA-256 for each PDF. Run `jaf cv list`
+to see usable supplied PDFs and current generated builds.
 
 ## Installing the CLI from source
 
