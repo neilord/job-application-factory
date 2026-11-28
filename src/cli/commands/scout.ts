@@ -2,8 +2,16 @@ import { loadPreferences } from "../../config/index.js";
 import { PublicHttp } from "../../discovery/http.js";
 import { JafError } from "../../errors.js";
 import { registerBoards } from "../../registry/index.js";
-import { scoutBoards } from "../../scout/index.js";
-import { type CommandDefinition, parseOptions } from "../command.js";
+import {
+  scoutBoards,
+  scoutReport,
+  summarizeFailures,
+} from "../../scout/index.js";
+import {
+  type CommandDefinition,
+  humanOutput,
+  parseOptions,
+} from "../command.js";
 
 export const command: CommandDefinition = {
   summary:
@@ -38,11 +46,22 @@ export const command: CommandDefinition = {
         slug: spec.slug,
         evidence_url,
       }));
-      const failed = failures.map(({ ats, slug, message }) => ({
+      const failed = failures.map(({ ats, slug, message, details }) => ({
         board: { ats, slug },
         reason: message,
+        ...(details === undefined ? {} : { details }),
       }));
-      const result = { results, failed, requested: count, evidence };
+      const result = {
+        results,
+        failed,
+        failure_summary: summarizeFailures(failed),
+        empty_boards: results
+          .filter(({ postings }) => postings === 0)
+          .map(({ ats, slug }) => ({ ats, slug })),
+        requested: count,
+        evidence,
+        [humanOutput]: scoutReport({ results, failed, requested: count }),
+      };
       if (!results.length)
         throw new JafError("DISCOVERY", "Scout registered no boards.", result);
       return result;

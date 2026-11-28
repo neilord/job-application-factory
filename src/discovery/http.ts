@@ -32,6 +32,15 @@ function workableRedirect(from: URL, to: URL): boolean {
   );
 }
 
+function recruiteeNotHosted(origin: string, to: URL): boolean {
+  // Recruitee answers every unknown subdomain with this redirect.
+  return (
+    /^https:\/\/[a-z0-9-]+\.recruitee\.com$/u.test(origin) &&
+    to.origin === "https://recruitee.com" &&
+    to.pathname === "/careers_not_hosted"
+  );
+}
+
 async function readBody(response: Response, maxBytes: number): Promise<string> {
   const reader = response.body?.getReader();
   if (!reader) return "";
@@ -155,10 +164,17 @@ export class PublicHttp {
       const location = response.headers.get("location");
       if (redirectStatuses.has(status) && location) {
         const target = URL.parse(location, url);
+        if (target && recruiteeNotHosted(origin, target))
+          throw new JafError(
+            "DISCOVERY",
+            "Recruitee does not host a careers site for this slug.",
+            { origin },
+          );
         if (target?.origin !== origin || target.username || target.password)
           throw new JafError(
             "DISCOVERY",
             "robots.txt redirected outside its provider origin.",
+            { origin, ...(target ? { target: target.origin } : {}) },
           );
         url = target;
         continue;

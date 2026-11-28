@@ -86,9 +86,12 @@ export async function runStructuredAgent({
       const usage = result.usageLimited
         ? " The agent reported a usage limit."
         : "";
+      const stdout = result.stderrTail ? "" : stdoutTail(result.output);
       const stderr = result.stderrTail
         ? `\nAgent stderr:\n${scrubText(result.stderrTail)}`
-        : "";
+        : stdout
+          ? `\nAgent output:\n${stdout}`
+          : "";
       throw new Error(
         `${workers.agent} ${task} failed (${status}).${usage}${stderr}`,
       );
@@ -109,4 +112,31 @@ export async function runStructuredAgent({
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }
+}
+
+/**
+ * Summarizes stdout for an agent that failed without stderr. Claude reports
+ * login and API errors only in its JSON result, so prefer that message.
+ */
+export function stdoutTail(output: string, maxLines = 10): string {
+  const lines = output.trimEnd().split(/\r?\n/u).filter(Boolean);
+  const results = lines.flatMap((line) => {
+    try {
+      const value: unknown = JSON.parse(line);
+      return value !== null &&
+        typeof value === "object" &&
+        "result" in value &&
+        typeof value.result === "string" &&
+        value.result.trim()
+        ? [value.result.trim()]
+        : [];
+    } catch {
+      return [];
+    }
+  });
+  const tail = (results.length ? results : lines)
+    .slice(-maxLines)
+    .map((line) => (line.length > 500 ? `${line.slice(0, 500)}…` : line))
+    .join("\n");
+  return scrubText(tail);
 }

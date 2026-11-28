@@ -98,3 +98,52 @@ export function parseProposals(raw: string, count: number) {
   }
   return proposals;
 }
+
+type ScoutFailure = { board: { ats: string; slug: string }; reason: string };
+
+/**
+ * Counts registration failures per reason, most frequent first. The board slug
+ * is replaced in reasons that embed it, such as a feed path or hostname.
+ */
+export function summarizeFailures(failed: ScoutFailure[]) {
+  const groups = new Map<string, string[]>();
+  for (const { board, reason: raw } of failed) {
+    // Slugs only contain [a-z0-9_-], so they need no regex escaping.
+    const reason = raw.replace(
+      new RegExp(`(?<![a-z0-9_-])${board.slug}(?![a-z0-9_-])`, "gu"),
+      "<slug>",
+    );
+    const boards = groups.get(reason) ?? [];
+    boards.push(`${board.ats}:${board.slug}`);
+    groups.set(reason, boards);
+  }
+  return [...groups]
+    .map(([reason, boards]) => ({ reason, count: boards.length, boards }))
+    .sort((a, b) => b.count - a.count || a.reason.localeCompare(b.reason));
+}
+
+export function scoutReport({
+  results,
+  failed,
+  requested,
+}: {
+  results: { ats: string; slug: string; postings: number }[];
+  failed: ScoutFailure[];
+  requested: number;
+}): string {
+  const proposed = results.length + failed.length;
+  const lines = [
+    `Scout registered ${results.length} of ${proposed} proposed board(s) (requested up to ${requested}).`,
+    ...results.map(
+      ({ ats, slug, postings }) =>
+        `  ${ats}:${slug} · ${postings === 0 ? "postings: 0 (no open postings)" : `${postings} posting(s)`}`,
+    ),
+  ];
+  const summary = summarizeFailures(failed);
+  if (summary.length) {
+    lines.push(`Failed: ${failed.length}`);
+    for (const { reason, count, boards } of summary)
+      lines.push(`  ${count} × ${reason}`, `    ${boards.join(", ")}`);
+  }
+  return lines.join("\n");
+}

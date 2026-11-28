@@ -2,8 +2,8 @@ import { decodeHTML } from "entities";
 import { fetchBoard } from "../discovery/adapters.js";
 import type { PublicHttp } from "../discovery/http.js";
 import { JafError } from "../errors.js";
+import { normalizeCompany } from "../store/identity.js";
 import type { Store } from "../store/index.js";
-import { normalizeIdentity } from "../store/types.js";
 import { type BoardSpec, boardUrl } from "./schema.js";
 
 async function providerCompanyName(
@@ -37,6 +37,23 @@ async function providerCompanyName(
   return null;
 }
 
+// Iberian forms that ATS accounts often append, e.g. "Unipessoal Lda".
+const iberianSuffixes = /(?:\s(?:unipessoal|lda|sl|slu))+$/u;
+
+/**
+ * Compares employer names while ignoring case, diacritics, punctuation,
+ * "&" versus "and", and trailing legal suffixes such as GmbH or S.A.
+ */
+export function employerKey(name: string): string {
+  const key = normalizeCompany(
+    name
+      .normalize("NFKD")
+      .replace(/\p{M}+/gu, "")
+      .replace(/&/gu, " and "),
+  );
+  return key.replace(iberianSuffixes, "") || key;
+}
+
 export async function verifyAndRegisterBoard(
   store: Store,
   http: PublicHttp,
@@ -52,7 +69,7 @@ export async function verifyAndRegisterBoard(
     if (
       !companyNames.length ||
       companyNames.some(
-        (name) => normalizeIdentity(name) !== normalizeIdentity(spec.company),
+        (name) => employerKey(name) !== employerKey(spec.company),
       )
     ) {
       throw new JafError(

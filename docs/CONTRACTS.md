@@ -715,10 +715,21 @@ configured geography aliases. The result carries an evidence URL for each
 proposal, and the registry independently validates the ATS feed. The count is
 an upper limit and defaults to 100. Registering at least one board yields
 `ok: true` and exit 0. The response reports successful registrations in
-`results` and registration errors in `failed: Array<{ board: { ats, slug }, reason }>`.
+`results` (each with its `postings` count) and registration errors in
+`failed: Array<{ board: { ats, slug }, reason, details? }>`, where `details`
+carries the error's context, such as the provider names that failed employer
+corroboration. `failure_summary: Array<{ reason, count, boards }>` groups
+`failed` by reason, most frequent first, with the slug replaced by `<slug>`
+and `boards` as `ats:slug` strings. `empty_boards: Array<{ ats, slug }>` lists
+registered boards that have no open postings. Without `--json`, scout prints
+the registrations, flags `postings: 0`, and lists the failure summary.
+Employer corroboration ignores case, diacritics, punctuation, `&` versus
+`and`, and trailing legal suffixes such as GmbH, S.A., or Unipessoal Lda.
+A Recruitee slug without a hosted careers site fails with its own reason.
 If no board registers, scout exits with `DISCOVERY`. Agent failures report
 the exit status or terminating signal when available, with up to 20 lines
-of stderr after secret redaction.
+of stderr after secret redaction. When stderr is empty, they report up to 10
+lines of redacted stdout instead, preferring Claude's JSON `result` message.
 
 Successful discovery reports `fetched`, `added`, `refreshed`, `closed`, and
 `snapshots` per board. Jobs are upserted by ATS and posting ID. Newly discovered
