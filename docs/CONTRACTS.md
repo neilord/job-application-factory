@@ -172,8 +172,10 @@ null }`. Zero disables claims under the corresponding cap.
 coordination files. The command exits 0 for both complete and incomplete
 setup. Its JSON fields are `{ ok: true, complete: boolean, next, steps }`.
 Each step has `{ id: string, status: "done" | "todo" | "optional", detail: string }`.
-The profile and preferences steps also return `warnings: string[]` for fields
-that still match the shipped template. Warnings do not block completion.
+The profile and preferences steps also return `warnings: string[]` for
+fictional facts and role families that still match the shipped template.
+Boolean fields and fields ending in `_policy` are ignored. Warnings do not
+block completion.
 
 `next` is `{ step: string, detail: string, command?: string }` for the first
 `todo` step, or `null` when `complete` is true. Before init, failed
@@ -203,8 +205,9 @@ Required CV variants come from the role families, plus `default` when
 unmatched roles are allowed. If preferences cannot load, setup checks all
 variants. The CV step reports source errors and the cause of each unusable
 required variant. It suggests `jaf cv build` when that command can resolve the
-failures. The queue step reports the live claimable count and whether to wait
-for the daily cap to reset or refresh an empty queue. When the first
+failures. The queue step reports the live claimable count and suggests
+discovery, screening, and ranking until the step is done. It reports the
+daily cap when the cap blocks otherwise claimable jobs. When the first
 application is pending, the detail shows the last finished supervised claim
 if one exists, and the command is `jaf next --claim --worker operator`.
 
@@ -534,9 +537,10 @@ array of `AnswerInput` and returns the finalized `attempt`. Use `[]` when
 no questions were answered.
 
 `doctor` always checks `node` (24 or newer), `chrome` (a Chrome or Chromium
-executable), and `agents`. With an initialized workspace and valid
-preferences, the CLI selected by `workers.agent` must be on PATH. Otherwise
-either `codex` or `claude` is enough.
+executable), and `agents`. In an initialized workspace, the CLI selected by
+`workers.agent` must be on PATH even when other preference fields are
+invalid. If the configured agent cannot be determined, either `codex` or
+`claude` is enough.
 Each check has `status: "ok" | "warn" | "missing" | "invalid" |
 "not_initialized"` and optional `detail` and `fix` fields. Chrome reports
 `detail: { path }` when found. Agents report
@@ -645,7 +649,7 @@ persisted. A failed refresh leaves that board's prior jobs and timestamp intact.
 jaf discover
 jaf screen
 jaf rank
-jaf queue [--top <count>]
+jaf queue [--top <count>] [--json]
 ```
 
 `screen` uses the latest description snapshot from discovery. It checks open
@@ -691,7 +695,9 @@ scored job.
 `queue` previews up to 20 jobs by default. It uses the same eligibility
 checks as the next claim, including caps, duplicate guards, ATS holds, and
 STOP. It orders jobs by score descending, first-seen time
-ascending, then job ID. Previewing creates no claims or cap reservations.
+ascending, then job ID. In JSON output, each job includes `title`,
+`company_norm`, `location`, `url`, `score`, and `score_breakdown`.
+Previewing creates no claims or cap reservations.
 
 ## M4 dedicated browser and application forms
 

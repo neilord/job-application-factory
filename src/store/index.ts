@@ -721,16 +721,18 @@ export class Store {
           .get();
         const stopped = this.isStopped();
         const now = new Date().toISOString();
-        const dailyCapReached =
-          caps?.daily != null && this.dailyUsage(now) >= caps.daily;
-        const claimable =
-          stopped || !caps || dailyCapReached
-            ? 0
-            : Number(
+        const eligible =
+          !stopped && caps
+            ? Number(
                 this.db
                   .prepare(`SELECT count(*) AS count ${readyJobFilter}`)
                   .get(caps.per_company, now)?.count,
-              );
+              )
+            : 0;
+        const dailyCapBlocksClaims =
+          eligible > 0 &&
+          caps?.daily != null &&
+          this.dailyUsage(now) >= caps.daily;
         const lastSupervised = this.db
           .prepare(`
           SELECT COALESCE(status, 'reclaimed') AS status, reason
@@ -745,8 +747,8 @@ export class Store {
           postings: Boolean(history?.postings),
           first_application: Boolean(history?.first_application),
           queued: Boolean(history?.queued || history?.first_application),
-          claimable,
-          dailyCapReached,
+          claimable: dailyCapBlocksClaims ? 0 : eligible,
+          dailyCapBlocksClaims,
           lastSupervised,
           stopped,
         };

@@ -1,8 +1,9 @@
 # Configuration
 
 Run `jaf doctor` to check for Node.js 24 or newer, Chrome or Chromium, and an
-agent CLI on `PATH`. With valid workspace preferences, doctor requires the
-CLI selected by `workers.agent`. Otherwise either Codex or Claude Code
+agent CLI on `PATH`. In an initialized workspace, doctor requires the CLI
+selected by `workers.agent` even when other preference fields are invalid.
+If doctor cannot determine the configured agent, either Codex or Claude Code
 passes the agent check. Before initialization, doctor reports
 `not_initialized` and points to `jaf init`. Use `--json` to read the full
 report programmatically, including when doctor exits with code 5.

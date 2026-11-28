@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { basename } from "node:path";
+import { z } from "zod";
 import { type AgentKind, findAgentCli } from "../agents/run.js";
 import { findChrome } from "../browser/executable.js";
 import { browserStatus } from "../browser/index.js";
@@ -8,8 +9,10 @@ import {
   type ConfigIssue,
   loadConfig,
   loadPreferences,
+  loadYamlConfig,
   type PreferencesConfig,
   type WorkspacePaths,
+  workerAgentSchema,
 } from "../config/index.js";
 import { cvVariantNames, loadCVSource } from "../cv/index.js";
 import type { CanonicalCV } from "../cv/schema.js";
@@ -109,9 +112,20 @@ export function describeIssue(error: unknown): string {
   const first = Array.isArray(details)
     ? (details[0] as ConfigIssue | undefined)
     : undefined;
-  if (!first?.file) return message;
-  const field = first.path ? ` (${first.path})` : "";
-  return `${basename(first.file)}${field}: ${first.message}`;
+  const field = first?.path ? ` (${first.path})` : "";
+  const issue = (
+    first?.file ? `${basename(first.file)}${field}: ${first.message}` : message
+  ).trimEnd();
+  return /[!?]$/u.test(issue) ? issue : `${issue.replace(/\.+$/u, "")}.`;
+}
+
+const agentOnly = z.object({
+  workers: z.object({ agent: workerAgentSchema.optional() }).optional(),
+});
+
+export function readConfiguredAgent(workspace: WorkspacePaths) {
+  return inspect(() => loadYamlConfig(workspace.preferences, agentOnly)).value
+    ?.workers?.agent;
 }
 
 export function validateRoleVariants(
@@ -165,10 +179,11 @@ export async function checkWorkspace(
   workspace: WorkspacePaths,
 ): Promise<Record<string, Check>> {
   const hasDatabase = existsSync(workspace.db);
-  const configured = hasDatabase
-    ? inspect(() => loadPreferences(workspace)).value
+  const agent = hasDatabase
+    ? (inspect(() => loadPreferences(workspace)).value?.workers.agent ??
+      readConfiguredAgent(workspace))
     : undefined;
-  const prerequisites = checkPrerequisites(configured?.workers.agent);
+  const prerequisites = checkPrerequisites(agent);
   if (
     ![
       workspace.db,

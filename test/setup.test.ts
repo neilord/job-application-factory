@@ -8,6 +8,7 @@ import {
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { checkWorkspace } from "../src/cli/health.js";
 import { setupStatus } from "../src/cli/setup.js";
 import { prepareWorkspace } from "../src/config/index.js";
 import { buildCVs } from "../src/cv/index.js";
@@ -16,7 +17,8 @@ import { Store } from "../src/store/index.js";
 import { seed, temporaryWorkspace } from "./workspace.js";
 
 vi.mock("../src/agents/run.js", () => ({
-  findAgentCli: () => "/fixture/codex",
+  findAgentCli: (agent: string) =>
+    agent === "codex" ? "/fixture/codex" : null,
 }));
 vi.mock("../src/browser/executable.js", () => ({
   findChrome: () => "/fixture/chrome",
@@ -97,6 +99,9 @@ describe("setup status", () => {
   it("reports the ordered steps and detects the answer template after parsing", async () => {
     const fresh = await status();
     expect(fresh.next).toMatchObject({ step: "profile" });
+    expect(fresh.next?.detail).toBe(
+      "profile.yaml (identity.email): The example.com address is a placeholder.",
+    );
     expect(fresh.steps.map(({ id, status }) => [id, status])).toEqual([
       ["prerequisites", "done"],
       ["workspace", "done"],
@@ -122,7 +127,7 @@ describe("setup status", () => {
     writeFileSync(answers, "answers: [");
     expect((await status()).next).toMatchObject({
       step: "answers",
-      detail: expect.stringMatching(/answers\.yaml.*Invalid YAML \(.+\)/),
+      detail: expect.stringMatching(/answers\.yaml.*Invalid YAML \(.+\)\.$/),
     });
     writeFileSync(answers, "answers: []");
     expect((await status()).next).toMatchObject({ step: "cv" });
@@ -142,9 +147,10 @@ describe("setup status", () => {
     expect(await checkStep("profile")).toMatchObject({
       status: "done",
       warnings: expect.arrayContaining([
-        expect.stringContaining("profile.work_authorization "),
-        expect.stringContaining("profile.salary "),
         expect.stringContaining("profile.identity.phone "),
+        expect.stringContaining("profile.location.city "),
+        expect.stringContaining("profile.availability.notice_days "),
+        expect.stringContaining("profile.experience_claims "),
       ]),
     });
     const step = await checkStep("preferences");
@@ -163,19 +169,44 @@ describe("setup status", () => {
       expect(step.warnings).not.toContainEqual(
         expect.stringContaining(`preferences.${kept}`),
       );
-    expect((await checkStep("profile")).warnings).not.toContainEqual(
-      expect.stringContaining("profile.canonical_cv_source"),
-    );
+    const profileWarnings = (await checkStep("profile")).warnings;
+    for (const kept of [
+      "profile.identity.name",
+      "profile.work_authorization",
+      "profile.availability.willing_to_relocate",
+      "profile.salary",
+      "profile.canonical_cv_source",
+    ]) {
+      expect(profileWarnings).not.toContainEqual(expect.stringContaining(kept));
+    }
     expect((await status()).next).toMatchObject({ step: "boards" });
+  });
+
+  it("requires the explicitly configured agent even when preferences are invalid", async () => {
+    const { preferences } = temp.workspace;
+    edit(preferences, "agent: codex", "agent: claude");
+    edit(preferences, "max_years_required: 5", "max_years_required: invalid");
+    expect((await status()).next).toMatchObject({
+      step: "prerequisites",
+      detail:
+        "Install claude (configured in workers.agent) and add it to PATH.",
+    });
+    expect(await checkWorkspace(temp.workspace)).toMatchObject({
+      agents: { status: "missing", detail: { required: "claude" } },
+      config: { status: "invalid" },
+    });
   });
 
   it("requires a CV source before checking preferences and reports read, parse, and schema reasons", async () => {
     personalize();
     rmSync(cvSource);
     for (const [yaml, reason] of [
-      [null, /cv\.yaml: File is missing/],
-      ["sections: [", /cv\.yaml: Invalid YAML \(.+\)/],
-      ["sections: []", /cv\.yaml \(sections\): Define at least one section/],
+      [null, /cv\.yaml: File is missing \(ENOENT\)\.$/],
+      ["sections: [", /cv\.yaml: Invalid YAML \(.+\)\.$/],
+      [
+        "sections: []",
+        /cv\.yaml \(sections\): Define at least one section or a file variant\.$/,
+      ],
     ] as const) {
       if (yaml) writeFileSync(cvSource, yaml);
       expect((await status()).next).toEqual({
@@ -226,7 +257,9 @@ describe("setup status", () => {
     expect(next?.detail).toMatch(
       /engineering: Generated PDF has not been built/,
     );
-    expect(next?.detail).toMatch(/missing: .*PDF file is missing/);
+    expect(next?.detail).toMatch(
+      /missing: .*PDF file is missing.*[^.]\. Supply a readable PDF/,
+    );
     expect(next?.detail).toMatch(/text: .*Expected a %PDF- header/);
     expect(next?.detail).toMatch(/large: .*PDF exceeds/);
     await buildCVs(temp.workspace, "engineering");
@@ -323,6 +356,32 @@ describe("setup status", () => {
       step: "first_application",
       detail: expect.stringContaining("SKIPPED (FIT). Claim another job."),
       command: "jaf next --claim --worker operator",
+    });
+  });
+
+  it("offers ranking before mentioning a zero daily cap", async () => {
+    personalize();
+    await buildCVs(temp.workspace, "engineering");
+    const { preferences } = temp.workspace;
+    edit(preferences, "daily: null", "daily: 0");
+    discover();
+    expect((await status()).next).toEqual({
+      step: "queue",
+      detail:
+        "0 claimable jobs. Run jaf discover, jaf screen, and jaf rank to build the queue.",
+      command: "jaf discover && jaf screen && jaf rank",
+    });
+    rank();
+    expect(await checkStep("queue")).toMatchObject({
+      status: "done",
+      detail:
+        "0 claimable jobs. The daily cap is zero. Ask the user before changing it.",
+    });
+    discover("Software Developer");
+    expect(await checkStep("queue")).toMatchObject({
+      status: "done",
+      detail:
+        "0 claimable jobs. The queue is empty. Run jaf discover, jaf screen, and jaf rank for more jobs.",
     });
   });
 

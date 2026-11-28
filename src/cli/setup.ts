@@ -20,6 +20,7 @@ import {
   checkPrerequisites,
   describeIssue,
   inspect,
+  readConfiguredAgent,
   validateRoleVariants,
 } from "./health.js";
 
@@ -68,15 +69,20 @@ function templateWarnings(
   keys?: string[],
 ): string[] {
   return Object.entries(template).flatMap(([key, example]) => {
-    if (keys && !keys.includes(key)) return [];
+    if (
+      (keys && !keys.includes(key)) ||
+      key.endsWith("_policy") ||
+      typeof example === "boolean"
+    )
+      return [];
     if (isEmptyExample(example)) return [];
     const value = values[key];
     const path = `${prefix}.${key}`;
-    if (isDeepStrictEqual(value, example))
-      return [`${path} still matches the shipped template.`];
     if (isRecord(value) && isRecord(example))
       return templateWarnings(path, value, example);
-    return [];
+    return isDeepStrictEqual(value, example)
+      ? [`${path} still matches the shipped template.`]
+      : [];
   });
 }
 
@@ -148,7 +154,7 @@ async function cvStep(
         variant && "file" in variant
           ? " Supply a readable PDF of at most 5 MiB at the configured path or correct the path."
           : "";
-      return { issue: `${describeIssue(error)}.${fix}` };
+      return { issue: `${describeIssue(error)}${fix}` };
     }
   };
   const results = await Promise.all(required.map(check));
@@ -212,7 +218,9 @@ export async function setupStatus(workspace: WorkspacePaths) {
     ? inspect(() => loadYamlConfig(workspace.preferences, preferencesSchema))
     : undefined;
   const configured = preferences?.value;
-  const agent = configured?.workers.agent;
+  const agent = hasDatabase
+    ? (configured?.workers.agent ?? readConfiguredAgent(workspace))
+    : undefined;
   const missingPrerequisites = Object.values(checkPrerequisites(agent)).filter(
     (check) => !checkPassed(check),
   );
@@ -256,7 +264,7 @@ export async function setupStatus(workspace: WorkspacePaths) {
           false,
           "",
           cv?.issue
-            ? `Fix the CV source: ${cv.issue}.`
+            ? `Fix the CV source: ${cv.issue}`
             : "Configure profile.yaml so jaf can locate the CV source.",
         ),
     stat(workspace.browser).catch(() => undefined),
@@ -267,13 +275,15 @@ export async function setupStatus(workspace: WorkspacePaths) {
   const queueDetail = `${count} claimable ${count === 1 ? "job" : "jobs"}.`;
   const queueRemedy = progress?.stopped
     ? "The workspace is stopped."
-    : progress?.dailyCapReached
-      ? configured?.caps.daily === 0
-        ? "The daily cap is zero. Ask the user before changing it."
-        : "The daily cap is reached. Wait for the cap to reset."
-      : count === 0
-        ? "The queue is empty. Run jaf discover, jaf screen, and jaf rank for more jobs."
-        : "";
+    : !progress?.queued
+      ? "Run jaf discover, jaf screen, and jaf rank to build the queue."
+      : progress.dailyCapBlocksClaims
+        ? configured?.caps.daily === 0
+          ? "The daily cap is zero. Ask the user before changing it."
+          : "The daily cap is reached. Wait for the cap to reset."
+        : count === 0
+          ? "The queue is empty. Run jaf discover, jaf screen, and jaf rank for more jobs."
+          : "";
   const queueHealth = [queueDetail, queueRemedy].filter(Boolean).join(" ");
   const workspaceStep = step(
     "workspace",
@@ -284,7 +294,7 @@ export async function setupStatus(workspace: WorkspacePaths) {
   );
   const preferencesDetail =
     cv?.value === undefined && hasDatabase
-      ? `cv.yaml must load before CV variants can be checked: ${cv?.issue ?? profile?.issue ?? "the CV source path is unavailable"}`
+      ? `cv.yaml must load before CV variants can be checked: ${cv?.issue ?? profile?.issue ?? "the CV source path is unavailable."}`
       : (preferenceCheck?.issue ??
         preferences?.issue ??
         "Customize at least one role family in preferences.yaml.");
@@ -368,9 +378,7 @@ export async function setupStatus(workspace: WorkspacePaths) {
       progress?.queued === true,
       queueHealth,
       queueHealth,
-      progress?.dailyCapReached
-        ? undefined
-        : "jaf discover && jaf screen && jaf rank",
+      "jaf discover && jaf screen && jaf rank",
     ),
     step(
       "browser",
