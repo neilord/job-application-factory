@@ -13,27 +13,36 @@ export function hasPhrase(value: string, phrase: string): boolean {
   return target !== "" && ` ${words(value)} `.includes(` ${target} `);
 }
 
+// Title separators: a spaced match may not span two parts of a title such as
+// "Backend Lead / Data Engineer". A bare hyphen ("Front-end") is not one.
+const TITLE_SEGMENT = /\s+[-\u2013\u2014]\s+|[/|,()]/u;
+
 // Like hasPhrase, but the phrase's words may be spread out, in order, with at
-// most `maxInserted` extra words between them in total. Words must match
-// whole: "Senior Backend Python Developer" contains "Senior Backend
-// Developer", but "Senior Data Engineer" does not contain "Senior Backend
-// Engineer".
+// most `maxInserted` extra words between them in total, within one title
+// segment. Words must match whole: "Senior Backend Python Developer" contains
+// "Senior Backend Developer", but "Senior Data Engineer" does not contain
+// "Senior Backend Engineer", and "Backend Lead / Data Engineer" does not
+// contain "Backend Engineer".
 export function hasSpacedPhrase(
   value: string,
   phrase: string,
   maxInserted = 2,
 ): boolean {
   const target = words(phrase).split(" ").filter(Boolean);
-  const tokens = words(value).split(" ").filter(Boolean);
   if (!target.length) return false;
-  return tokens.some((token, start) => {
-    if (token !== target[0]) return false;
-    let end = start;
-    for (const word of target.slice(1)) {
-      end = tokens.indexOf(word, end + 1);
-      if (end < 0) return false;
-    }
-    return end - start + 1 - target.length <= maxInserted;
+  const span = target.length + maxInserted;
+  return value.split(TITLE_SEGMENT).some((segment) => {
+    const tokens = words(segment).split(" ").filter(Boolean);
+    return tokens.some((token, start) => {
+      if (token !== target[0]) return false;
+      // Greedy in-order match inside the longest allowed window.
+      let next = 1;
+      const limit = Math.min(tokens.length, start + span);
+      for (let i = start + 1; i < limit && next < target.length; i++) {
+        if (tokens[i] === target[next]) next++;
+      }
+      return next === target.length;
+    });
   });
 }
 
