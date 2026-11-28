@@ -175,6 +175,13 @@ const newQualification =
 
 // A list item: a bullet glyph or a number ("1." / "2)") followed by a space.
 const listItem = /^\s*(?:[-*•◦▪]|\d{1,2}[.)])\s+/u;
+// A list item that opens with a requirement heading phrase, such as
+// "- What you need to succeed" or "2. Requirements (must-have)", reads as a
+// heading and ends a benefit section even though it is not an exact match.
+const requirementHeadingStart = new RegExp(
+  `${standardHeading.source.replace(/\$$/u, "")}(?![\\p{L}])`,
+  "iu",
+);
 
 function postingClauses(description: string) {
   let section = "";
@@ -186,7 +193,9 @@ function postingClauses(description: string) {
   }[] = [];
   for (const line of description.split(/\r?\n/u)) {
     if (!line.trim()) continue;
-    const value = line.trim().replace(/^(?:[-*•]\s+|#+\s+)/u, "");
+    const value = line
+      .trim()
+      .replace(/^(?:[-*•◦▪]\s+|\d{1,2}[.)]\s+|#+\s+)/u, "");
     const colon = value.indexOf(":");
     const heading = (colon < 0 ? value : value.slice(0, colon)).trim();
     const recognized =
@@ -201,6 +210,7 @@ function postingClauses(description: string) {
       isBenefitHeading(section) &&
       listItem.test(line) &&
       !recognized &&
+      !requirementHeadingStart.test(heading) &&
       !value.endsWith(":");
     if (isBenefitHeading(section) && !benefitItem) section = "";
     if (

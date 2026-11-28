@@ -215,6 +215,12 @@ describe("prescreen gates", () => {
       ["years", "language"],
     ],
     ["Perks:\n* 10 years of experience", ["years"]],
+    ["Benefits:\n- Gym\n2. Requirements\n- Fluent German", ["language"]],
+    ["Benefits:\n- Gym\n1) Requirements\n- Fluent German (C1)", ["language"]],
+    [
+      "Benefits:\n- Gym\n3. Qualifications\n- Native German speaker",
+      ["language"],
+    ],
     [
       "What we offer:\n* Mentoring from engineers with 10 years of experience.",
       ["years"],
@@ -225,7 +231,12 @@ describe("prescreen gates", () => {
       "Requisitos (imprescindibles):",
       "Skills & experience (essential):",
       "2. Requirements:",
+      "2. Requirements",
+      "1) Requirements",
+      "3. Qualifications",
       "- Requirements:",
+      "- What you need to succeed",
+      "* Requirements (must-have)",
       "Requirements",
     ].map(
       (heading) =>

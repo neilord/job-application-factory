@@ -831,8 +831,10 @@ next recognized heading ends the section. Under a benefit heading, such as
 "What we offer" or "The perks of being a …", only the list items directly
 below it (lines starting with a bullet or a number) skip the language gate,
 unless the item says it is required; every other gate still runs on them.
-Any other line, or a list item that reads as a heading, ends the benefit
-section. An offer of language
+Any other line ends the benefit section, and so does a list item that reads
+as a heading: one that ends with a colon, is a recognized heading (with or
+without a bullet or number such as "2. Requirements"), or opens with a
+requirement heading phrase such as "What you need to succeed". An offer of language
 classes, lessons or courses is not a language requirement unless the same
 part of the clause states a proficiency level. English and low-confidence
 descriptions use the rule result. For confidently non-English descriptions with no rule failure,
