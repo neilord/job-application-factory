@@ -258,8 +258,14 @@ class Store {
     job_id: number;
     status: string;
     reason: string | null;
+    also_dismissed: number[];
   };
-  restoreJob(jobId: number): { job_id: number; status: string };
+  restoreJob(jobId: number): {
+    job_id: number;
+    status: string;
+    also_restored: number[];
+    next_step: string | null;
+  };
   getJob(jobId: number): Job | null;
   getSnapshot(snapshotId: number): JobSnapshot | null;
   getLatestSnapshot(jobId: number): JobSnapshot | null;
@@ -569,7 +575,10 @@ normalized company keys.
 
 Use `jaf jobs dismiss <job_id> [--reason <text>]` during queue review to
 exclude a screened or ranked job. It returns
-`{ "ok": true, "job_id": 42, "status": "dismissed", "reason": "Declined" }`.
+`{ "ok": true, "job_id": 42, "status": "dismissed", "reason": "Declined",
+"also_dismissed": [43] }`, where `also_dismissed` lists the other open jobs
+(closed postings excluded) that share the fingerprint and are dismissed with
+it. Human output names them too.
 For a claimed job, the worker must skip the attempt. Claimed and done jobs
 return `CONFLICT` on dismissal. Dismissal applies to the whole fingerprint,
 including present or future matches on other feeds. A second dismissal for
@@ -581,11 +590,17 @@ Older events are interpreted using their referenced job's current fingerprint.
 Setup queue progress stays complete once a job has been ranked or claimed.
 
 `jaf jobs restore <job_id>` accepts any job ID for the dismissed fingerprint
-and restores the whole group. Screened, ranked, or parked members return to
-`new`. The response gives the selected job's status, typically
-`{ "ok": true, "job_id": 42, "status": "new" }`. Claimed and done members
-retain their status. Run `jaf screen` and `jaf rank` to make open, eligible
-jobs claimable again.
+and restores the whole group. Dismissal never changes a job's stored status,
+and `screen` and `rank` skip dismissed jobs, so every member keeps the status
+it had when dismissed: a ranked job is claimable again at once. The exception
+is a posting whose feed changed while dismissed, which discovery already
+reset to `new`. The response gives the selected job's status, the other open
+members in `also_restored`, and `next_step`: `"jaf screen && jaf rank"` when a
+member is `new`, `"jaf rank"` when one is `screened`, otherwise null, for
+example `{ "ok": true, "job_id": 42, "status": "ready", "also_restored": [43],
+"next_step": null }`. Scores and screen results date from before the
+dismissal; the next `jaf screen` and `jaf rank` refresh them as for any
+ranked job.
 
 ### Status and reason values
 

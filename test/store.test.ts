@@ -224,7 +224,12 @@ describe("Store", () => {
       const first = store.addJob(seed("first")).job;
       const second = store.addJob(seed("second", { ats: "lever" })).job;
       const [dismiss, restore] = reverse ? [second, first] : [first, second];
-      store.dismissJob(dismiss.id, "Fictional dismissal");
+      expect(store.dismissJob(dismiss.id, "Fictional dismissal")).toEqual({
+        job_id: dismiss.id,
+        status: "dismissed",
+        reason: "Fictional dismissal",
+        also_dismissed: [restore.id],
+      });
       expect(store.previewQueue(caps, 10, true)).toMatchObject({
         jobs: [],
         dismissed: [{ id: dismiss.id, reason: "Fictional dismissal" }],
@@ -234,17 +239,34 @@ describe("Store", () => {
       );
       expect(store.restoreJob(restore.id)).toEqual({
         job_id: restore.id,
-        status: "new",
+        status: "ready",
+        also_restored: [dismiss.id],
+        next_step: null,
       });
       expect(store.previewQueue(caps, 10, true)).toMatchObject({
-        jobs: [],
+        jobs: [{ id: first.id }, { id: second.id }],
         dismissed: [],
       });
       expect([first, second].map(({ id }) => store.getJob(id)?.status)).toEqual(
-        ["new", "new"],
+        ["ready", "ready"],
       );
     },
   );
+
+  it("keeps a screened job screened on restore and points at jaf rank", () => {
+    const input = seed("screened");
+    const job = store.addJob({
+      ...input,
+      job: { ...input.job, status: "screened" },
+    }).job;
+    store.dismissJob(job.id, null);
+    expect(store.restoreJob(job.id)).toEqual({
+      job_id: job.id,
+      status: "screened",
+      also_restored: [],
+      next_step: "jaf rank",
+    });
+  });
 
   it.each([false, true])(
     "clears legacy duplicate dismissals when restoring either sibling (newer: %s)",
@@ -259,17 +281,10 @@ describe("Store", () => {
         event.run("2026-01-01T00:00:01Z", String(second.id));
       });
       store.restoreJob(newer ? second.id : first.id);
-      expect(store.previewQueue(caps, 10, true).dismissed).toEqual([]);
-      expect(
-        store.screenJobs(() => ({
-          findings: [
-            { gate: "fixture", result: "pass", evidence: "Fictional" },
-          ],
-        })),
-      ).toHaveLength(2);
-      expect(
-        store.rankJobs(() => ({ score: 1, score_breakdown: {} })).ranked,
-      ).toBe(2);
+      expect(store.previewQueue(caps, 10, true)).toMatchObject({
+        jobs: [{ id: first.id }, { id: second.id }],
+        dismissed: [],
+      });
     },
   );
 

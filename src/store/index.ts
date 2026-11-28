@@ -704,10 +704,32 @@ export class Store {
         jobId,
         { reason, fingerprint: job.fingerprint },
       );
-      return { job_id: jobId, status: "dismissed", reason };
+      return {
+        job_id: jobId,
+        status: "dismissed",
+        reason,
+        also_dismissed: this.openSiblings(job),
+      };
     });
   }
 
+  /** Other open jobs that share the job's fingerprint (company and title). */
+  private openSiblings(job: Job): number[] {
+    return (
+      this.db
+        .prepare(`
+        SELECT id FROM jobs WHERE fingerprint = ? AND id <> ? AND closed_at IS NULL
+        ORDER BY id
+      `)
+        .all(job.fingerprint, job.id) as { id: number }[]
+    ).map(({ id }) => id);
+  }
+
+  /**
+   * Restores a dismissed fingerprint. Dismissal never changes job status and
+   * screening and ranking skip dismissed jobs, so each job keeps the status it
+   * had when dismissed, unless a feed refresh reset a changed posting to new.
+   */
   restoreJob(jobId: number) {
     return transaction(this.db, () => {
       const job = this.getJob(jobId);
@@ -720,12 +742,6 @@ export class Store {
           .get(job.fingerprint)
       )
         throw new JafError("CONFLICT", "Job is not dismissed.");
-      this.db
-        .prepare(`
-        UPDATE jobs SET status = 'new', score = 0, score_breakdown = '{}'
-        WHERE fingerprint = ? AND status IN ('screened', 'ready', 'parked')
-      `)
-        .run(job.fingerprint);
       this.event(
         new Date().toISOString(),
         "jobs restore",
@@ -733,9 +749,20 @@ export class Store {
         jobId,
         { fingerprint: job.fingerprint },
       );
-      const status =
-        job.status === "claimed" || job.status === "done" ? job.status : "new";
-      return { job_id: jobId, status };
+      const also = this.openSiblings(job);
+      const statuses = new Set(
+        [job.id, ...also].map((id) => this.getJob(id)?.status),
+      );
+      return {
+        job_id: jobId,
+        status: job.status,
+        also_restored: also,
+        next_step: statuses.has("new")
+          ? "jaf screen && jaf rank"
+          : statuses.has("screened")
+            ? "jaf rank"
+            : null,
+      };
     });
   }
 

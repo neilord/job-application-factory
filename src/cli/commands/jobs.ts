@@ -4,6 +4,7 @@ import { manualJobSchema, manualJobsSchema } from "../../store/types.js";
 import { validate } from "../../validation.js";
 import {
   type CommandDefinition,
+  humanOutput,
   parseOptions,
   positiveId,
   readJson,
@@ -82,6 +83,15 @@ function additions(args: string[]) {
   ];
 }
 
+/** Dismissal applies to the fingerprint, so name every other job it covers. */
+function siblings(action: string, ids: number[]): string[] {
+  return ids.length
+    ? [
+        `Also ${action} ${ids.length} other open job(s) with the same company and title: ${ids.join(", ")}.`,
+      ]
+    : [];
+}
+
 export const command: CommandDefinition = {
   summary:
     "Add postings from outside supported feeds, or dismiss and restore jobs.",
@@ -110,14 +120,35 @@ export const command: CommandDefinition = {
           values.reason === undefined
             ? null
             : required(values.reason, "reason").trim();
-        return withStore((store) => store.dismissJob(jobId, reason));
+        return withStore((store) => {
+          const result = store.dismissJob(jobId, reason);
+          return {
+            ...result,
+            [humanOutput]: [
+              `Dismissed job ${jobId}.`,
+              ...siblings("dismissed", result.also_dismissed),
+            ].join("\n"),
+          };
+        });
       }
       case "restore": {
         const {
           positionals: [id],
         } = parseOptions(args, {}, 1);
         const jobId = positiveId(id, "job");
-        return withStore((store) => store.restoreJob(jobId));
+        return withStore((store) => {
+          const result = store.restoreJob(jobId);
+          return {
+            ...result,
+            [humanOutput]: [
+              `Restored job ${jobId} (${result.status}).`,
+              ...siblings("restored", result.also_restored),
+              ...(result.next_step
+                ? [`Run ${result.next_step} to queue it again.`]
+                : []),
+            ].join("\n"),
+          };
+        });
       }
       default:
         throw new JafError(

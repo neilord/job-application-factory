@@ -965,6 +965,43 @@ describe("compiled jaf CLI", () => {
     ]);
   });
 
+  it("names every job a fingerprint dismissal covers and restores their status", () => {
+    run(["init"]);
+    const store = Store.open(temp.workspace);
+    let ids: number[];
+    try {
+      ids = [
+        store.addJob(seed("req-1")).job.id,
+        store.addJob(seed("req-2", { ats: "lever" })).job.id,
+        store.addJob(seed("req-3", { ats: "workable" })).job.id,
+      ];
+    } finally {
+      store.close();
+    }
+    const [first, ...others] = ids as [number, ...number[]];
+    const human = (args: string[]) => {
+      const result = spawnSync(process.execPath, [cli, ...args], {
+        cwd: temp.workspace.root,
+        env: temp.env,
+        encoding: "utf8",
+      });
+      expect(result.status, result.stderr).toBe(0);
+      return result.stdout;
+    };
+    expect(human(["jobs", "dismiss", String(first)])).toBe(
+      `Dismissed job ${first}.\nAlso dismissed 2 other open job(s) with the same company and title: ${others.join(", ")}.\n`,
+    );
+    expect(run(["queue"]).jobs).toEqual([]);
+    expect(human(["jobs", "restore", String(others[0])])).toBe(
+      `Restored job ${others[0]} (ready).\nAlso restored 2 other open job(s) with the same company and title: ${[first, others[1]].join(", ")}.\n`,
+    );
+    expect(
+      run(["queue"]).jobs.map(
+        ({ id, status }: { id: number; status: string }) => [id, status],
+      ),
+    ).toEqual(ids.map((id) => [id, "ready"]));
+  });
+
   it("dismisses across feed refreshes, preserves setup progress, and restores for screening", () => {
     run(["init"]);
     configureCandidate();
@@ -1001,6 +1038,7 @@ describe("compiled jaf CLI", () => {
         job_id: id,
         status: "dismissed",
         reason: "Declined in review",
+        also_dismissed: [],
       });
       const refreshed = store.getBoard(board.ats, board.slug);
       if (!refreshed) throw new Error("Expected a registered board.");
@@ -1021,6 +1059,11 @@ describe("compiled jaf CLI", () => {
         added_by: "fixture",
       });
       store.refreshBoard(mirror, [posting], mirror.url);
+      const db = new DatabaseSync(temp.workspace.db, { readOnly: true });
+      const mirrorId = db
+        .prepare("SELECT id FROM jobs WHERE board_id = ?")
+        .get(mirror.id)?.id;
+      db.close();
       expect(run(["screen"]).screened).toBe(0);
       expect(run(["rank"]).ranked).toBe(0);
       expect(run(["queue"])).toEqual({ ok: true, stopped: false, jobs: [] });
@@ -1036,10 +1079,14 @@ describe("compiled jaf CLI", () => {
         }),
       );
       expect(run(["next", "--claim", "--worker", "fixture"]).job).toBeNull();
+      // The changed posting was reset to new by the refresh, so restore
+      // reports that it needs screening and ranking again.
       expect(run(["jobs", "restore", String(id)])).toEqual({
         ok: true,
         job_id: id,
         status: "new",
+        also_restored: [mirrorId],
+        next_step: "jaf screen && jaf rank",
       });
       expect(run(["queue", "--include-dismissed"])).toMatchObject({
         jobs: [],

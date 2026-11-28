@@ -91,8 +91,10 @@ the shipped template. If you stopped the workspace, setup reports
 8. **Inspect the queue.** Run `jaf queue` to preview jobs eligible for a
    claim and review them with the candidate. Dismiss individual jobs with
    `jaf jobs dismiss <job_id> --reason <text>`. Review them with
-   `jaf queue --include-dismissed --json`. To reconsider one, use
-   `jaf jobs restore <job_id>` and run `jaf screen` and `jaf rank` again.
+   `jaf queue --include-dismissed --json`. Dismissal covers every posting
+   with the same company and title; the result lists the others in
+   `also_dismissed`. To reconsider one, use `jaf jobs restore <job_id>`. Jobs
+   keep their earlier status; run the `next_step` it prints, if any.
    Update `preferences.yaml` with the candidate's consent when the review
    reveals a broader preference. `jaf screen --json` lists
    parked jobs with the evidence for each. If the daily cap is reached, wait
