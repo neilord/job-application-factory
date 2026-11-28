@@ -815,9 +815,9 @@ remove soft hyphens and zero-width characters. Unverified claims are grouped
 in a `screening/unverified_agent_finding` flag with their claimed gates and
 quotes.
 
-Batches send up to 6,000 description characters per posting, keeping the
-opening and prioritizing requirements and qualification passages, including
-multilingual headings. When text is omitted, a `screening/partial_agent_review`
+Each posting sends its first 6,000 description characters unbroken, plus up
+to 4,000 more characters from later requirement and qualification passages,
+found by multilingual headings. When text is omitted, a `screening/partial_agent_review`
 flag records the number of original characters sent and the full length.
 Both flags allow ranking and queueing unless another finding fails a gate.
 The worker rechecks the live posting. The cache key covers the full snapshot

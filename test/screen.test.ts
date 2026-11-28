@@ -262,6 +262,28 @@ it("tells the agent to judge each untrusted posting independently", async () => 
   );
 });
 
+it("always sends the first 6,000 characters even when a cue word appears early", async () => {
+  const requirement = "Ein Wohnsitz in Bayern ist Pflicht.";
+  let intro = `${postings.de}\n`;
+  while (intro.length < 1900) intro += `${postings.de}\n`;
+  let middle = "Unser company profile.\n";
+  while (intro.length + middle.length < 2800) middle += `${postings.de}\n`;
+  let tail = "";
+  while (tail.length < 5000) tail += `${postings.de}\n`;
+  const description = `${intro}${middle}${requirement}\n${tail}`;
+  expect(description.indexOf(requirement)).toBeGreaterThan(1800);
+  expect(description.indexOf(requirement)).toBeLessThan(6000);
+  add(description, "early-cue");
+  vi.stubEnv("JAF_TEST_SCREEN_FINDINGS", JSON.stringify([]));
+  await run();
+  const [invocation] = invocations();
+  const [posting] = JSON.parse(
+    invocation?.prompt.split("\nPostings:\n")[1] ?? "[]",
+  );
+  expect(posting.description).toContain(requirement);
+  expect(posting.description.startsWith(description.slice(0, 6000))).toBe(true);
+});
+
 it("prioritizes multilingual requirements after the opening and caches partial coverage", async () => {
   const requirements = [
     "Anforderungen: Vorhandene Sicherheitsfreigabe erforderlich.",
@@ -284,8 +306,9 @@ it("prioritizes multilingual requirements after the opening and caches partial c
   const [posting] = JSON.parse(
     invocation?.prompt.split("\nPostings:\n")[1] ?? "[]",
   );
-  expect(posting.description.length).toBeLessThanOrEqual(6000);
+  expect(posting.description.length).toBeLessThanOrEqual(10000);
   expect(posting.description).toContain(opening);
+  expect(posting.description.startsWith(description.slice(0, 6000))).toBe(true);
   for (const requirement of requirements)
     expect(posting.description).toContain(requirement);
   const reviewed = posting.description.replaceAll("\n[…]\n", "").length;

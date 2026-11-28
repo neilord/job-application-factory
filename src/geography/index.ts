@@ -175,7 +175,8 @@ function locationSegments(location: string): string[] {
 function alternatives(scope: string, aliases: ResolvedAliases): string[] {
   if (exactCountries(scope, aliases)) return [scope];
   return scope.split(/\s*[|/]\s*/u).flatMap((section) => {
-    const parts = section.split(/(\s+(?:or|and)\s+)/iu);
+    // Accept a serial comma before the conjunction ("US, Canada, or Mexico").
+    const parts = section.split(/(,?\s+(?:or|and)\s+)/iu);
     const places = [];
     for (let start = 0; start < parts.length; ) {
       // Keep conjunctions inside recognized names such as Trinidad and Tobago.

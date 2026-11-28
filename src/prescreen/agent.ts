@@ -48,35 +48,32 @@ export function candidateFacts({ profile, preferences }: Config) {
   };
 }
 
-const excerptBudget = 6000;
-const openingLength = 1800;
-const requirementLength = 800;
+// The opening stays contiguous so the agent never sees less than the first
+// 6,000 characters; later requirement sections get extra windows on top.
+const openingLength = 6000;
+const excerptBudget = 10000;
+const requirementLength = 700;
 const omission = "\n[…]\n";
 const requirementCue =
   /(?<![\p{L}\p{N}])(?:requirements?|qualifications?|essential criteria|must have|profile|application instructions|anforderungen|qualifikationen|voraussetzungen|bewerbung|requisitos|requerimientos|qualificações|perfil|exigences|profil|prérequis|wymagania|kwalifikacje|requisiti|vereisten|krav|応募資格|必須条件|任职要求|지원 자격)(?![\p{L}\p{N}])/giu;
 
 function postingExcerpt(description: string) {
-  if (description.length <= excerptBudget)
+  if (description.length <= openingLength)
     return { text: description, reviewed: description.length };
 
   const sections: string[] = [];
   let remaining = excerptBudget - openingLength;
   let end = openingLength;
-  let firstSection = description.length;
   for (const { index } of description.matchAll(requirementCue)) {
     if (index < end) continue;
     const length = Math.min(requirementLength, remaining - omission.length);
     if (length <= 0) break;
-    firstSection = Math.min(firstSection, index);
     const section = description.slice(index, index + length);
     sections.push(section);
     end = index + section.length;
     remaining -= section.length + omission.length;
   }
-  const opening = description.slice(
-    0,
-    Math.min(firstSection, openingLength + remaining),
-  );
+  const opening = description.slice(0, openingLength);
   return {
     text: [opening, ...sections].join(omission),
     reviewed:

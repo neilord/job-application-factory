@@ -301,8 +301,8 @@ include `Júnior`, `Sênior`, and `Sénior`. Record any actual clearances in
 Agent review uses `workers.agent`, `workers.model`, and `workers.effort` and
 counts toward the configured agent's usage. Each batch sends excerpts from
 the postings and the candidate facts needed to check eligibility. For long
-descriptions jaf keeps the opening and prioritizes qualification and
-requirement text within 6,000 characters. Partial reviews and unverifiable
+descriptions jaf sends the first 6,000 characters unbroken and adds up to
+4,000 characters from later requirement and qualification sections. Partial reviews and unverifiable
 quotes are flagged. Flagged jobs can rank and queue, and the worker checks
 the live posting. Run
 `jaf screen --no-agent` to use local rules and any applicable cached reviews
