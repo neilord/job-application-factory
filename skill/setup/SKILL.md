@@ -372,9 +372,10 @@ screening and ranking flow. See the [manual posting commands](../../docs/CONTRAC
 
 Run `jaf screen --summary --json`. Its `gate_summary` counts parked postings
 by failing gate, and `near_misses` lists the titles parked only because no
-role family matched. Titles sharing words with a role family title or
-synonym come first, then the rest, each by count; each entry's `relevance`
-lists the shared words, ignoring function and seniority words. An empty
+role family matched. Each entry's `relevance` lists the words it shares
+with a role family title or synonym, ignoring function and seniority words.
+Entries sort by the number of shared words, then by count, so a title
+sharing no word comes after every title that shares one. An empty
 `relevance` means no shared word, but such titles can still be relevant
 (another wording of the same role), so scan the whole list. Pass
 `--near-misses <n>` (up to 200) to see more when relevant titles may sit

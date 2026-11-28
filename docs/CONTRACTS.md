@@ -1050,6 +1050,8 @@ group's most common spelling of that cut title, `count` the number of
 postings, and `sample_job_id` the lowest job ID in the group. `relevance`
 lists the words the title shares with any role family title or synonym,
 compared in lowercase and singular form (as in role family matching), with
+a hyphenated compound kept as one word without its hyphens ("Front-end" and
+"Frontend" both give "frontend"), and with
 function words (such as "and", "of", "und", "van") and seniority words (such
 as "senior", "lead", "head") ignored. Entries are sorted by the number of
 `relevance` words, highest first, then by `count`, then by `title`, so titles

@@ -53,12 +53,15 @@ const IGNORED_WORDS: ReadonlySet<string> = new Set(
 );
 
 // A title's role words: normalized, split on anything but letters, digits,
-// "+" and "#", folded to singular (see singularWord) and without
-// IGNORED_WORDS. "Senior AI Engineers" -> ["ai", "engineer"]; short words
-// such as "ai" and "qa" count.
+// "+", "#" and "-", folded to singular (see singularWord) and without
+// IGNORED_WORDS. A hyphenated compound stays one word with its hyphens
+// dropped, so "Front-end" and "Frontend" share "frontend" while "Back-end"
+// does not share "end" with "Front-end". "Senior AI Engineers" ->
+// ["ai", "engineer"]; short words such as "ai" and "qa" count.
 function relevanceWords(value: string): string[] {
   return normalizeIdentity(value)
-    .split(/[^\p{L}\p{N}+#]+/u)
+    .split(/[^\p{L}\p{N}+#-]+/u)
+    .map((word) => word.replace(/-/gu, ""))
     .filter(Boolean)
     .map(singularWord)
     .filter((word) => !IGNORED_WORDS.has(word));

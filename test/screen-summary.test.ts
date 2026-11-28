@@ -159,6 +159,35 @@ describe("screen summary", () => {
     ).toMatchObject({ relevance: [] });
   });
 
+  it("keeps hyphenated compounds as one relevance word", () => {
+    const families = [
+      {
+        name: "frontend",
+        titles: ["Front-end Developer"],
+        synonyms: [],
+        cv_variant: "default",
+      },
+    ];
+    const titles = new Map([
+      [1, "Back-end Engineer"],
+      [2, "Back-end Engineer"],
+      [3, "E-commerce Manager"],
+      [4, "Frontend Engineer"],
+    ]);
+    const parked = [...titles.keys()].map((job_id) => ({
+      job_id,
+      findings: [fail(ROLE_FAMILY_GATE)],
+    }));
+    const { near_misses } = summarizeParked(parked, titles, { families });
+    expect(
+      near_misses.map(({ title, relevance }) => ({ title, relevance })),
+    ).toEqual([
+      { title: "Frontend Engineer", relevance: ["frontend"] },
+      { title: "Back-end Engineer", relevance: [] },
+      { title: "E-commerce Manager", relevance: [] },
+    ]);
+  });
+
   it("orders by count alone when no family is given", () => {
     const { near_misses } = summarizeParked(
       [
