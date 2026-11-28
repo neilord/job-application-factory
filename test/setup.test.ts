@@ -425,7 +425,7 @@ describe("setup status", () => {
     discover();
     expect((await status()).next).toMatchObject({
       step: "queue",
-      command: "jaf discover && jaf screen && jaf rank",
+      command: "jaf discover && jaf screen --summary && jaf rank",
     });
     rank();
     expect(await checkStep("queue")).toMatchObject({
@@ -469,7 +469,7 @@ describe("setup status", () => {
       step: "queue",
       detail:
         "0 claimable jobs. Run jaf discover, jaf screen, and jaf rank to build the queue.",
-      command: "jaf discover && jaf screen && jaf rank",
+      command: "jaf discover && jaf screen --summary && jaf rank",
     });
     rank();
     expect(await checkStep("queue")).toMatchObject({

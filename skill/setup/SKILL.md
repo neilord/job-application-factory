@@ -374,7 +374,7 @@ preference changes before saving them. Setup keeps the queue step done once a
 job has been ranked or claimed. If a positive daily cap blocks ranked jobs,
 wait for it to reset.
 If the cap is zero and blocks ranked jobs, ask the user before changing it.
-If the queue is empty, run `jaf discover`, `jaf screen`, and `jaf rank`.
+If the queue is empty, run `jaf discover`, `jaf screen --summary --json`, and `jaf rank`.
 Use `jaf screen --summary --json` for routine screening output. Use
 `jaf screen --json` only when you need each parked job's evidence; it lists
 every parked posting and can be very large.

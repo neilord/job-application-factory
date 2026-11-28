@@ -391,7 +391,7 @@ export async function setupStatus(workspace: WorkspacePaths) {
       progress?.queued === true,
       queueHealth,
       queueHealth,
-      "jaf discover && jaf screen && jaf rank",
+      "jaf discover && jaf screen --summary && jaf rank",
     ),
     step(
       "browser",
