@@ -387,7 +387,9 @@ user through
 posting URL, score, and score breakdown. If it shows roles they would
 decline, ask why and use `jaf jobs dismiss <job_id> --reason <text>`. This
 removes every posting with the same normalized company and title from the
-queue. Review these groups with `jaf queue --include-dismissed --json`.
+queue. Do not propose dismissing a role only because it asks for up to 2
+years more experience than the candidate has, unless the posting marks the
+minimum as strict or it is a licensing or legal requirement. Review these groups with `jaf queue --include-dismissed --json`.
 Use `jaf jobs restore <job_id>` for any posting in the group, then screen
 and rank again if they reconsider. Confirm any broader
 preference changes before saving them. Setup keeps the queue step done once a

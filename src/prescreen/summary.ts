@@ -37,7 +37,8 @@ export interface SummaryOptions {
 }
 
 // Words that say nothing about the role: grammatical function words in the
-// languages postings commonly use, and seniority or level words. "Senior
+// languages postings commonly use, and seniority or level words (as in
+// prescreen/vocabulary, where "manager" and "director" are levels). "Senior
 // Barkeeper" must not look relevant to "Senior Software Engineer".
 const IGNORED_WORDS: ReadonlySet<string> = new Set(
   [
@@ -47,18 +48,20 @@ const IGNORED_WORDS: ReadonlySet<string> = new Set(
     "le la les des du et y el del", // French and Spanish
     "senior sr junior jr mid level intermediate lead principal staff chief",
     "head intern internship trainee i ii iii iv 1 2 3",
+    "manager director executive vp", // seniority levels in prescreen/vocabulary
   ].flatMap((line) => line.split(" ")),
 );
 
 // A title's role words: normalized, split on anything but letters, digits,
-// "+" and "#", without IGNORED_WORDS and folded to singular (see
-// singularWord). "Senior AI Engineers" -> ["ai", "engineer"]; short words
+// "+" and "#", folded to singular (see singularWord) and without
+// IGNORED_WORDS. "Senior AI Engineers" -> ["ai", "engineer"]; short words
 // such as "ai" and "qa" count.
 function relevanceWords(value: string): string[] {
   return normalizeIdentity(value)
     .split(/[^\p{L}\p{N}+#]+/u)
-    .filter((word) => word && !IGNORED_WORDS.has(word))
-    .map(singularWord);
+    .filter(Boolean)
+    .map(singularWord)
+    .filter((word) => !IGNORED_WORDS.has(word));
 }
 
 const familyWordsCache = new WeakMap<readonly RoleFamily[], Set<string>>();

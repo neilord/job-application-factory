@@ -93,6 +93,9 @@ describe("screen summary", () => {
     add("Verkäufer im Einzelhandel", 25);
     add("Senior Barista", 20);
     add("Lead Data Annotator", 12);
+    add("Store Managers", 10);
+    // Shares only the generic "ai" with the family synonym.
+    add("AI Trainers Network", 35);
     // Relevant titles with few postings.
     add("AI Engineer - Remote", 2);
     add("Implementation Specialists", 1);
@@ -101,31 +104,39 @@ describe("screen summary", () => {
 
     const { near_misses } = summarizeParked(parked, titles, {
       families,
-      limit: 5,
+      limit: 6,
     });
     expect(near_misses).toEqual([
       {
         title: "Senior AI Solutions Consultant",
         count: 1,
-        sample_job_id: 132,
+        sample_job_id: 177,
         relevance: ["ai", "consultant", "solution"],
       },
       {
         title: "AI Engineer",
         count: 2,
-        sample_job_id: 128,
+        sample_job_id: 173,
         relevance: ["ai", "engineer"],
+      },
+      // A single generic shared word ranks with other one-word matches,
+      // where count decides.
+      {
+        title: "AI Trainers Network",
+        count: 35,
+        sample_job_id: 138,
+        relevance: ["ai"],
       },
       {
         title: "Implementation Specialists",
         count: 1,
-        sample_job_id: 130,
+        sample_job_id: 175,
         relevance: ["implementation"],
       },
       {
         title: "Solution Engineering Manager",
         count: 1,
-        sample_job_id: 131,
+        sample_job_id: 176,
         relevance: ["solution"],
       },
       {
@@ -142,6 +153,9 @@ describe("screen summary", () => {
     ).toMatchObject({ relevance: [] });
     expect(
       all.near_misses.find(({ title }) => title === "Lead Data Annotator"),
+    ).toMatchObject({ relevance: [] });
+    expect(
+      all.near_misses.find(({ title }) => title === "Store Managers"),
     ).toMatchObject({ relevance: [] });
   });
 
