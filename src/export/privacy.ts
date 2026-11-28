@@ -15,7 +15,7 @@ const secretValue =
   /["'`*]*[\p{L}\p{N}#%+/_.=-][^\s"'<>;,`*)]*(?:[ -]\d{2,4}\b)?["'`*]*/u.source;
 const assignment = /["'`]*\s*[:=]\s*/.source;
 const labeledSecret = new RegExp(
-  `(\\b(?:(?:${credential}|(?:your|the|use|enter|paste) (?:\\d[- ]digit )?code)\\b${separator}|(?:token|password)\\b${assignment}))${secretValue}`,
+  `(\\b(?:(?:${credential}|(?:your|the|use|enter|paste) (?:\\d[- ]digit )?code)\\b${separator}|(?:token|password|(?:[a-z0-9]+[-_ ])*api[-_ ]key)\\b${assignment}))${secretValue}`,
   "giu",
 );
 const urlPattern = /https?:\/\/[^\s<>"'`()[\]]+/gi;
@@ -52,6 +52,10 @@ function publicUrl(raw: string, posting = false): string {
 
 export function scrubText(text: string): string {
   return text
+    .replace(
+      /(\b(?:proxy-)?authorization["'`]*\s*[:=]\s*["'`]*\s*(?:bearer|basic)\s+)[^\s"'\x60,;]+/gi,
+      (_, label) => `${label}${redacted}`,
+    )
     .replace(
       /^(?=.*https?:\/\/).*(?:\b(?:e[-_ ]?mail|security|verification|confirmation|activation|one[-_ ]?time|magic)[-_ ]*(?:link|url)\b|\b(?:verify|confirm) your (?:e-mail|email|account)\b).*$/gim,
       redacted,

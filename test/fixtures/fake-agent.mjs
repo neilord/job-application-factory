@@ -26,6 +26,15 @@ if (process.env.JAF_TEST_AGENT_MODE === "limit") {
   await new Promise((resolve) => setTimeout(resolve, 10));
   console.error(second);
   process.exitCode = 1;
+} else if (process.env.JAF_TEST_AGENT_MODE === "scout-error") {
+  console.log("Fictional stdout should stay private");
+  console.error("x".repeat(6 * 1024 * 1024));
+  for (let i = 1; i <= 24; i++) console.error(`Fictional diagnostic ${i}`);
+  console.error("verification code: 123456");
+  console.error("OPENAI_API_KEY=fictional-api-secret");
+  console.error("Authorization: Bearer fictional-bearer-secret");
+  console.error("Failed to start the fictional agent sandbox");
+  process.exitCode = 17;
 } else if (process.env.JAF_TEST_AGENT_MODE === "secrets") {
   process.stdout.write("123");
   process.stderr.write("Verification link: https://example.com/ver");
@@ -45,6 +54,15 @@ if (process.env.JAF_TEST_AGENT_MODE === "limit") {
       },
     ],
   };
+  if (process.env.JAF_TEST_AGENT_MODE === "scout-partial") {
+    proposal.boards.push({
+      ats: "ashby",
+      slug: "fictional-books",
+      company: "Fictional Books",
+      region: null,
+      evidence_url: "https://fictional.example.test/careers",
+    });
+  }
   if (args.includes("--output-schema")) {
     const schema = JSON.parse(
       readFileSync(args[args.indexOf("--output-schema") + 1], "utf8"),

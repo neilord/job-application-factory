@@ -51,7 +51,7 @@ it("runs scout through the CLI and validates the proposed board before saving it
       "https://jobs.ashbyhq.com/robots.txt",
       "https://jobs.ashbyhq.com/example",
     ]);
-    expect(result).toMatchObject({ results: [{ postings: 0 }], failures: [] });
+    expect(result).toMatchObject({ results: [{ postings: 0 }], failed: [] });
     expect(store.listBoards()).toMatchObject([
       { ats: "ashby", slug: "example", added_by: "scout" },
     ]);
@@ -107,10 +107,93 @@ it("rejects a scout proposal for a board whose provider names a different employ
           return run(store);
         },
       }),
-    ).rejects.toMatchObject({ code: "DISCOVERY" });
+    ).rejects.toMatchObject({
+      code: "DISCOVERY",
+      details: {
+        results: [],
+        failed: [
+          {
+            board: { ats: "ashby", slug: "example" },
+            reason: expect.stringContaining("could not corroborate"),
+          },
+        ],
+      },
+    });
     expect(store.listBoards()).toEqual([]);
   } finally {
     store.close();
+    temp.cleanup();
+  }
+});
+
+it("succeeds when at least one board registers and reports the rest", async () => {
+  const temp = temporaryWorkspace();
+  prepareWorkspace(temp.workspace);
+  const store = Store.open(temp.workspace, { create: true });
+  try {
+    setupAgent(temp.workspace.root);
+    vi.stubEnv("JAF_TEST_AGENT_MODE", "scout-partial");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(async (raw) => {
+        const url = String(raw);
+        if (url.endsWith("/robots.txt"))
+          return new Response(null, { status: 404 });
+        return Response.json({
+          jobs: [],
+          companyName: url.endsWith("/example")
+            ? "Example"
+            : "Unrelated Employer",
+        });
+      }),
+    );
+    await expect(
+      command.run(["--count", "2"], {
+        workspace: temp.workspace,
+        async withStore(run) {
+          return run(store);
+        },
+      }),
+    ).resolves.toMatchObject({
+      results: [{ ats: "ashby", slug: "example", postings: 0 }],
+      failed: [
+        {
+          board: { ats: "ashby", slug: "fictional-books" },
+          reason: expect.stringContaining("could not corroborate"),
+        },
+      ],
+    });
+    expect(store.listBoards()).toMatchObject([{ slug: "example" }]);
+  } finally {
+    store.close();
+    temp.cleanup();
+  }
+});
+
+it("reports the scout exit status and the last 20 stderr lines with secrets scrubbed", async () => {
+  const temp = temporaryWorkspace();
+  try {
+    prepareWorkspace(temp.workspace);
+    setupAgent(temp.workspace.root);
+    vi.stubEnv("JAF_TEST_AGENT_MODE", "scout-error");
+    const failure = await scoutBoards(loadPreferences(temp.workspace), 1).catch(
+      (error: unknown) => error,
+    );
+    expect(failure).toMatchObject({ code: "DISCOVERY" });
+    if (!(failure instanceof Error)) throw new Error("Expected a scout error.");
+    const [summary, label, ...stderr] = failure.message.split("\n");
+    expect(summary).toContain("exit status 17");
+    expect(label).toBe("Agent stderr:");
+    expect(stderr).toHaveLength(20);
+    expect(stderr[0]).toBe("Fictional diagnostic 9");
+    expect(stderr.at(-1)).toBe("Failed to start the fictional agent sandbox");
+    expect(stderr.slice(-4, -1)).toEqual([
+      "verification code: [redacted verification data]",
+      "OPENAI_API_KEY=[redacted verification data]",
+      "Authorization: Bearer [redacted verification data]",
+    ]);
+    expect(failure.message).not.toContain("Fictional stdout");
+  } finally {
     temp.cleanup();
   }
 });

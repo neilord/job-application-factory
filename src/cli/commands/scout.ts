@@ -1,10 +1,7 @@
 import { loadPreferences } from "../../config/index.js";
 import { PublicHttp } from "../../discovery/http.js";
 import { JafError } from "../../errors.js";
-import {
-  registerBoards,
-  requireSuccessfulBoards,
-} from "../../registry/index.js";
+import { registerBoards } from "../../registry/index.js";
 import { scoutBoards } from "../../scout/index.js";
 import { type CommandDefinition, parseOptions } from "../command.js";
 
@@ -30,7 +27,7 @@ export const command: CommandDefinition = {
           "DISCOVERY",
           "Scout found no valid board proposals.",
         );
-      const result = await registerBoards(
+      const { results, failures } = await registerBoards(
         store,
         PublicHttp.forWorkspace(context.workspace),
         proposals.map(({ spec }) => spec),
@@ -41,7 +38,14 @@ export const command: CommandDefinition = {
         slug: spec.slug,
         evidence_url,
       }));
-      return requireSuccessfulBoards({ ...result, requested: count, evidence });
+      const failed = failures.map(({ ats, slug, message }) => ({
+        board: { ats, slug },
+        reason: message,
+      }));
+      const result = { results, failed, requested: count, evidence };
+      if (!results.length)
+        throw new JafError("DISCOVERY", "Scout registered no boards.", result);
+      return result;
     });
   },
 };

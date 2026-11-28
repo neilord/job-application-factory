@@ -602,7 +602,12 @@ Scout reads `preferences.yaml` and uses its configured Codex CLI or Claude
 Code agent. The prompt contains role, location, work mode, seniority, company,
 and exclusion preferences. The result carries an evidence URL for each
 proposal, and the registry independently validates the ATS feed. The count is
-an upper limit and defaults to 100.
+an upper limit and defaults to 100. Registering at least one board yields
+`ok: true` and exit 0. The response reports successful registrations in
+`results` and registration errors in `failed: Array<{ board: { ats, slug }, reason }>`.
+If no board registers, scout exits with `DISCOVERY`. Agent failures report
+the exit status or terminating signal when available, with up to 20 lines
+of stderr after secret redaction.
 
 Successful discovery reports `fetched`, `added`, `refreshed`, `closed`, and
 `snapshots` per board. Jobs are upserted by ATS and posting ID. Newly discovered

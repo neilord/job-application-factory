@@ -26,8 +26,10 @@ export interface AgentRun {
   pid: number;
   done: Promise<{
     exitCode: number | null;
+    exitSignal?: NodeJS.Signals;
     usageLimited: boolean;
     output: string;
+    stderrTail?: string;
   }>;
   kill(): void;
 }
@@ -40,6 +42,7 @@ const usageLimits = {
     /(?:hit your (?:usage |session |weekly )?limit|(?:usage|session|weekly) limit (?:reached|exceeded)|out of extra usage|credit balance is too low|rate_limit_error)/i,
 };
 const outputLimit = 5 * 1024 * 1024;
+const stderrTailLimit = 64 * 1024;
 
 export function findAgentCli(
   kind: AgentKind,
@@ -166,6 +169,8 @@ export function runAgent(o: RunAgentOptions): AgentRun {
     let usageLimited = false;
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
+    let tail = Buffer.alloc(0);
+    let tailTruncated = false;
     function collect(stream: typeof child.stdout, chunks: Buffer[]) {
       let size = 0;
       let recent = "";
@@ -210,6 +215,12 @@ export function runAgent(o: RunAgentOptions): AgentRun {
           chunks.push(chunk.subarray(0, outputLimit - size));
           size += chunk.length;
         }
+        if (o.captureOutput !== false && stream === child.stderr) {
+          const buffered = Buffer.concat([tail, chunk]);
+          const excess = Math.max(0, buffered.length - stderrTailLimit);
+          tailTruncated ||= excess > 0;
+          tail = buffered.subarray(excess);
+        }
       });
     }
     collect(child.stdout, stdout);
@@ -222,7 +233,7 @@ export function runAgent(o: RunAgentOptions): AgentRun {
     });
     // Kill lingering tools before waiting on pipes they may still hold open.
     if (!windows) child.once("exit", () => killGroup("SIGKILL"));
-    child.once("close", (exitCode) => {
+    child.once("close", (exitCode, exitSignal) => {
       finished = true;
       if (forceKill) {
         clearTimeout(forceKill);
@@ -239,7 +250,24 @@ export function runAgent(o: RunAgentOptions): AgentRun {
         ]
           .filter(Boolean)
           .join("\n");
-        complete({ exitCode, usageLimited, output });
+        const firstLine = tailTruncated ? tail.indexOf(0x0a) + 1 : 0;
+        const stderrTail =
+          tailTruncated && firstLine === 0
+            ? "[Oversized stderr line omitted.]"
+            : tail
+                .subarray(firstLine)
+                .toString()
+                .trimEnd()
+                .split(/\r?\n/)
+                .slice(-20)
+                .join("\n");
+        complete({
+          exitCode,
+          ...(exitSignal ? { exitSignal } : {}),
+          usageLimited,
+          output,
+          ...(stderrTail ? { stderrTail } : {}),
+        });
       }
     });
     o.signal?.addEventListener("abort", kill, { once: true });

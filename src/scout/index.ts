@@ -5,6 +5,7 @@ import { z } from "zod";
 import { runAgent } from "../agents/run.js";
 import type { PreferencesConfig } from "../config/index.js";
 import { JafError } from "../errors.js";
+import { scrubText } from "../export/privacy.js";
 import { atsSchema, boardSchema } from "../registry/schema.js";
 import { validate } from "../validation.js";
 
@@ -26,8 +27,9 @@ async function runScout(
   prompt: string,
   extraArgs: string[],
 ): Promise<string> {
+  let result: Awaited<ReturnType<typeof runAgent>["done"]>;
   try {
-    const result = await runAgent({
+    result = await runAgent({
       agent: workers.agent,
       cwd,
       prompt,
@@ -35,20 +37,27 @@ async function runScout(
       extraArgs,
       signal: AbortSignal.timeout(20 * 60 * 1000),
     }).done;
-    if (result.usageLimited)
-      throw new JafError(
-        "DISCOVERY",
-        `${workers.agent} reported a usage limit.`,
-      );
-    if (result.exitCode === 0) return result.output;
   } catch (error) {
-    if (error instanceof JafError) {
-      throw new JafError("DISCOVERY", error.message);
-    }
+    const reason = scrubText(
+      error instanceof Error ? error.message : String(error),
+    );
+    throw new JafError(
+      "DISCOVERY",
+      `${workers.agent} scout could not run: ${reason}`,
+    );
   }
+  if (result.exitCode === 0 && !result.usageLimited) return result.output;
+  const status =
+    result.exitCode !== null
+      ? `exit status ${result.exitCode}`
+      : (result.exitSignal ?? "no exit status");
+  const usage = result.usageLimited ? " The agent reported a usage limit." : "";
+  const stderr = result.stderrTail
+    ? `\nAgent stderr:\n${scrubText(result.stderrTail)}`
+    : "";
   throw new JafError(
     "DISCOVERY",
-    `${workers.agent} scout failed. Check CLI authentication, availability, and the configured model and effort.`,
+    `${workers.agent} scout failed (${status}).${usage}${stderr}`,
   );
 }
 
