@@ -6,7 +6,7 @@ import { prepareWorkspace } from "../src/config/index.js";
 import { JafError } from "../src/errors.js";
 import { boardUrl } from "../src/registry/schema.js";
 import { Store } from "../src/store/index.js";
-import { temporaryWorkspace } from "./workspace.js";
+import { seed, temporaryWorkspace } from "./workspace.js";
 
 vi.mock("../src/agents/structured.js", () => ({
   runStructuredAgent: vi.fn(),
@@ -231,6 +231,30 @@ it("keeps earlier registrations and reports a later round's agent failure", asyn
       },
     ],
   });
+});
+
+it("still scouts employers that only have a seeded or unsupported board", async () => {
+  store.addJob(
+    seed("fictional-seed-job", {
+      ats: "workday",
+      company: "Fictional Seed Co",
+    }),
+  );
+  stubFeeds({ "seed-co": "Fictional Seed Co" });
+  queueRounds([{ slug: "seed-co", company: "Fictional Seed Co" }]);
+  await expect(scout(1)).resolves.toMatchObject({
+    results: [{ slug: "seed-co" }],
+    rounds: [{ round: 1, proposed: 1, skipped: 0, registered: 1 }],
+  });
+  const excluded = JSON.parse(
+    prompts()[0]?.split("Boards to exclude:\n")[1] ?? "",
+  );
+  expect(excluded.already_registered).toEqual([
+    {
+      board: "greenhouse:fictional-existing",
+      company: "Fictional Existing Co",
+    },
+  ]);
 });
 
 it("fails when the agent only proposes boards that are already registered", async () => {

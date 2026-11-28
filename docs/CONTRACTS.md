@@ -734,9 +734,10 @@ new registrations and defaults to 100. Scout asks the agent in rounds, up to
 3, until that many new boards register. It stops early when a round registers
 no new board. Each round's prompt lists the boards already registered in the
 workspace and the boards that failed this run, as `ats:slug` with the company,
-and tells the agent not to propose them again. Scout skips a proposal for one
-of those boards, or for an employer that already has a registered board,
-without registering it. Registering at least one board yields `ok: true` and
+and tells the agent not to propose them again. Manually seeded or unsupported
+boards are not listed. Scout skips a proposal for a listed board, for an
+employer that already has a listed registered board, or beyond the remaining
+target, without registering it. Registering at least one board yields `ok: true` and
 exit 0. `rounds: Array<{ round, requested, proposed, skipped, registered,
 failed, error? }>` reports each round, where `requested` is the remaining
 target, `registered + failed + skipped = proposed`, and `error` carries an

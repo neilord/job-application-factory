@@ -277,7 +277,7 @@ and stops early when a round adds nothing new. It can register fewer boards
 than the target. Suggest `--count 10` to `20` for a first run.
 It takes several minutes and uses agent usage. Read the whole output, not a
 `tail` of it: each round's line shows how many boards were proposed,
-registered, failed, and skipped as already known; the failure summary groups
+registered, failed, and skipped (already known or beyond the target); the failure summary groups
 failed boards by reason; and boards flagged `postings: 0` registered but have
 no open jobs. With `--json`, read `rounds`, `failure_summary`, and
 `empty_boards`. Running scout again only adds employers not yet registered. Review the results with

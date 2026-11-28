@@ -2,6 +2,7 @@ import { loadPreferences } from "../../config/index.js";
 import { PublicHttp } from "../../discovery/http.js";
 import { JafError } from "../../errors.js";
 import { registerBoards } from "../../registry/index.js";
+import { registeredSpec } from "../../registry/schema.js";
 import {
   proposeBoards,
   scoutReport,
@@ -33,8 +34,11 @@ export const command: CommandDefinition = {
       const http = PublicHttp.forWorkspace(context.workspace);
       const { results, failures, evidence, rounds } = await scoutRounds({
         count,
+        // Seeded or unsupported boards are never discovered, so their
+        // employers stay open to scout.
         registered: store
           .listBoards()
+          .filter((board) => registeredSpec(board))
           .map(({ ats, slug, company }) => ({ ats, slug, company })),
         propose: (remaining, known) =>
           proposeBoards(preferences, remaining, known),
