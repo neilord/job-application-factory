@@ -443,6 +443,9 @@ export async function setupStatus(workspace: WorkspacePaths) {
   return {
     complete: next === null,
     next,
+    rehearsal: Boolean(
+      lstatSync(workspace.rehearsal, { throwIfNoEntry: false }),
+    ),
     steps: steps.map(({ id, status, detail, warnings }) => ({
       id,
       status,

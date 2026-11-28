@@ -45,3 +45,7 @@ the employer. Use the approved CV and any required application details. Never
 send it. Record `DRAFTED` after confirming the draft is saved. When email is
 disabled, record `MANUAL` with the employer’s instructions. If the inbox is
 signed out, record `NEEDS_USER`.
+
+In a rehearsal claim, do not create the draft. Record `DRAFTED` with the
+recipient and a summary of the prepared message as evidence. The job returns
+to the queue when rehearsal ends.

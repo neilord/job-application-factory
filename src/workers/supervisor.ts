@@ -109,6 +109,10 @@ export function workspaceStopped(workspace: WorkspacePaths) {
   return Boolean(lstatSync(workspace.stop, { throwIfNoEntry: false }));
 }
 
+export function workspaceRehearsal(workspace: WorkspacePaths) {
+  return Boolean(lstatSync(workspace.rehearsal, { throwIfNoEntry: false }));
+}
+
 interface RunningWorker {
   run: AgentRun;
   done: Promise<void>;
@@ -229,6 +233,7 @@ export async function supervise({
           : []),
         "Use jaf from PATH for shell commands. Keep the claim token returned by next and pass --claim-token to guarded commands.",
         "Follow the skill's authorization and submit safeguards. If the site rate-limits a claim, stop on that site and record BLOCKED with the observed rate-limit evidence. Exit when the queue is empty or the workspace is stopped.",
+        "Each claim reports rehearsal. When it is true, follow the skill's rehearsal rules: fill and review the whole form but never submit, send, or click a final submit control, then record DRAFTED with a screenshot and evidence. jaf refuses mark-click and form submit with REHEARSAL; never work around it.",
       ].join("\n"),
       cwd: workspace.root,
       ...(settings.log_transcripts

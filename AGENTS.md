@@ -62,6 +62,14 @@ gave when the operator started them.
   only when the user explicitly asks. Never create or delete the workspace
   `STOP` file yourself. `jaf workers stop`, which drains workers, is fine at
   the user's request.
+- **Rehearsal turns off only at the user's request.** `jaf rehearse on`
+  makes jaf refuse every submit so workers can be benchmarked on real forms
+  without applying. `jaf rehearse off` re-enables real submissions, so run
+  it only when the user explicitly asks. It refuses while workers run.
+  Benchmark: `jaf rehearse on`, `jaf workers start` with consent,
+  `jaf stats --timing --mode rehearsal`, `jaf workers stop`, then
+  `jaf rehearse off` when the user asks. See
+  [rehearsal benchmark](docs/workers.md#rehearsal-benchmark).
 - **Change the user's configuration only with their consent.** This includes
   preferences, `workers.agent`, caps, exclusions, and geographies. Record
   assumptions as open questions so the user controls the scope of the search.

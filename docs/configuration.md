@@ -28,6 +28,13 @@ role family. It also checks posting sources, posting and queue history,
 the dedicated browser profile, and a submit outcome. Email and workers
 are optional. See the [setup status contract](CONTRACTS.md#setup-status).
 
+Two workspace marker files are not configuration but change behavior.
+`STOP`, written by `jaf stop` and removed by `jaf resume`, blocks claims and
+submit markers. `REHEARSAL`, written by `jaf rehearse on` and removed by
+`jaf rehearse off`, lets workers fill forms completely while jaf refuses
+every submit. A rehearsal outcome never counts as the setup step's submit
+outcome. See [rehearsal mode](CONTRACTS.md#rehearsal-mode).
+
 The [workspace schemas](../src/config/schema.ts) and
 [canonical CV schema](../src/cv/schema.ts) define accepted keys and defaults.
 Update this reference when changing a schema. The files use strict objects,

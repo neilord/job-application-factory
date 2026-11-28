@@ -208,6 +208,7 @@ export interface Attempt {
   screenshot_path: string | null;
   submitted_at: string | null;
   click_marker_at: string | null;
+  rehearsal: boolean;
 }
 
 export interface Answer extends AnswerInput {
@@ -257,6 +258,7 @@ export interface Claim {
   snapshot: JobSnapshot | null;
   attempt_id: number;
   claim_token: string;
+  rehearsal: boolean;
 }
 
 export interface ReclaimResult {
@@ -277,6 +279,9 @@ export interface StatsRow {
   status: OutcomeStatus | "claimed";
   count: number;
 }
+
+export const timingModes = ["all", "rehearsal", "live"] as const;
+export type TimingMode = (typeof timingModes)[number];
 
 export type ApplicationSelector =
   | { attemptId: number }

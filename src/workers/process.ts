@@ -29,6 +29,7 @@ import {
   backoffUntil,
   supervise,
   workerLog,
+  workspaceRehearsal,
   workspaceStopped,
 } from "./supervisor.js";
 
@@ -117,16 +118,18 @@ function withSupervisorLock<T>(workspace: WorkspacePaths, work: () => T): T {
 export function supervisorStatus(workspace: WorkspacePaths) {
   const state = runningSupervisor(workspace);
   const stopped = workspaceStopped(workspace);
+  const rehearsal = workspaceRehearsal(workspace);
   if (!state) {
     const unverified = possiblyRunningSupervisor(workspace);
     return unverified
-      ? { running: false, stopped, unverified_pid: unverified.pid }
-      : { running: false, stopped };
+      ? { running: false, stopped, rehearsal, unverified_pid: unverified.pid }
+      : { running: false, stopped, rehearsal };
   }
   const until = backoffUntil(workspace, state.agent);
   return {
     running: true,
     stopped,
+    rehearsal,
     stopping: stopped || readOptional(stopFile(workspace)) === state.session,
     pid: state.pid,
     agent: state.agent,

@@ -36,6 +36,11 @@ import {
   normalizeIdentity,
 } from "./identity.js";
 import {
+  type TimingAttempt,
+  type TimingReport,
+  timingReport,
+} from "./timing.js";
+import {
   type AddJobInput,
   type Answer,
   type AnswerInput,
@@ -67,12 +72,15 @@ import {
   type StatsGroup,
   type StatsRow,
   skipSchema,
+  type TimingMode,
 } from "./types.js";
 
+export * from "./timing.js";
 export * from "./types.js";
 
 type JobRow = Omit<Job, "score_breakdown"> & { score_breakdown: string };
-type AttemptState = Attempt & {
+type AttemptState = Omit<Attempt, "rehearsal"> & {
+  rehearsal: number;
   needs_rescreen: number;
   cv_attachment_pending: number;
   worker_session: string | null;
@@ -105,9 +113,10 @@ function publicAttempt({
   cv_attachment_pending: _pending,
   worker_session: _session,
   ats_rate_limited: _rate_limited,
+  rehearsal,
   ...attempt
 }: AttemptState): Attempt {
-  return attempt;
+  return { ...attempt, rehearsal: Boolean(rehearsal) };
 }
 
 async function hashFile(path: string): Promise<string> {
@@ -163,6 +172,13 @@ const possibleSubmission = `a.released_at IS NOT NULL AND
   (a.click_marker_at IS NOT NULL OR a.status IN ('SUBMITTED', 'SUBMIT_UNCERTAIN'))`;
 export const staleClaimMinutes = 60;
 
+// Outcomes that claim a submission happened. Rehearsal attempts never submit.
+const submissionOutcomes = new Set<OutcomeStatus>([
+  "SUBMITTED",
+  "SUBMIT_UNCERTAIN",
+]);
+const rehearsalRefusal =
+  "Rehearsal mode is on: never submit. Stop before the final submit, take a screenshot, and record DRAFTED with evidence of the completed form and any required fields left empty.";
 const postClickOutcomes = new Set<OutcomeStatus>([
   "SUBMITTED",
   "SUBMIT_UNCERTAIN",
@@ -993,6 +1009,14 @@ export class Store {
     return transaction(
       this.db,
       () => {
+        // setup status reads databases read-only, possibly before migration 008.
+        const liveAttempt = this.db
+          .prepare(
+            "SELECT 1 FROM pragma_table_info('attempts') WHERE name = 'rehearsal'",
+          )
+          .get()
+          ? "rehearsal = 0"
+          : "1";
         const history = this.db
           .prepare(`
         SELECT (EXISTS (SELECT 1 FROM board_postings) OR EXISTS (
@@ -1003,7 +1027,7 @@ export class Store {
         (EXISTS (SELECT 1 FROM events WHERE kind = 'queue.ranked')
           OR EXISTS (SELECT 1 FROM jobs WHERE status = 'ready' AND ${managed})
           OR EXISTS (SELECT 1 FROM attempts)) AS queued,
-        EXISTS (SELECT 1 FROM attempts WHERE status IN (
+        EXISTS (SELECT 1 FROM attempts WHERE ${liveAttempt} AND status IN (
           'SUBMITTED', 'SUBMIT_UNCERTAIN', 'ALREADY'
         )) AS first_application
       `)
@@ -1040,6 +1064,7 @@ export class Store {
           dailyCapBlocksClaims,
           lastSupervised,
           stopped,
+          rehearsal: this.isRehearsal(),
         };
       },
       "DEFERRED",
@@ -1112,10 +1137,11 @@ export class Store {
 
       const snapshot = this.getLatestSnapshot(row.id);
       const token = randomUUID();
+      const rehearsal = this.isRehearsal();
       const inserted = this.db
         .prepare(`
-        INSERT INTO attempts (job_id, worker, claim_token, claimed_at, snapshot_id, claim_fingerprint, worker_session)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO attempts (job_id, worker, claim_token, claimed_at, snapshot_id, claim_fingerprint, worker_session, rehearsal)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       `)
         .run(
           row.id,
@@ -1125,6 +1151,7 @@ export class Store {
           snapshot?.id ?? null,
           row.fingerprint,
           worker_session ?? null,
+          Number(rehearsal),
         );
       const attemptId = Number(inserted.lastInsertRowid);
       this.db
@@ -1136,13 +1163,17 @@ export class Store {
         ON CONFLICT (company_norm) DO UPDATE SET reserved = reserved + 1
       `)
         .run(row.company_norm);
-      this.event(now, worker, "attempt.claimed", attemptId, { job_id: row.id });
+      this.event(now, worker, "attempt.claimed", attemptId, {
+        job_id: row.id,
+        ...(rehearsal && { rehearsal }),
+      });
 
       return {
         job: unwrapJob({ ...row, status: "claimed" }),
         snapshot,
         attempt_id: attemptId,
         claim_token: token,
+        rehearsal,
       };
     });
   }
@@ -1157,6 +1188,7 @@ export class Store {
       const attempt = this.requireActiveAttempt(attemptId);
       this.requireOwner(attempt, owner);
       this.requireNoPendingAttachment(attempt);
+      this.requireSubmitAllowed(attempt);
       if (attempt.click_marker_at !== null) {
         throw new JafError(
           "CONFLICT",
@@ -1534,6 +1566,86 @@ export class Store {
     });
   }
 
+  /** Toggle the rehearsal marker. Turning it off re-queues rehearsal drafts. */
+  setRehearsal(on: boolean): { rehearsal: boolean; requeued_jobs: number[] } {
+    return transaction(this.db, () => {
+      if (on) {
+        closeSync(openSync(this.workspace.rehearsal, "a", 0o600));
+        return { rehearsal: true, requeued_jobs: [] };
+      }
+      rmSync(this.workspace.rehearsal, { force: true });
+      return {
+        rehearsal: false,
+        requeued_jobs: this.requeueRehearsalDrafts(new Date().toISOString()),
+      };
+    });
+  }
+
+  rehearsalStatus(): { rehearsal: boolean; active_rehearsal_attempts: number } {
+    return transaction(
+      this.db,
+      () => ({
+        rehearsal: this.isRehearsal(),
+        active_rehearsal_attempts: Number(
+          this.db
+            .prepare(
+              "SELECT count(*) AS count FROM attempts WHERE released_at IS NULL AND rehearsal = 1",
+            )
+            .get()?.count,
+        ),
+      }),
+      "DEFERRED",
+    );
+  }
+
+  /** Refuse a submit click on a rehearsal attempt or while rehearsal is on. */
+  assertSubmitAllowed(attemptId: number): void {
+    this.requireSubmitAllowed(this.requireActiveAttempt(attemptId));
+  }
+
+  timing(mode: TimingMode = "all", since: string | null = null): TimingReport {
+    if (since !== null && !Number.isFinite(Date.parse(since)))
+      throw new JafError("INVALID_INPUT", "Expected an ISO timestamp.");
+    const start = since === null ? null : new Date(since).toISOString();
+    const rows = this.db
+      .prepare(`
+      SELECT status, claimed_at, released_at FROM attempts
+      WHERE (? IS NULL OR claimed_at >= ?)
+        AND (? = 'all' OR rehearsal = (? = 'rehearsal'))
+      ORDER BY id
+    `)
+      .all(start, start, mode, mode) as unknown as TimingAttempt[];
+    return timingReport(rows, mode, start);
+  }
+
+  private requeueRehearsalDrafts(at: string): number[] {
+    const drafts = this.db
+      .prepare(`
+      SELECT a.id, a.job_id, a.needs_rescreen
+      FROM attempts a JOIN jobs j ON j.id = a.job_id
+      WHERE a.rehearsal = 1 AND a.status = 'DRAFTED' AND a.click_marker_at IS NULL
+        AND j.status = 'done' AND j.closed_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM attempts newer WHERE newer.job_id = j.id AND newer.id > a.id)
+      ORDER BY a.id
+    `)
+      .all() as { id: number; job_id: number; needs_rescreen: number }[];
+    const ready = this.db.prepare(`
+      UPDATE jobs SET status = ?, score = CASE WHEN ? THEN 0 ELSE score END,
+        score_breakdown = CASE WHEN ? THEN '{}' ELSE score_breakdown END
+      WHERE id = ?
+    `);
+    for (const { id, job_id, needs_rescreen } of drafts) {
+      ready.run(
+        needs_rescreen ? "new" : "ready",
+        needs_rescreen,
+        needs_rescreen,
+        job_id,
+      );
+      this.event(at, "rehearse", "attempt.rehearsal_requeued", id, { job_id });
+    }
+    return drafts.map(({ job_id }) => job_id);
+  }
+
   stats(by?: StatsGroup): StatsRow[] {
     const groups = {
       status: "COALESCE(a.status, 'claimed')",
@@ -1603,13 +1715,15 @@ export class Store {
         );
       const at = new Date().toISOString();
       const submitted = data.status === "SUBMITTED";
+      const rehearsal = this.rehearsalAttempt(attempt);
       const rateLimited =
         data.status === "BLOCKED" && rateLimitReason.test(data.evidence);
       const updated = this.db
         .prepare(`
         UPDATE attempts
         SET released_at = ?, status = ?, reason = ?, cv_variant = ?, cv_path = ?, cv_sha256 = ?,
-          confirmation_text = ?, confirmation_url = ?, screenshot_path = ?, submitted_at = ?, ats_rate_limited = ?
+          confirmation_text = ?, confirmation_url = ?, screenshot_path = ?, submitted_at = ?, ats_rate_limited = ?,
+          rehearsal = ?
         WHERE id = ?
         RETURNING *
       `)
@@ -1627,6 +1741,7 @@ export class Store {
           data.screenshot_path ?? null,
           submitted ? at : null,
           Number(rateLimited),
+          Number(rehearsal),
           attemptId,
         ) as unknown as AttemptState;
 
@@ -1667,7 +1782,10 @@ export class Store {
         job_id: attempt.job_id,
         status: data.status,
         reason: data.reason ?? null,
+        ...(rehearsal && { rehearsal }),
       });
+      // Rehearsal ended while this attempt was in flight.
+      if (rehearsal && !this.isRehearsal()) this.requeueRehearsalDrafts(at);
       return publicAttempt(updated);
     });
   }
@@ -1706,6 +1824,25 @@ export class Store {
     }
     if (draining === session)
       throw new JafError("STOPPED", "The worker supervisor is draining.");
+  }
+
+  private isRehearsal(): boolean {
+    return Boolean(
+      lstatSync(this.workspace.rehearsal, { throwIfNoEntry: false }),
+    );
+  }
+
+  /** Attempts claimed or finished in rehearsal, unless a real click was already marked. */
+  private rehearsalAttempt(attempt: AttemptState): boolean {
+    return (
+      attempt.click_marker_at === null &&
+      (Boolean(attempt.rehearsal) || this.isRehearsal())
+    );
+  }
+
+  private requireSubmitAllowed(attempt: AttemptState): void {
+    if (attempt.rehearsal || this.isRehearsal())
+      throw new JafError("REHEARSAL", rehearsalRefusal);
   }
 
   private isStopped(): boolean {
@@ -1769,7 +1906,10 @@ export class Store {
     return match.id;
   }
 
-  private requireFormUrl(attempt: Attempt, formUrl: string): void {
+  private requireFormUrl(
+    attempt: Pick<Attempt, "job_id">,
+    formUrl: string,
+  ): void {
     const current = withoutFragment(formUrl);
     const job = this.getJob(attempt.job_id);
     if (
@@ -1797,6 +1937,8 @@ export class Store {
     attempt: AttemptState,
     status: OutcomeStatus,
   ): void {
+    if (submissionOutcomes.has(status) && this.rehearsalAttempt(attempt))
+      throw new JafError("REHEARSAL", rehearsalRefusal);
     if (attempt.click_marker_at !== null && !postClickOutcomes.has(status)) {
       throw new JafError(
         "CONFLICT",

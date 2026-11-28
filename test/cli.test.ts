@@ -1918,6 +1918,132 @@ describe("compiled jaf CLI", () => {
     });
   }, 20_000);
 
+  it("rehearses without submitting and re-queues drafts when rehearsal ends", () => {
+    run(["init"]);
+    configureCandidate();
+    const store = Store.open(temp.workspace);
+    let jobId: number;
+    try {
+      jobId = store.addJob(seed("rehearsal")).job.id;
+    } finally {
+      store.close();
+    }
+    expect(run(["rehearse", "status"])).toEqual({
+      ok: true,
+      rehearsal: false,
+      active_rehearsal_attempts: 0,
+    });
+    expect(run(["rehearse", "on"])).toEqual({
+      ok: true,
+      rehearsal: true,
+      requeued_jobs: [],
+    });
+    expect(run(["setup", "status"])).toMatchObject({ rehearsal: true });
+    expect(run(["workers", "status"])).toMatchObject({
+      running: false,
+      stopped: false,
+      rehearsal: true,
+    });
+    const claim = run(["next", "--claim", "--worker", "cli-worker"]);
+    expect(claim).toMatchObject({ rehearsal: true, job: { id: jobId } });
+    const id = String(claim.attempt_id);
+    const token = ["--claim-token", claim.claim_token];
+    expect(run(["mark-click", id, ...token], 8)).toMatchObject({
+      ok: false,
+      error: {
+        code: "REHEARSAL",
+        message: expect.stringContaining("record DRAFTED"),
+      },
+    });
+    // Refused before any browser work, so no Chrome is needed here.
+    expect(
+      run(
+        [
+          "form",
+          "submit",
+          id,
+          ...token,
+          "--worker",
+          "cli-worker",
+          "--tab",
+          "fixture-tab",
+          "--url",
+          claim.job.url,
+          "--selector",
+          "button[type=submit]",
+        ],
+        8,
+      ),
+    ).toMatchObject({ error: { code: "REHEARSAL" } });
+    writeFileSync(join(temp.workspace.root, "answers.json"), "[]");
+    const record = (status: string, code = 0) =>
+      run(
+        [
+          "record",
+          id,
+          ...token,
+          "--status",
+          status,
+          "--answers",
+          "answers.json",
+          "--evidence",
+          "Form complete before the final submit.",
+        ],
+        code,
+      );
+    expect(record("SUBMITTED", 8)).toMatchObject({
+      error: { code: "REHEARSAL" },
+    });
+    expect(record("DRAFTED")).toMatchObject({
+      attempt: { status: "DRAFTED", rehearsal: true },
+    });
+    expect(run(["stats", "--timing", "--mode", "rehearsal"])).toMatchObject({
+      timing: {
+        mode: "rehearsal",
+        attempts: 1,
+        by_status: { DRAFTED: { count: 1 } },
+      },
+    });
+    expect(run(["stats", "--timing", "--mode", "live"]).timing.attempts).toBe(
+      0,
+    );
+    expect(run(["stats", "--mode", "live"], 2)).toMatchObject({
+      error: { code: "USAGE" },
+    });
+    expect(run(["rehearse", "maybe"], 2)).toMatchObject({
+      error: { code: "USAGE" },
+    });
+
+    const registry = join(temp.workspace.logs, "workers.pid");
+    writeFileSync(
+      registry,
+      JSON.stringify({
+        pid: process.pid,
+        identity: processIdentity(process.pid),
+        session: "rehearsal-supervisor",
+        agent: "codex",
+        permission: "scoped",
+        count: 1,
+        workers: [],
+      }),
+    );
+    expect(run(["rehearse", "off"], 3)).toMatchObject({
+      error: { code: "CONFLICT", message: expect.stringContaining("workers") },
+    });
+    expect(existsSync(temp.workspace.rehearsal)).toBe(true);
+    rmSync(registry);
+    expect(run(["rehearse", "off"])).toEqual({
+      ok: true,
+      rehearsal: false,
+      requeued_jobs: [jobId],
+    });
+    expect(existsSync(temp.workspace.stop)).toBe(false);
+    expect(run(["next", "--claim", "--worker", "cli-worker"])).toMatchObject({
+      rehearsal: false,
+      job: { id: jobId },
+    });
+  }, 20_000);
+
   it("rejects unknown statuses and reasons and accepts a valid skip", () => {
     run(["init"]);
     const store = Store.open(temp.workspace);

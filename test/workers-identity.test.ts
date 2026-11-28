@@ -153,6 +153,7 @@ it("signals stop to a supervisor whose identity cannot be verified", async () =>
     expect(supervisorStatus(workspace)).toEqual({
       running: false,
       stopped: false,
+      rehearsal: false,
       unverified_pid: process.pid,
     });
     await expect(requestSupervisorStop(workspace)).resolves.toEqual({

@@ -11,6 +11,7 @@ interface WorkspacePaths {
   root: string;
   db: string; // jaf.db
   stop: string; // STOP
+  rehearsal: string; // REHEARSAL
   profile: string; // profile.yaml
   answers: string; // answers.yaml
   preferences: string; // preferences.yaml
@@ -200,6 +201,8 @@ prerequisites take priority over `workspace`. An uninitialized workspace
 with all prerequisites met gets `command: "jaf init"`. When the workspace
 is stopped, `complete` is false and `next` is
 `{ step: "stopped", detail: "The user stopped this workspace with jaf stop. Ask the user before running jaf resume." }`.
+The top-level `rehearsal: boolean` reports whether the workspace `REHEARSAL`
+marker exists (see [rehearsal mode](#rehearsal-mode)).
 Interactive setup decisions are handled by the caller.
 
 | Step in order       | Condition for `done`                                                                  |
@@ -214,7 +217,7 @@ Interactive setup decisions are handled by the caller.
 | `postings`          | At least one posting has been discovered or added manually.                           |
 | `queue`             | At least one job has been ranked or claimed, or the first application is done.        |
 | `browser`           | The dedicated browser profile directory exists.                                       |
-| `first_application` | An attempt reached `SUBMITTED`, `SUBMIT_UNCERTAIN`, or `ALREADY`.                     |
+| `first_application` | A live attempt reached `SUBMITTED`, `SUBMIT_UNCERTAIN`, or `ALREADY`.                 |
 | `email`             | Email is enabled with a provider. Otherwise `optional`.                               |
 | `workers`           | A worker supervisor has run. Otherwise `optional`.                                    |
 
@@ -288,6 +291,13 @@ class Store {
     needs_user: number[];
   };
   setStopped(stopped: boolean): void;
+  setRehearsal(on: boolean): { rehearsal: boolean; requeued_jobs: number[] };
+  rehearsalStatus(): { rehearsal: boolean; active_rehearsal_attempts: number };
+  assertSubmitAllowed(attemptId: number): void;
+  timing(
+    mode?: "all" | "rehearsal" | "live",
+    since?: string | null,
+  ): TimingReport;
   stats(by?: StatsGroup): StatsRow[];
   statsReport(by?: StatsGroup): { rows: StatsRow[]; summary: StatsSummary };
 }
@@ -306,6 +316,7 @@ interface Claim {
   snapshot: JobSnapshot | null;
   attempt_id: number;
   claim_token: string;
+  rehearsal: boolean;
 }
 interface ManualJob {
   company: string;
@@ -397,7 +408,8 @@ interface StatsSummary {
   `JAF_WORKER`. Explicit flags take precedence over the environment, and an
   explicit token takes precedence over the worker flag. A missing or
   mismatched owner returns `CONFLICT`. Keep claim tokens private.
-- `markClick` requires an active attempt and an absent STOP marker. It
+- `markClick` returns `REHEARSAL` for a rehearsal attempt or while the
+  `REHEARSAL` marker exists. It requires an active attempt and an absent STOP marker. It
   persists the pre-click timestamp once. If a form URL is provided, it checks
   the current posting and application URLs within the same transaction. An
   expected attachment path or null is also checked in that transaction.
@@ -444,7 +456,9 @@ interface StatsSummary {
 - Events are appended in the same transaction as the change. `kind` includes
   `job.added`, `queue.ranked`, `attempt.claimed`, `attempt.click_marked`,
   `attempt.recorded`, `attempt.reclaimed`, `attempt.submit_uncertain`,
-  `attempt.code_retry_queued`, and `attempt.code_retry_exhausted`. `ref` is
+  `attempt.code_retry_queued`, `attempt.code_retry_exhausted`, and
+  `attempt.rehearsal_requeued`. Rehearsal claims and outcomes add
+  `rehearsal: true` to their payloads. `ref` is
   the decimal job or attempt ID as a string. Attempt event payloads include
   `job_id`. An `attempt.recorded` event includes `status` and `reason`.
   A timed-out marked verification includes `reason: "verification_timeout"`.
@@ -551,6 +565,8 @@ jobs claimable again.
   `parked`. Queue review reports `dismissed` from the dismissal event.
 - Record accepts `SUBMITTED`, `SUBMIT_UNCERTAIN`, `ALREADY`,
   `AWAITING_CODE`, `DRAFTED`, `BLOCKED`, `MANUAL`, and `NEEDS_USER`.
+  `DRAFTED` means an email draft was saved or, in rehearsal, the form was
+  completed up to the final submit.
   Use `skip` for the `SKIPPED` outcome. Attempt status is null before
   finalization or on unmarked reclaim. `released_at` distinguishes the two.
 - Skip accepts `FIT`, `COMPANY_LIMIT`, `SPONSORSHIP`, `LANGUAGE`,
@@ -648,7 +664,8 @@ which wins before a spaced match: the term's whole words in order with at
 most two allowed qualifier words inserted between them in total (see
 `role_families` in [configuration](configuration.md)). Within each match type,
 configuration order breaks ties. An empty queue
-returns all seven fields as null and exits zero. `record` reads a JSON
+returns all seven fields as null and exits zero. A claim also includes
+`rehearsal: boolean`; when true, the worker must not submit. `record` reads a JSON
 array of `AnswerInput` and returns the finalized `attempt`. Use `[]` when
 no questions were answered.
 
@@ -692,6 +709,7 @@ Errors in JSON mode are written to stdout with this shape. The optional
 | 5         | `DOCTOR_FAILED`                            | Required health checks failed. `details.checks` contains the results |
 | 6         | `DISCOVERY`                                | A public feed or scout operation failed                              |
 | 7         | `BROWSER`                                  | Chrome or a form operation failed                                    |
+| 8         | `REHEARSAL`                                | Rehearsal mode refused a submit marker, submit, or submitted outcome |
 
 Store business errors are instances of `JafError` from `src/errors.ts`.
 Underlying SQLite and filesystem operations may throw native errors. The CLI
@@ -1060,13 +1078,88 @@ process groups, and Windows requests tree termination with `taskkill`.
 backoff. `logs` reads the tail of the supervisor or a worker log.
 `workers stop` requests supervisor shutdown. The workspace-wide
 `jaf stop` also blocks new starts until `jaf resume`.
+`status` always includes `stopped` and `rehearsal` booleans.
 See the [worker guide](workers.md) for permissions and recovery.
+
+### Rehearsal mode
+
+```sh
+jaf rehearse on|off|status [--json]
+jaf stats --timing [--mode all|rehearsal|live] [--since <iso-time>] [--json]
+```
+
+Rehearsal measures application speed and reliability without submitting.
+`rehearse on` creates the workspace `REHEARSAL` marker and returns
+`{ rehearsal: true, requeued_jobs: [] }`. `rehearse status` returns
+`{ rehearsal, active_rehearsal_attempts }`. Rehearsal is independent of
+STOP: toggling one never creates or removes the other.
+
+- A claim made while the marker exists is a rehearsal attempt
+  (`attempts.rehearsal = 1`, `rehearsal: true` in the claim and in
+  `Attempt`). Claims, CV attachment, form inspection and filling, skip, and
+  record still work.
+- `mark-click` and `form submit` return `REHEARSAL` (exit 8) for a rehearsal
+  attempt, even after rehearsal ends, and for any attempt while the marker
+  exists. `form submit` refuses before it touches the page.
+  `browser click` already refuses native submit controls.
+- Without a click marker, recording `SUBMITTED` or `SUBMIT_UNCERTAIN` on a
+  rehearsal attempt, or on any attempt while the marker exists, returns
+  `REHEARSAL`. Any other outcome recorded without a click marker while the
+  marker exists also flags the attempt as a rehearsal. Attempts whose click
+  was marked before rehearsal began keep every post-click outcome and stay live.
+- Rehearsal outcomes never satisfy the `first_application` setup step.
+  `DRAFTED` releases the company reservation without counting as a
+  submission, so it uses no company or daily cap. Active rehearsal claims
+  still hold a reservation while in flight, like any claim.
+- `rehearse off` returns `CONFLICT` while a worker supervisor is running or
+  unverified; run `jaf workers stop` first. It removes the marker and, in
+  the same transaction, returns each open job whose latest attempt is a
+  rehearsal `DRAFTED` to `ready`, or to `new` with a reset score if
+  discovery changed a managed job, and lists them in `requeued_jobs`. A
+  rehearsal `DRAFTED` recorded after rehearsal ended is re-queued when it is
+  recorded. Rehearsal `SKIPPED`, `BLOCKED`, `MANUAL`, `NEEDS_USER`, and
+  `ALREADY` outcomes are real findings and keep their jobs `done`. Closed
+  jobs stay `done`.
+
+`stats --timing` returns `{ timing: TimingReport }`:
+
+```ts
+interface DurationSummary {
+  median_seconds: number | null;
+  p90_seconds: number | null;
+  mean_seconds: number | null;
+  min_seconds: number | null;
+  max_seconds: number | null;
+}
+interface TimingReport {
+  mode: "all" | "rehearsal" | "live";
+  since: string | null;
+  window: { start: string | null; end: string | null; hours: number | null };
+  attempts: number; // recorded or skipped attempts
+  reclaimed: number;
+  in_flight: number;
+  attempts_per_hour: number | null;
+  duration: DurationSummary;
+  by_status: Record<string, { count: number } & DurationSummary>;
+}
+```
+
+Duration runs from claim to record or skip. Only finalized attempts count
+toward durations, `by_status`, and throughput. Reclaimed attempts (released
+with a null status) and active claims are counted separately. `--since`
+keeps attempts claimed at or after that time. The window starts at
+`--since`, or at the earliest included claim, and ends at the latest
+included release. `attempts_per_hour` divides finalized attempts by the
+window, or is null for an empty window. Percentiles interpolate linearly
+between closest ranks, as in a spreadsheet's `PERCENTILE.INC`. Seconds and
+rates are rounded to one decimal place and hours to three.
 
 ## M8 interview prep and stats
 
 ```sh
 jaf export <attempt-id|job-id|company> [--out <dir>] [--json]
 jaf stats [--by status|ats|day|reason|company] [--json]
+jaf stats --timing [--mode all|rehearsal|live] [--since <iso-time>] [--json]
 ```
 
 A bare numeric export selector tries the attempt ID first and then the job ID

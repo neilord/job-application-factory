@@ -39,8 +39,43 @@ Other workers are terminated and their claims are immediately released.
 A marked attempt left active becomes `SUBMIT_UNCERTAIN`. Use `jaf resume`
 to clear STOP, then `jaf workers start` to launch again.
 
-`jaf workers status` shows the active workers, permission mode, and any
-usage backoff. If `jaf` cannot verify that the registered supervisor process
+## Rehearsal benchmark
+
+Rehearsal mode measures how fast and how reliably workers complete
+applications without submitting any. Workers claim jobs, open the posting,
+fill every field, attach the CV, answer the questions, and stop before the
+final submit. They take a screenshot and record `DRAFTED` with evidence of
+the completed form, including any required fields they could not fill, or
+`NEEDS_USER`, `MANUAL`, `BLOCKED`, or a skip for the usual reasons. jaf
+enforces this: while rehearsal is on, and for every attempt claimed during
+rehearsal, `jaf mark-click` and `jaf form submit` fail with `REHEARSAL`
+(exit 8), and recording `SUBMITTED` or `SUBMIT_UNCERTAIN` is refused. Each
+claim reports `rehearsal: true` so workers know.
+
+```sh
+jaf rehearse on
+jaf workers start -n 4          # with the user's consent
+jaf stats --timing --mode rehearsal
+jaf workers stop
+jaf rehearse off                # only when the user asks
+```
+
+`jaf stats --timing` reports the median and 90th-percentile time from claim
+to record, counts by outcome, and attempts per hour over the window. Use
+`--since <iso-time>` to measure one run. Rehearsal outcomes never complete the
+`first_application` setup step, and `DRAFTED` uses no company or daily cap.
+`jaf rehearse off` refuses while workers run. It re-queues every open job
+whose latest attempt was a rehearsal `DRAFTED`, so later real workers can
+apply to it. Rehearsal skips, blocks, and other outcomes are real findings
+and stay recorded. Rehearsal and `jaf stop` are independent.
+
+The CLI can refuse only its own submit paths. A worker that ignores the
+skill could still click a custom (non-native) submit button with
+`jaf browser click` or its own CDP tool, or send an email. The skill
+forbids all three in rehearsal.
+
+`jaf workers status` shows the active workers, permission mode, rehearsal
+state, and any usage backoff. If `jaf` cannot verify that the registered supervisor process
 is its own (for example, a slow process lookup on Windows), status reports
 `running: false` with `unverified_pid`, and `jaf workers stop` still signals it
 to stop. Worker logs contain lifecycle messages by default
