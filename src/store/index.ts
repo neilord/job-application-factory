@@ -24,6 +24,7 @@ import {
   registeredSpec,
 } from "../registry/schema.js";
 import { validate } from "../validation.js";
+import { claimRefusal, notEligible } from "./claim-refusal.js";
 import {
   checkDatabase,
   openDatabase,
@@ -1163,18 +1164,24 @@ export class Store {
       .all(caps.per_company, now, limit) as unknown as JobRow[];
   }
 
-  claimNext({ worker, caps, worker_session }: ClaimOptions): Claim | null {
+  claimNext({
+    worker,
+    caps,
+    worker_session,
+    job_id,
+  }: ClaimOptions): Claim | null {
     worker = worker.trim();
     if (
       !worker ||
       !Number.isSafeInteger(caps.per_company) ||
       caps.per_company < 0 ||
       (caps.daily != null &&
-        (!Number.isSafeInteger(caps.daily) || caps.daily < 0))
+        (!Number.isSafeInteger(caps.daily) || caps.daily < 0)) ||
+      (job_id !== undefined && (!Number.isSafeInteger(job_id) || job_id < 1))
     ) {
       throw new JafError(
         "INVALID_INPUT",
-        "Expected a worker name and nonnegative integer caps.",
+        "Expected a worker name, nonnegative integer caps, and a positive job ID.",
       );
     }
 
@@ -1184,7 +1191,10 @@ export class Store {
       const time = new Date();
       this.reclaimStaleWithinTransaction(staleClaimMinutes, time);
       const now = time.toISOString();
-      const [row] = this.eligibleJobs(caps, 1, now);
+      const row =
+        job_id === undefined
+          ? this.eligibleJobs(caps, 1, now)[0]
+          : this.eligibleJob(caps, job_id, now);
       if (!row) return null;
 
       const snapshot = this.getLatestSnapshot(row.id);
@@ -1218,6 +1228,7 @@ export class Store {
       this.event(now, worker, "attempt.claimed", attemptId, {
         job_id: row.id,
         ...(rehearsal && { rehearsal }),
+        ...(job_id !== undefined && { chosen: true }),
       });
 
       return {
@@ -1228,6 +1239,63 @@ export class Store {
         rehearsal,
       };
     });
+  }
+
+  /**
+   * The chosen job when the shared queue filter and daily cap allow it.
+   * Otherwise throws NOT_FOUND or CONFLICT with the first failing check.
+   */
+  private eligibleJob(caps: ClaimCaps, jobId: number, now: string): JobRow {
+    const dailyUsed = this.dailyUsage(now);
+    const dailyOpen = caps.daily == null || dailyUsed < caps.daily;
+    const row = dailyOpen
+      ? (this.db
+          .prepare(`SELECT j.* ${readyJobFilter} AND j.id = ?`)
+          .get(caps.per_company, now, jobId) as unknown as JobRow | undefined)
+      : undefined;
+    if (row) return row;
+
+    const facts = this.db
+      .prepare(`
+      SELECT j.status, j.closed_at IS NOT NULL AS closed,
+        j.fingerprint IN (SELECT fingerprint FROM (${dismissedFingerprints})) AS dismissed,
+        (EXISTS (
+          SELECT 1 FROM attempts a
+          WHERE a.claim_fingerprint = j.fingerprint AND ${protectsDuplicate}
+        ) OR EXISTS (
+          SELECT 1 FROM jobs other JOIN attempts a ON a.job_id = other.id
+          WHERE other.fingerprint = j.fingerprint AND ${protectsDuplicate}
+        )) AS duplicate,
+        (SELECT MAX(h.until_at) FROM ats_holds h WHERE h.ats = j.ats AND h.until_at > ?) AS hold_until,
+        ${companyUsage} AS company_used
+      FROM jobs j LEFT JOIN company_caps c ON c.company_norm = j.company_norm
+      WHERE j.id = ?
+    `)
+      .get(now, jobId) as
+      | {
+          status: string;
+          closed: number;
+          dismissed: number;
+          duplicate: number;
+          hold_until: string | null;
+          company_used: number;
+        }
+      | undefined;
+    if (!facts) throw new JafError("NOT_FOUND", `Job ${jobId} not found.`);
+    const refusal =
+      claimRefusal({
+        job_id: jobId,
+        status: facts.status,
+        closed: Boolean(facts.closed),
+        dismissed: Boolean(facts.dismissed),
+        duplicate: Boolean(facts.duplicate),
+        hold_until: facts.hold_until,
+        company_used: Number(facts.company_used),
+        per_company: caps.per_company,
+        daily_used: dailyUsed,
+        daily: caps.daily ?? null,
+      }) ?? notEligible(jobId);
+    throw new JafError("CONFLICT", refusal.message, refusal.details);
   }
 
   markClick(

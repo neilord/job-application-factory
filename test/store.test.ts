@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Store } from "../src/store/index.js";
+import type { ClaimCaps } from "../src/store/types.js";
 import { migrations, seed, temporaryWorkspace } from "./workspace.js";
 
 const worker = "worker-a";
@@ -754,5 +755,164 @@ describe("Store", () => {
       { key: "2025-01-02", status: "SUBMITTED", count: 1 },
       { key: "2025-01-03", status: "claimed", count: 1 },
     ]);
+  });
+
+  describe("claiming a chosen job", () => {
+    const open = { per_company: 3, daily: null };
+
+    function refusal(job_id: number, claimCaps: ClaimCaps = open) {
+      try {
+        store.claimNext({ worker, caps: claimCaps, job_id });
+      } catch (error) {
+        return error as { code: string; message: string; details: unknown };
+      }
+      throw new Error("Expected a refusal");
+    }
+
+    it("claims the chosen job instead of the top of the queue", () => {
+      const top = store.addJob(seed("top", { score: 9 })).job;
+      const chosen = store.addJob(
+        seed("chosen", { company: "Other Example", score: 1 }),
+      ).job;
+      const result = store.claimNext({ worker, caps: open, job_id: chosen.id });
+      expect(result?.job).toMatchObject({ id: chosen.id, status: "claimed" });
+      expect(store.getJob(top.id)?.status).toBe("ready");
+      expect(store.getAttempt(result?.attempt_id ?? 0)).toMatchObject({
+        job_id: chosen.id,
+        worker,
+      });
+      expect(
+        inspect((db) =>
+          db
+            .prepare(
+              "SELECT payload FROM events WHERE kind = 'attempt.claimed'",
+            )
+            .get(),
+        ),
+      ).toEqual({
+        payload: JSON.stringify({ job_id: chosen.id, chosen: true }),
+      });
+      expect(store.claimNext({ worker, caps: open })?.job.id).toBe(top.id);
+    });
+
+    it("returns NOT_FOUND for an unknown job", () => {
+      expect(refusal(404)).toMatchObject({
+        code: "NOT_FOUND",
+        message: "Job 404 not found.",
+      });
+    });
+
+    it("refuses while the workspace is stopped", () => {
+      store.addJob(seed("top", { score: 9 }));
+      const { job } = store.addJob(
+        seed("stopped", { company: "Other Example" }),
+      );
+      store.setStopped(true);
+      expect(refusal(job.id)).toMatchObject({ code: "STOPPED" });
+      expect(store.getJob(job.id)?.status).toBe("ready");
+      store.setStopped(false);
+      expect(
+        store.claimNext({ worker, caps: open, job_id: job.id })?.job.id,
+      ).toBe(job.id);
+    });
+
+    it("refuses a job that is already claimed", () => {
+      const { job } = store.addJob(seed("taken"));
+      store.claimNext({ worker, caps: open, job_id: job.id });
+      expect(refusal(job.id)).toMatchObject({
+        code: "CONFLICT",
+        details: { job_id: job.id, reason: "not_ready", status: "claimed" },
+      });
+    });
+
+    it("refuses a job that is not ranked", () => {
+      const input = seed("unranked");
+      input.job.status = "new";
+      const { job } = store.addJob(input);
+      expect(refusal(job.id)).toMatchObject({
+        code: "CONFLICT",
+        message: expect.stringContaining("jaf rank"),
+        details: { reason: "not_ready", status: "new" },
+      });
+    });
+
+    it("refuses a parked job and points to the screening evidence", () => {
+      const input = seed("parked");
+      input.job.status = "parked";
+      const { job } = store.addJob(input);
+      expect(refusal(job.id)).toMatchObject({
+        code: "CONFLICT",
+        message: expect.stringContaining("jaf screen --json"),
+        details: { reason: "not_ready", status: "parked" },
+      });
+    });
+
+    it("reports a closed posting before its status", () => {
+      const { job } = store.addJob(seed("closed"));
+      inspect((db) =>
+        db
+          .prepare(
+            "UPDATE jobs SET closed_at = ?, status = 'parked' WHERE id = ?",
+          )
+          .run("2026-01-01T00:00:00Z", job.id),
+      );
+      expect(refusal(job.id)).toMatchObject({
+        code: "CONFLICT",
+        details: { reason: "closed" },
+      });
+    });
+
+    it("refuses a dismissed job", () => {
+      const { job } = store.addJob(seed("dismissed"));
+      store.dismissJob(job.id, "Fictional dismissal");
+      expect(refusal(job.id)).toMatchObject({
+        code: "CONFLICT",
+        details: { reason: "dismissed" },
+      });
+    });
+
+    it("refuses a cross-ATS duplicate of an active claim", () => {
+      const first = store.addJob(seed("first")).job;
+      const copy = store.addJob(seed("copy", { ats: "lever" })).job;
+      store.claimNext({ worker, caps: open, job_id: first.id });
+      expect(refusal(copy.id)).toMatchObject({
+        code: "CONFLICT",
+        details: { reason: "duplicate" },
+      });
+    });
+
+    it("refuses a job whose ATS is on hold", () => {
+      const { job } = store.addJob(seed("held"));
+      inspect((db) =>
+        db
+          .prepare("INSERT INTO ats_holds (ats, until_at) VALUES (?, ?)")
+          .run("ashby", "2999-01-01T00:00:00.000Z"),
+      );
+      expect(refusal(job.id)).toMatchObject({
+        code: "CONFLICT",
+        details: { reason: "ats_hold", until: "2999-01-01T00:00:00.000Z" },
+      });
+    });
+
+    it("refuses a job over the company cap", () => {
+      store.addJob(seed("one", { score: 2 }));
+      const other = store.addJob(seed("two", { title: "Data Engineer" })).job;
+      claim();
+      expect(refusal(other.id, caps)).toMatchObject({
+        code: "CONFLICT",
+        details: { reason: "company_cap", used: 1, cap: 1 },
+      });
+    });
+
+    it("refuses a job over the daily cap", () => {
+      store.addJob(seed("one", { score: 2 }));
+      const other = store.addJob(seed("two", { company: "Other Example" })).job;
+      claim();
+      expect(refusal(other.id, { per_company: 3, daily: 1 })).toMatchObject({
+        code: "CONFLICT",
+        details: { reason: "daily_cap", used: 1, cap: 1 },
+      });
+      expect(store.getJob(other.id)?.status).toBe("ready");
+    });
   });
 });

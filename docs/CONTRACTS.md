@@ -403,7 +403,18 @@ interface StatsSummary {
   duplicates across ATSs. Both the saved and current job fingerprints are
   checked. Selection, the UUID claim token, attempt creation, the job
   transition, reservation, and audit event commit together. An empty
-  eligible queue returns `null`. `claimableSlots` is a dry run that counts
+  eligible queue returns `null`.
+- `claimNext` with `job_id` (`jaf next --claim --job <id>`) claims exactly
+  that job. It runs the same STOP, worker-drain, and stale-reclaim steps, then
+  selects the job with the same queue filter and daily cap as the default
+  claim. It never falls back to another job. An unknown ID returns
+  `NOT_FOUND` and STOP returns `STOPPED`. Any other refusal returns
+  `CONFLICT` with `details: { job_id, reason, ... }`, where `reason` is the
+  first failing check in this order: `closed`, `not_ready` (with `status`),
+  `dismissed`, `duplicate`, `ats_hold` (with `until`), `company_cap` and
+  `daily_cap` (with `used` and `cap`), then `not_eligible` as a fallback.
+  Unlike the default claim, a reached daily cap is a refusal rather than a
+  null result. The `attempt.claimed` event payload adds `chosen: true`. `claimableSlots` is a dry run that counts
   distinct eligible jobs up to the remaining company and daily caps.
 - `markClick`, `record`, and `skip` verify ownership. Pass the claim token
   returned by `next --claim` with `--claim-token` or `JAF_CLAIM_TOKEN`.
@@ -463,7 +474,8 @@ interface StatsSummary {
   `attempt.rehearsal_requeued`. Rehearsal claims and outcomes add
   `rehearsal: true` to their payloads. `ref` is
   the decimal job or attempt ID as a string. Attempt event payloads include
-  `job_id`. An `attempt.recorded` event includes `status` and `reason`.
+  `job_id`. A claim made with `--job` also includes `chosen: true`. An
+  `attempt.recorded` event includes `status` and `reason`.
   A timed-out marked verification includes `reason: "verification_timeout"`.
   The first successful rank records `queue.ranked` with a job ID as `ref`.
   `job.added` and manual `job.reopened` payloads include `ats`.
@@ -652,7 +664,10 @@ The default success output is indented JSON, with text for help, `doctor`, and
 output. The global form `jaf --json jobs add --json <file>` is also supported.
 
 Success includes `"ok": true` plus the command's fields. `next --claim`
-accepts `--worker` or `JAF_WORKER`. A claim includes `job`, `snapshot`,
+accepts `--worker` or `JAF_WORKER`, and `--job <id>` to claim one chosen job
+instead of the top of the queue (refusals are described under the store
+claim contract). `--job` requires `--claim` and a positive integer ID, or
+returns `USAGE`. A claim includes `job`, `snapshot`,
 `attempt_id`, `claim_token`, `language`, `answer_language`, and
 `suggested_cv_variant`. `language` copies the pinned snapshot's ISO 639-1
 code when its confidence meets the screening threshold (0.2). Below the

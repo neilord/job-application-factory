@@ -15,7 +15,9 @@ building.
 1. Start the dedicated Chrome with `jaf browser start`. Run
    `jaf browser close-tabs --worker "$JAF_WORKER"` before claiming. In a
    separate shell call, run `jaf next --claim --worker "$JAF_WORKER" --json`
-   so its JSON response can be read on its own. Stop if the queue is empty
+   so its JSON response can be read on its own. Workers always take the top
+   of the queue: never pass `--job`, which is for a job the user picks in a
+   supervised session. Stop if the queue is empty
    or the workspace is stopped. Keep the `attempt_id`, `claim_token`, job,
    description snapshot, `language`, `answer_language`, suggested CV
    variant, and `rehearsal` flag until the attempt is recorded. When
