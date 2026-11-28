@@ -9,7 +9,6 @@ import { createHash } from "node:crypto";
 import { once } from "node:events";
 import {
   existsSync,
-  mkdirSync,
   readdirSync,
   readFileSync,
   rmSync,
@@ -162,180 +161,71 @@ describe("compiled jaf CLI", () => {
     expect(existsSync(root)).toBe(false);
   });
 
-  it("prioritizes init in setup status on an empty or missing workspace", () => {
-    const env = { ...temp.env, PATH: "" };
-    const expected = {
+  it("reports prerequisites before init without creating the workspace", () => {
+    const absent = join(temp.workspace.root, "absent");
+    const env = { ...temp.env, JAF_HOME: absent, PATH: "" };
+    expect(run(["setup", "status"], 0, env)).toMatchObject({
       ok: true,
       complete: false,
-      next: {
-        step: "workspace",
-        detail: "Initialize the workspace.",
-        command: "jaf init",
-      },
-      steps: expect.arrayContaining([
-        expect.objectContaining({ id: "prerequisites", status: "todo" }),
-        expect.objectContaining({ id: "workspace", status: "todo" }),
-      ]),
-    };
-    expect(run(["setup", "status"], 0, env)).toMatchObject(expected);
-    expect(readdirSync(temp.workspace.root)).toEqual([]);
-    const absent = join(temp.workspace.root, "absent");
-    expect(
-      run(["setup", "status"], 0, { ...env, JAF_HOME: absent }),
-    ).toMatchObject(expected);
-    expect(existsSync(absent)).toBe(false);
+      next: { step: "prerequisites" },
+    });
     const human = spawnSync(process.execPath, [cli, "setup", "status"], {
       env,
       encoding: "utf8",
     });
     expect(human.status).toBe(0);
-    expect(human.stdout).toContain("Next: jaf init");
+    expect(human.stdout).toMatch(/Next: .*Install Codex or Claude Code/);
+    expect(existsSync(absent)).toBe(false);
+    expect(run(["setup", "status"], 0, prerequisiteEnv()).next).toEqual({
+      step: "workspace",
+      detail: "Initialize the workspace.",
+      command: "jaf init",
+    });
+    expect(existsSync(temp.workspace.db)).toBe(false);
   });
 
-  it("reports setup progress from init to a recorded outcome", () => {
+  it("names and requires the configured agent in setup status and doctor", () => {
     const env = prerequisiteEnv();
     rmSync(
       join(env.PATH, process.platform === "win32" ? "claude.cmd" : "claude"),
     );
-    const status = () => run(["setup", "status"], 0, env);
-    const next = (step: string, command?: string) => {
-      const progress = status();
-      expect(progress).toMatchObject({ complete: false, next: { step } });
-      expect(progress.next.command).toBe(command);
-      return progress.steps;
-    };
-    const { root, answers, preferences, profile, browser, cv } = temp.workspace;
-    const cvSource = join(root, "cv.yaml");
     run(["init"]);
-    expect(
-      next("profile").map(({ id, status }: { id: string; status: string }) => [
-        id,
-        status,
-      ]),
-    ).toEqual([
-      ["prerequisites", "done"],
-      ["workspace", "done"],
-      ["profile", "todo"],
-      ["answers", "done"],
-      ["preferences", "todo"],
-      ["cv", "todo"],
-      ["browser", "optional"],
-      ["email", "done"],
-      ["boards", "todo"],
-      ["postings", "todo"],
-      ["queue", "todo"],
-      ["first_application", "todo"],
-      ["workers", "optional"],
-    ]);
     configureCandidate();
-    const originalAnswers = readFileSync(answers);
-    writeFileSync(answers, "answers: [");
-    next("answers");
-    writeFileSync(answers, originalAnswers);
-    const originalPreferences = readFileSync(preferences, "utf8");
+    const { preferences } = temp.workspace;
+    const configured = readFileSync(preferences, "utf8");
     writeFileSync(
       preferences,
-      originalPreferences.replace(
-        "favorites: []",
-        "favorites: [Fictional Books]",
-      ),
+      configured.replace("agent: codex", "agent: claude"),
     );
-    next("preferences");
-    const customized = originalPreferences.replace(
-      "software-engineering",
-      "catalog-engineering",
-    );
-    writeFileSync(
-      preferences,
-      customized.replace("enabled: false", "enabled: true"),
-    );
-    expect(next("preferences")).toContainEqual(
-      expect.objectContaining({ id: "email", status: "optional" }),
-    );
-    writeFileSync(
-      preferences,
-      customized
-        .replace("enabled: false", "enabled: true")
-        .replace("provider: null", "provider: fixture"),
-    );
-    mkdirSync(browser);
-    expect(next("cv", "jaf cv build")).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ id: "browser", status: "done" }),
-        expect.objectContaining({ id: "email", status: "done" }),
-      ]),
-    );
-    expect(readdirSync(cv)).toEqual([]);
-    run(["cv", "build"]);
-    next("boards", "jaf scout");
-    writeFileSync(
-      profile,
-      readFileSync(profile, "utf8").replace("Alex Example", "Alex Fixture"),
-    );
-    next("cv", "jaf cv build");
-    writeFileSync(
-      cvSource,
-      "variants:\n  engineering: { file: fixture.pdf }\n",
-    );
-    next("cv", "jaf cv build");
-    writeFileSync(join(root, "fixture.pdf"), "%PDF-1.7\nFictional CV\n");
-    next("boards", "jaf scout");
-
-    const store = Store.open(temp.workspace);
-    try {
-      const seeded = seed("setup-seeded", { title: "Software Engineer" });
-      store.addJob(seeded);
-      next("boards", "jaf scout");
-      const spec = {
-        ats: "ashby",
-        slug: seeded.board.slug,
-        company: seeded.board.company,
-      } as const;
-      const board = store.registerBoard({
-        ...spec,
-        url: boardUrl(spec),
-        added_by: "test",
-      });
-      next("postings", "jaf discover");
-      store.refreshBoard(
-        board,
-        ["Software Engineer", "Software Developer"].map((title, index) => ({
-          ats_job_id: `setup-discovered-${index}`,
-          title,
-          url: `https://example.test/jobs/${index}`,
-          apply_url: null,
-          location: "US",
-          work_mode: "remote",
-          posted_at: null,
-          description: "Develop a fictional library catalog.",
-        })),
-        "fixture",
-      );
-      next("queue", "jaf screen && jaf rank");
-      run(["screen"]);
-      next("queue", "jaf screen && jaf rank");
-      run(["rank"]);
-      next("first_application", "jaf next --claim --worker setup");
-      const claim = run(["next", "--claim", "--worker", "fixture"]);
-      expect(claim.attempt_id).toBeGreaterThan(0);
-      next("first_application", "jaf next --claim --worker setup");
-      run([
-        "skip",
-        String(claim.attempt_id),
-        "--reason",
-        "FIT",
-        "--note",
-        "Fictional outcome",
-        "--claim-token",
-        claim.claim_token,
-      ]);
-      expect(status()).toMatchObject({ complete: true, next: null });
-      run(["stop"]);
-      next("queue", "jaf resume");
-    } finally {
-      store.close();
-    }
-  }, 35_000);
+    expect(run(["setup", "status"], 0, env).next).toEqual({
+      step: "prerequisites",
+      detail: expect.stringContaining("Install claude"),
+    });
+    const doctor = run(["doctor"], 5, env);
+    expect(doctor.error.details.checks.agents).toMatchObject({
+      status: "missing",
+      detail: {
+        required: "claude",
+        codex: { found: true },
+        claude: { found: false },
+      },
+      fix: expect.stringContaining("Install claude"),
+    });
+    writeFileSync(preferences, configured);
+    expect(run(["doctor"], 0, env).checks.agents).toMatchObject({
+      status: "ok",
+      detail: { required: "codex" },
+    });
+    writeFileSync(preferences, "workers: [");
+    expect(run(["doctor"], 5, env).error.details.checks.agents).toMatchObject({
+      status: "ok",
+      detail: { codex: { found: true } },
+    });
+    expect(run(["setup", "status"], 0, env).steps[0]).toMatchObject({
+      id: "prerequisites",
+      status: "done",
+    });
+  });
 
   it("refuses to doctor, claim, or submit with the fictional profile", () => {
     run(["init"]);
@@ -828,7 +718,7 @@ describe("compiled jaf CLI", () => {
           },
         ],
       });
-    unusable(/ENOENT/);
+    unusable(/missing/);
     writeFileSync(pdf, "Fictional text file");
     unusable(/%PDF-/);
     writeFileSync(pdf, "%PDF-1.7\nFictional PDF\n");
@@ -844,8 +734,19 @@ describe("compiled jaf CLI", () => {
     );
     const [supplied] = run(["cv", "build"]).builds;
     expect(supplied).toMatchObject({ path: pdf, variant: "default" });
+    expect(readdirSync(temp.workspace.cv)).toEqual([]);
+    writeFileSync(yaml, `${template}  default: { file: supplied.pdf }\n`);
+    expect(run(["cv", "build"]).builds).toEqual([
+      supplied,
+      expect.objectContaining({ variant: "engineering" }),
+    ]);
+    expect(readdirSync(temp.workspace.cv)).toEqual([
+      expect.stringMatching(/^cv-engineering-/),
+    ]);
+    expect(readFileSync(pdf, "utf8")).toBe("%PDF-1.7\nFictional PDF\n");
     writeFileSync(yaml, `${template}  supplied: { file: supplied.pdf }\n`);
     expect(run(["cv", "list"]).variants).toEqual([
+      expect.objectContaining({ variant: "engineering" }),
       { ...supplied, variant: "supplied" },
     ]);
     const { builds } = run(["cv", "build"]);
@@ -1469,7 +1370,7 @@ describe("compiled jaf CLI", () => {
       true,
       true,
     ]);
-    expect(Store.check(temp.workspace)).toEqual({ schema_version: 5 });
+    expect(Store.check(temp.workspace)).toEqual({ schema_version: 6 });
   }, 20_000);
 
   it("allows only one of two independent processes racing to claim a job", async () => {

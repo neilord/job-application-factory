@@ -1,11 +1,13 @@
 import { existsSync } from "node:fs";
-import { findAgentCli } from "../agents/run.js";
+import { basename } from "node:path";
+import { type AgentKind, findAgentCli } from "../agents/run.js";
 import { findChrome } from "../browser/executable.js";
 import { browserStatus } from "../browser/index.js";
 import {
   assertRealProfile,
   type ConfigIssue,
   loadConfig,
+  loadPreferences,
   type PreferencesConfig,
   type WorkspacePaths,
 } from "../config/index.js";
@@ -22,7 +24,7 @@ interface AgentCheck {
 type CheckDetail =
   | string
   | { path: string }
-  | { codex: AgentCheck; claude: AgentCheck }
+  | { codex: AgentCheck; claude: AgentCheck; required?: AgentKind }
   | { schema_version: number }
   | Awaited<ReturnType<typeof browserStatus>>
   | { message: string; issues: ConfigIssue[] };
@@ -56,16 +58,16 @@ export function checkTools() {
   };
 }
 
-export function checkPrerequisites(): Record<
-  "node" | "chrome" | "agents",
-  Check
-> {
+export function checkPrerequisites(
+  required?: AgentKind,
+): Record<"node" | "chrome" | "agents", Check> {
   const version = process.versions.node;
   const supported = Number(version.split(".")[0]) >= 24;
   const { codex, claude, chrome } = findTools();
   const agents = {
     codex: { found: codex !== null, path: codex },
     claude: { found: claude !== null, path: claude },
+    ...(required === undefined ? {} : { required }),
   };
   return {
     node: supported
@@ -78,14 +80,15 @@ export function checkPrerequisites(): Record<
     chrome: chrome
       ? { status: "ok", detail: { path: chrome } }
       : { status: "missing", fix: "Install Chrome or Chromium." },
-    agents:
-      codex || claude
-        ? { status: "ok", detail: agents }
-        : {
-            status: "missing",
-            detail: agents,
-            fix: "Install Codex or Claude Code and add it to PATH.",
-          },
+    agents: (required ? agents[required].found : codex || claude)
+      ? { status: "ok", detail: agents }
+      : {
+          status: "missing",
+          detail: agents,
+          fix: required
+            ? `Install ${required} (configured in workers.agent) and add it to PATH.`
+            : "Install Codex or Claude Code and add it to PATH.",
+        },
   };
 }
 
@@ -93,9 +96,27 @@ export function checkPassed({ status }: Check): boolean {
   return status === "ok" || status === "warn";
 }
 
+export function inspect<T>(read: () => T): { value?: T; issue?: string } {
+  try {
+    return { value: read() };
+  } catch (error) {
+    return { issue: describeIssue(error) };
+  }
+}
+
+export function describeIssue(error: unknown): string {
+  const { message, details } = asJafError(error);
+  const first = Array.isArray(details)
+    ? (details[0] as ConfigIssue | undefined)
+    : undefined;
+  if (!first?.file) return message;
+  const field = first.path ? ` (${first.path})` : "";
+  return `${basename(first.file)}${field}: ${first.message}`;
+}
+
 export function validateRoleVariants(
   workspace: WorkspacePaths,
-  { role_families }: PreferencesConfig,
+  { role_families, allow_unmatched_roles }: PreferencesConfig,
   cv: CanonicalCV,
 ): void {
   const available = cvVariantNames(cv);
@@ -106,6 +127,13 @@ export function validateRoleVariants(
       file: workspace.preferences,
       path: `role_families.${index}.cv_variant`,
       message: `Unknown CV variant "${cv_variant}". Available variants: ${available.join(", ")}.`,
+    });
+  }
+  if (allow_unmatched_roles && !available.includes("default")) {
+    issues.push({
+      file: workspace.preferences,
+      path: "allow_unmatched_roles",
+      message: 'Unmatched roles require a "default" CV variant.',
     });
   }
   if (issues.length) {
@@ -136,7 +164,11 @@ async function runCheck(
 export async function checkWorkspace(
   workspace: WorkspacePaths,
 ): Promise<Record<string, Check>> {
-  const prerequisites = checkPrerequisites();
+  const hasDatabase = existsSync(workspace.db);
+  const configured = hasDatabase
+    ? inspect(() => loadPreferences(workspace)).value
+    : undefined;
+  const prerequisites = checkPrerequisites(configured?.workers.agent);
   if (
     ![
       workspace.db,
@@ -161,7 +193,7 @@ export async function checkWorkspace(
     assertRealProfile(workspace, profile);
     return "Workspace configuration is valid.";
   }, "Correct the reported YAML files and run jaf doctor.");
-  const database: Check = !existsSync(workspace.db)
+  const database: Check = !hasDatabase
     ? { status: "missing", fix: "jaf init" }
     : checkPassed(prerequisites.node)
       ? await runCheck(async () => {

@@ -172,12 +172,7 @@ const readyJobFilter = `
     )
 `;
 const queueOrder = "score DESC, first_seen_at, id";
-function readyJobs(screenedOnly: boolean): string {
-  const screening = screenedOnly
-    ? "AND EXISTS (SELECT 1 FROM screens WHERE job_id = j.id)"
-    : "";
-  return `SELECT j.* ${readyJobFilter} ${screening} ORDER BY ${queueOrder} LIMIT ?`;
-}
+const readyJobs = `SELECT j.* ${readyJobFilter} ORDER BY ${queueOrder} LIMIT ?`;
 
 export class Store {
   private constructor(
@@ -677,6 +672,17 @@ export class Store {
         const breakdown = JSON.stringify(score_breakdown);
         update.run(score, breakdown, row.id, score, breakdown);
       }
+      const firstRanked = rows[0];
+      if (
+        firstRanked &&
+        !this.db
+          .prepare("SELECT 1 FROM events WHERE kind = 'queue.ranked' LIMIT 1")
+          .get()
+      ) {
+        this.event(now.toISOString(), "rank", "queue.ranked", firstRanked.id, {
+          ranked: rows.length,
+        });
+      }
       return { ranked: rows.length };
     });
   }
@@ -704,23 +710,44 @@ export class Store {
         SELECT (EXISTS (SELECT 1 FROM board_postings) OR EXISTS (
           SELECT 1 FROM events WHERE kind = 'board.fetched'
             AND json_extract(payload, '$.fetched') > 0
-        )) AS postings, EXISTS (
-          SELECT 1 FROM attempts WHERE released_at IS NOT NULL AND status IS NOT NULL
-        ) AS first_application
+        )) AS postings,
+        (EXISTS (SELECT 1 FROM events WHERE kind = 'queue.ranked')
+          OR EXISTS (SELECT 1 FROM jobs WHERE status = 'ready' AND ${managed})
+          OR EXISTS (SELECT 1 FROM attempts)) AS queued,
+        EXISTS (SELECT 1 FROM attempts WHERE status IN (
+          'SUBMITTED', 'SUBMIT_UNCERTAIN', 'ALREADY'
+        )) AS first_application
       `)
           .get();
         const stopped = this.isStopped();
-        const queued =
-          !stopped &&
-          caps !== undefined &&
-          this.eligibleJobs(caps, 1, new Date().toISOString(), true).length > 0;
+        const now = new Date().toISOString();
+        const dailyCapReached =
+          caps?.daily != null && this.dailyUsage(now) >= caps.daily;
+        const claimable =
+          stopped || !caps || dailyCapReached
+            ? 0
+            : Number(
+                this.db
+                  .prepare(`SELECT count(*) AS count ${readyJobFilter}`)
+                  .get(caps.per_company, now)?.count,
+              );
+        const lastSupervised = this.db
+          .prepare(`
+          SELECT COALESCE(status, 'reclaimed') AS status, reason
+          FROM attempts WHERE released_at IS NOT NULL AND worker_session IS NULL
+          ORDER BY id DESC LIMIT 1
+        `)
+          .get() as { status: string; reason: string | null } | undefined;
         return {
           boards: this.listBoards().some(
             (board) => registeredSpec(board) !== null,
           ),
           postings: Boolean(history?.postings),
           first_application: Boolean(history?.first_application),
-          queued,
+          queued: Boolean(history?.queued || history?.first_application),
+          claimable,
+          dailyCapReached,
+          lastSupervised,
           stopped,
         };
       },
@@ -761,15 +788,10 @@ export class Store {
     );
   }
 
-  private eligibleJobs(
-    caps: ClaimCaps,
-    limit: number,
-    now: string,
-    screenedOnly = false,
-  ): JobRow[] {
+  private eligibleJobs(caps: ClaimCaps, limit: number, now: string): JobRow[] {
     if (caps.daily != null && this.dailyUsage(now) >= caps.daily) return [];
     return this.db
-      .prepare(readyJobs(screenedOnly))
+      .prepare(readyJobs)
       .all(caps.per_company, now, limit) as unknown as JobRow[];
   }
 

@@ -168,32 +168,43 @@ null }`. Zero disables claims under the corresponding cap.
 
 ### Setup status
 
-`jaf setup status [--json]` is read-only. It does not initialize a workspace,
-apply migrations, build CVs, launch Chrome, or claim jobs. SQLite opens in
-read-only mode and may maintain its WAL coordination files. The status command
-exits 0 for both complete and incomplete setup. Its JSON fields are
-`{ ok: true, complete: boolean, next, steps }`. Each step is
-`{ id: string, status: "done" | "todo" | "optional", detail: string }`.
-`next` is `{ step: string, detail: string, command?: string }` for the first
-`todo` step, or `null` when `complete` is true. If the workspace is absent,
-`next` points to `workspace` with `command: "jaf init"`, even with missing
-prerequisites. Interactive setup decisions are handled by the caller.
+`jaf setup status [--json]` opens SQLite read-only and may maintain its WAL
+coordination files. The command exits 0 for both complete and incomplete
+setup. Its JSON fields are `{ ok: true, complete: boolean, next, steps }`.
+Each step has `{ id: string, status: "done" | "todo" | "optional", detail: string }`.
+The profile and preferences steps also return `warnings: string[]` for fields
+that still match the shipped template. Warnings do not block completion.
 
-| Step in order       | Condition for `done`                                                                  |
-| ------------------- | ------------------------------------------------------------------------------------- |
-| `prerequisites`     | Doctor's Node, Chrome, and agent checks pass.                                         |
-| `workspace`         | The initialized workspace database is readable.                                       |
-| `profile`           | The profile is valid and passes the same placeholder check as claims.                 |
-| `answers`           | Standing answers are valid.                                                           |
-| `preferences`       | Preferences are valid and at least one role family differs from the shipped template. |
-| `cv`                | At least one current generated PDF or usable supplied PDF is available.               |
-| `browser`           | The dedicated browser profile directory exists. Otherwise optional.                   |
-| `email`             | Email is disabled or enabled with a provider. Otherwise optional.                     |
-| `boards`            | At least one public ATS board is registered.                                          |
-| `postings`          | At least one posting has been discovered.                                             |
-| `queue`             | At least one screened and ranked job is claimable now.                                |
-| `first_application` | At least one released attempt has a recorded outcome, including skips.                |
-| `workers`           | Optional.                                                                             |
+`next` is `{ step: string, detail: string, command?: string }` for the first
+`todo` step, or `null` when `complete` is true. Before init, failed
+prerequisites take priority over `workspace`. An uninitialized workspace
+with all prerequisites met gets `command: "jaf init"`. When the workspace
+is stopped, `complete` is false and `next` is
+`{ step: "stopped", detail: "The user stopped this workspace with jaf stop. Ask the user before running jaf resume." }`.
+Interactive setup decisions are handled by the caller.
+
+| Step in order       | Condition for `done` |
+| ------------------- | -------------------- |
+| `prerequisites`     | Doctor's Node, Chrome, and agent checks pass. |
+| `workspace`         | The initialized workspace database is readable. |
+| `profile`           | The profile is valid and passes the same placeholder check as claims. |
+| `answers`           | Standing answers are valid and differ from the parsed template. |
+| `cv`                | Every variant referenced by role families is current and usable. Also checks `default` when unmatched roles are allowed, or all variants when preferences cannot load. |
+| `preferences`       | Preferences and the CV source load, the variant references exist, and at least one role family differs from the shipped template. |
+| `boards`            | At least one public ATS board is registered. |
+| `postings`          | At least one posting has been discovered. |
+| `queue`             | At least one job has been ranked or claimed, or the first application is done. |
+| `browser`           | The dedicated browser profile directory exists. |
+| `first_application` | An attempt reached `SUBMITTED`, `SUBMIT_UNCERTAIN`, or `ALREADY`. |
+| `email`             | Email is enabled with a provider. Otherwise `optional`. |
+| `workers`           | A worker supervisor has run. Otherwise `optional`. |
+
+The CV step reports source errors and the cause of each unusable required
+variant. It suggests `jaf cv build` when that command can resolve the
+failures. The queue step reports the live claimable count and whether to wait
+for the daily cap to reset or refresh an empty queue. When the first
+application is pending, the detail shows the last finished supervised claim
+if one exists, and the command is `jaf next --claim --worker operator`.
 
 ## Store API
 
@@ -375,13 +386,14 @@ interface StatsSummary {
   fresh attempt. The supervisor, `next --claim`, and `stats` with valid
   preferences process these transitions.
 - Events are appended in the same transaction as the change. `kind` includes
-  `job.added`, `attempt.claimed`, `attempt.click_marked`,
+  `job.added`, `queue.ranked`, `attempt.claimed`, `attempt.click_marked`,
   `attempt.recorded`, `attempt.reclaimed`, `attempt.submit_uncertain`,
   `attempt.code_retry_queued`, and `attempt.code_retry_exhausted`. `ref` is
   the decimal job or attempt ID as a string. Attempt event payloads include
   `job_id`. An `attempt.recorded` event includes `status` and `reason`.
   A timed-out marked verification includes `reason: "verification_timeout"`.
-  Job event payloads include `ats`.
+  The first successful rank records `queue.ranked` with a job ID as `ref`.
+  `job.added` payloads include `ats`.
 - Stats return observed counts by status and optional key. UTC day is the
   submission, release, or claim date, in that order. Reason grouping uses
   `null` for rows without a reason. Company grouping uses the normalized
@@ -519,12 +531,15 @@ array of `AnswerInput` and returns the finalized `attempt`. Use `[]` when
 no questions were answered.
 
 `doctor` always checks `node` (24 or newer), `chrome` (a Chrome or Chromium
-executable), and `agents` (at least one of `codex` and `claude` on PATH).
+executable), and `agents`. With an initialized workspace and valid
+preferences, the CLI selected by `workers.agent` must be on PATH. Otherwise
+either `codex` or `claude` is enough.
 Each check has `status: "ok" | "warn" | "missing" | "invalid" |
 "not_initialized"` and optional `detail` and `fix` fields. Chrome reports
 `detail: { path }` when found. Agents report
 `detail: { codex: { found, path }, claude: { found, path } }`, with `null` for
-missing paths. Before init, the workspace check is
+missing paths. The detail also includes `required` when an agent is selected.
+Before init, the workspace check is
 `{ "status": "not_initialized", "fix": "jaf init" }`. Once workspace files
 exist, doctor checks `config`, `database`, and the dedicated `browser`.
 Configuration issues are reported in `detail.issues` when available. A stopped

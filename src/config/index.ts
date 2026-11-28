@@ -29,10 +29,14 @@ function loadFile<T>(
   try {
     source = readFileSync(file, "utf8");
   } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
     issues.push({
       file,
       path: "",
-      message: `Unable to read file (${(error as NodeJS.ErrnoException).code})`,
+      message:
+        code === "ENOENT"
+          ? "File is missing (ENOENT)."
+          : `Unable to read file (${code})`,
     });
     return;
   }

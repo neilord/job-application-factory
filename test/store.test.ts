@@ -147,7 +147,7 @@ describe("Store", () => {
   });
 
   it("opens a WAL database with the complete migration", () => {
-    expect(Store.check(temp.workspace)).toEqual({ schema_version: 5 });
+    expect(Store.check(temp.workspace)).toEqual({ schema_version: 6 });
     expect(
       inspect((db) => db.prepare("PRAGMA journal_mode").get()),
     ).toMatchObject({ journal_mode: "wal" });

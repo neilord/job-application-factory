@@ -1,6 +1,15 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { mkdir, mkdtemp, open, rename, rm, writeFile } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  open,
+  readdir,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { join, resolve } from "node:path";
 import {
   type ConfigIssue,
@@ -94,7 +103,12 @@ async function prepareVariant(
         {
           file: source,
           path: `variants.${name}.file`,
-          message: error instanceof Error ? error.message : String(error),
+          message:
+            (error as NodeJS.ErrnoException).code === "ENOENT"
+              ? `PDF file is missing: ${variant.file}.`
+              : error instanceof Error
+                ? error.message
+                : String(error),
         },
       ] satisfies ConfigIssue[]);
     }
@@ -118,6 +132,61 @@ async function prepareVariant(
   const sha256 = createHash("sha256").update(pdf).digest("hex");
   const path = join(workspace.cv, `cv-${name}-${sha256}.pdf`);
   return { build: { variant: name, path, sha256 }, pdf };
+}
+
+export async function checkCVVariant(
+  workspace: WorkspacePaths,
+  profile: ProfileConfig,
+  source: ReturnType<typeof loadCVSource>,
+  name: string,
+): Promise<{ build: CVBuild } | { issue: string; rebuild?: true }> {
+  if (!cvVariantNames(source.cv).includes(name))
+    return {
+      issue:
+        "Unknown variant. Define it in the CV source or update preferences.yaml.",
+    };
+
+  const { build, pdf } = await prepareVariant(workspace, profile, source, name);
+  if (!pdf) return { build };
+
+  let currentHash: string | undefined;
+  try {
+    currentHash = await hashPdf(build.path, pdf.length);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code && code !== "ENOENT") throw error;
+    // An invalid file at the current path can be replaced by a build.
+    if (code !== "ENOENT") {
+      if ((await lstat(build.path)).isDirectory())
+        return {
+          issue:
+            "A directory occupies the generated PDF path. Move it before building.",
+        };
+      return { issue: "Generated PDF is stale or invalid.", rebuild: true };
+    }
+  }
+  if (currentHash === build.sha256) return { build };
+
+  const files = await readdir(workspace.cv).catch(
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return [];
+      throw error;
+    },
+  );
+  const prefix = `cv-${name}-`;
+  const stale =
+    currentHash !== undefined ||
+    files.some(
+      (file) =>
+        file.startsWith(prefix) &&
+        /^[a-f0-9]{64}\.pdf$/.test(file.slice(prefix.length)),
+    );
+  return {
+    issue: stale
+      ? "Generated PDF is stale."
+      : "Generated PDF has not been built.",
+    rebuild: true,
+  };
 }
 
 export async function listCVs(

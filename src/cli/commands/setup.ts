@@ -16,9 +16,10 @@ export const command: CommandDefinition = {
     if (action !== "status")
       throw new JafError("USAGE", "Expected setup status.");
     const result = await setupStatus(workspace);
-    const lines = result.steps.map(
-      ({ id, status, detail }) => `${id}: ${status} · ${detail}`,
-    );
+    const lines = result.steps.flatMap(({ id, status, detail, warnings }) => [
+      `${id}: ${status} · ${detail}`,
+      ...(warnings ?? []).map((warning) => `  Warning: ${warning}`),
+    ]);
     lines.push(
       result.next
         ? `Next: ${result.next.command ?? result.next.detail}`

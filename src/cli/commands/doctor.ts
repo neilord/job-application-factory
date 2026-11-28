@@ -9,8 +9,12 @@ import { type Check, checkPassed, checkWorkspace } from "../health.js";
 function formatDetail(detail: Check["detail"]): string | undefined {
   if (typeof detail === "string" || detail === undefined) return detail;
   if ("path" in detail) return detail.path;
-  if ("codex" in detail)
-    return `codex (${detail.codex.path ?? "missing"}), claude (${detail.claude.path ?? "missing"})`;
+  if ("codex" in detail) {
+    const required = detail.required
+      ? ` · workers.agent requires ${detail.required}`
+      : "";
+    return `codex (${detail.codex.path ?? "missing"}), claude (${detail.claude.path ?? "missing"})${required}`;
+  }
   if ("schema_version" in detail) return `schema ${detail.schema_version}`;
   if ("state" in detail) return detail.state;
   const { issues, message } = detail;
