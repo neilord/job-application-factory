@@ -50,6 +50,29 @@ const job: Job = {
   status: "new",
 };
 
+it("defaults and validates the optional screening preferences", () => {
+  expect(
+    preferencesSchema.parse({ ...preferences, screening: undefined }).screening,
+  ).toEqual({
+    non_english: "agent",
+    agent_batch_size: 10,
+    agent_limit: 50,
+    seniority_terms: {},
+    clearance_terms: [],
+  });
+  for (const screening of [
+    { non_english: "unknown" },
+    { agent_batch_size: 0 },
+    { agent_batch_size: 26 },
+    { agent_limit: -1 },
+    { seniority_terms: { unknown: ["example"] } },
+    { clearance_terms: [" "] },
+  ])
+    expect(
+      preferencesSchema.safeParse({ ...preferences, screening }).success,
+    ).toBe(false);
+});
+
 describe("prescreen gates", () => {
   it.each([
     ["Requirements:\n* Fluent Japanese and English", "language"],

@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type BoardSpec, boardUrl } from "../src/registry/schema.js";
 import { type Board, type DiscoveredJob, Store } from "../src/store/index.js";
-import { seed, temporaryWorkspace } from "./workspace.js";
+import { migrations, seed, temporaryWorkspace } from "./workspace.js";
 
 const spec = {
   ats: "ashby",
@@ -130,9 +130,9 @@ describe("discovery storage", () => {
     (changed) => {
       const board = register(spec);
       store.refreshBoard(board, [posting], src);
-      store.screenJobs(() => [
-        { gate: "test", result: "pass", evidence: "Eligible" },
-      ]);
+      store.screenJobs(() => ({
+        findings: [{ gate: "test", result: "pass", evidence: "Eligible" }],
+      }));
       store.rankJobs(() => ({ score: 9, score_breakdown: { test: 9 } }));
       const options = { worker: "w1", caps: { per_company: 3 } };
       const claim = store.claimNext(options);
@@ -237,7 +237,9 @@ it("migrates a version-one database with a manually seeded job", () => {
         added_by: "test",
       });
       expect(store.refreshBoard(board, [], src).closed).toBe(0);
-      expect(Store.check(temp.workspace)).toEqual({ schema_version: 6 });
+      expect(Store.check(temp.workspace)).toEqual({
+        schema_version: migrations.length,
+      });
       expect(store.getJob(1)).toMatchObject({
         status: "ready",
         score: 3,

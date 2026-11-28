@@ -34,7 +34,7 @@ import { boardUrl } from "../src/registry/schema.js";
 import { type JsonValue, Store } from "../src/store/index.js";
 import { processIdentity } from "../src/workers/identity.js";
 import { fakeAgents } from "./fake-agent.js";
-import { seed, temporaryWorkspace } from "./workspace.js";
+import { migrations, seed, temporaryWorkspace } from "./workspace.js";
 
 const project = fileURLToPath(new URL("../", import.meta.url));
 const cli = join(project, "dist", "cli", "index.js");
@@ -1393,7 +1393,9 @@ describe("compiled jaf CLI", () => {
       true,
       true,
     ]);
-    expect(Store.check(temp.workspace)).toEqual({ schema_version: 6 });
+    expect(Store.check(temp.workspace)).toEqual({
+      schema_version: migrations.length,
+    });
   }, 20_000);
 
   it("allows only one of two independent processes racing to claim a job", async () => {

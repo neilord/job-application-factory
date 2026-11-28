@@ -1,8 +1,43 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { resolveWorkspace } from "../src/config/index.js";
+import { jobFingerprint, normalizeCompany } from "../src/store/identity.js";
 import type { AddJobInput } from "../src/store/index.js";
+
+export const migrations = readdirSync(
+  new URL("../migrations/", import.meta.url),
+)
+  .filter((name) => /^\d{3}_[a-z0-9_]+\.sql$/u.test(name))
+  .sort();
+
+export function seedLegacyDatabase(
+  path: string,
+  version: number,
+  seed: (db: DatabaseSync) => void,
+): void {
+  const db = new DatabaseSync(path);
+  try {
+    db.function("normalize_company", (value) =>
+      normalizeCompany(String(value)),
+    );
+    db.function("job_fingerprint", (company, title) =>
+      jobFingerprint(String(company), String(title)),
+    );
+    for (const migration of migrations.slice(0, version))
+      db.exec(
+        readFileSync(
+          new URL(`../migrations/${migration}`, import.meta.url),
+          "utf8",
+        ),
+      );
+    db.exec(`PRAGMA user_version = ${version}`);
+    seed(db);
+  } finally {
+    db.close();
+  }
+}
 
 export function cleanJafEnv(): NodeJS.ProcessEnv {
   return Object.fromEntries(

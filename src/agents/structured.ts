@@ -1,0 +1,112 @@
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { z } from "zod";
+import type { PreferencesConfig } from "../config/index.js";
+import { scrubText } from "../export/privacy.js";
+import { runAgent } from "./run.js";
+
+export async function runStructuredAgent({
+  task,
+  workers,
+  prompt,
+  schema,
+}: {
+  task: "scout" | "screen";
+  workers: PreferencesConfig["workers"];
+  prompt: string;
+  schema: z.ZodType;
+}): Promise<string> {
+  const cwd = await mkdtemp(join(tmpdir(), `jaf-${task}-`));
+  try {
+    const jsonSchema = JSON.stringify(
+      z.toJSONSchema(schema, { target: "draft-7" }),
+    );
+    const schemaPath = join(cwd, "schema.json");
+    const outputPath = join(cwd, "output.json");
+    const research = task === "scout";
+    const codex = workers.agent === "codex";
+    const extraArgs = codex
+      ? [
+          "--ignore-user-config",
+          "--ephemeral",
+          "--sandbox",
+          "read-only",
+          "--disable",
+          "shell_tool",
+          "-c",
+          `web_search="${research ? "live" : "disabled"}"`,
+          ...(workers.effort
+            ? ["-c", `model_reasoning_effort=${JSON.stringify(workers.effort)}`]
+            : []),
+          "--output-schema",
+          schemaPath,
+          "--output-last-message",
+          outputPath,
+        ]
+      : [
+          "--output-format",
+          "json",
+          "--json-schema",
+          jsonSchema,
+          "--tools",
+          research ? "WebSearch,WebFetch" : "",
+          ...(research ? ["--allowedTools", "WebSearch,WebFetch"] : []),
+          "--setting-sources",
+          "",
+          "--strict-mcp-config",
+          "--no-chrome",
+          "--no-session-persistence",
+          "--permission-mode",
+          "dontAsk",
+          ...(workers.effort ? ["--effort", workers.effort] : []),
+        ];
+    if (codex) await writeFile(schemaPath, jsonSchema);
+    let result: Awaited<ReturnType<typeof runAgent>["done"]>;
+    try {
+      result = await runAgent({
+        agent: workers.agent,
+        cwd,
+        prompt,
+        ...(workers.model ? { model: workers.model } : {}),
+        extraArgs,
+        signal: AbortSignal.timeout(20 * 60 * 1000),
+      }).done;
+    } catch (error) {
+      const reason = scrubText(
+        error instanceof Error ? error.message : String(error),
+      );
+      throw new Error(`${workers.agent} ${task} could not run: ${reason}`);
+    }
+    if (result.exitCode !== 0 || result.usageLimited) {
+      const status =
+        result.exitCode !== null
+          ? `exit status ${result.exitCode}`
+          : (result.exitSignal ?? "no exit status");
+      const usage = result.usageLimited
+        ? " The agent reported a usage limit."
+        : "";
+      const stderr = result.stderrTail
+        ? `\nAgent stderr:\n${scrubText(result.stderrTail)}`
+        : "";
+      throw new Error(
+        `${workers.agent} ${task} failed (${status}).${usage}${stderr}`,
+      );
+    }
+    if (codex) return await readFile(outputPath, "utf8").catch(() => "");
+    // Claude emits one JSON line on stdout. The runner appends any stderr.
+    let envelope: { structured_output?: unknown } | null;
+    try {
+      envelope = JSON.parse(result.output);
+    } catch {
+      try {
+        envelope = JSON.parse(result.output.trim().split(/\r?\n/u, 1)[0] ?? "");
+      } catch {
+        return "";
+      }
+    }
+    return JSON.stringify(envelope?.structured_output ?? null);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+}

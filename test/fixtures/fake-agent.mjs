@@ -42,33 +42,46 @@ if (process.env.JAF_TEST_AGENT_MODE === "limit") {
   process.stdout.write("456 is your verification code\n");
   process.stderr.write("ify?token=secret-example");
 } else if (args.includes("--output-schema") || args.includes("--json-schema")) {
-  const proposal = {
-    boards: [
-      {
+  const codex = args.includes("--output-schema");
+  const schema = JSON.parse(
+    codex
+      ? readFileSync(args[args.indexOf("--output-schema") + 1], "utf8")
+      : args[args.indexOf("--json-schema") + 1],
+  );
+  let proposal;
+  if (schema.properties.jobs) {
+    const postings = JSON.parse(invocation.prompt.split("\nPostings:\n")[1]);
+    const findings = JSON.parse(process.env.JAF_TEST_SCREEN_FINDINGS ?? "[]");
+    proposal = { jobs: postings.map(({ job_id }) => ({ job_id, findings })) };
+    if (process.env.JAF_TEST_AGENT_MODE === "screen-incomplete")
+      proposal.jobs.pop();
+  } else if (schema.properties.boards) {
+    proposal = {
+      boards: [
+        {
+          ats: "ashby",
+          slug: "example",
+          company: "Example",
+          region: null,
+          evidence_url:
+            process.env.JAF_TEST_SCOUT_EVIDENCE ??
+            "https://example.com/careers",
+        },
+      ],
+    };
+    if (process.env.JAF_TEST_AGENT_MODE === "scout-partial") {
+      proposal.boards.push({
         ats: "ashby",
-        slug: "example",
-        company: "Example",
+        slug: "fictional-books",
+        company: "Fictional Books",
         region: null,
-        evidence_url:
-          process.env.JAF_TEST_SCOUT_EVIDENCE ?? "https://example.com/careers",
-      },
-    ],
-  };
-  if (process.env.JAF_TEST_AGENT_MODE === "scout-partial") {
-    proposal.boards.push({
-      ats: "ashby",
-      slug: "fictional-books",
-      company: "Fictional Books",
-      region: null,
-      evidence_url: "https://fictional.example.test/careers",
-    });
+        evidence_url: "https://fictional.example.test/careers",
+      });
+    }
+  } else {
+    throw new Error("Unexpected structured output schema");
   }
-  if (args.includes("--output-schema")) {
-    const schema = JSON.parse(
-      readFileSync(args[args.indexOf("--output-schema") + 1], "utf8"),
-    );
-    if (!schema.properties.boards)
-      throw new Error("Missing boards output schema");
+  if (codex) {
     writeFileSync(
       args[args.indexOf("--output-last-message") + 1],
       JSON.stringify(proposal),

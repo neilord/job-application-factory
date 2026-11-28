@@ -57,6 +57,8 @@ import {
   type ReclaimResult,
   type RecordInput,
   recordSchema,
+  type ScreenDecision,
+  type ScreenedPosting,
   type ScreenFinding,
   type SkipInput,
   type SkipReason,
@@ -577,9 +579,10 @@ export class Store {
     return rows.map((row) => ({ ...row, answers: JSON.parse(row.answers) }));
   }
 
-  screenJobs(evaluate: (job: Job, description: string) => ScreenFinding[]) {
+  screenJobs(
+    evaluate: (job: Job, snapshot: JobSnapshot | null) => ScreenDecision,
+  ) {
     return transaction(this.db, () => {
-      const now = Date.now();
       const rows = this.db
         .prepare(`
         SELECT * FROM jobs
@@ -588,65 +591,143 @@ export class Store {
         ORDER BY id
       `)
         .all() as unknown as JobRow[];
-      const latest = this.db.prepare(`
-        SELECT gate, result, evidence, at FROM screens
-        WHERE job_id = ? AND at = (SELECT MAX(at) FROM screens WHERE job_id = ?)
-        ORDER BY gate
-      `);
-      const save = this.db.prepare(`
-        INSERT INTO screens (job_id, gate, result, evidence, at) VALUES (?, ?, ?, ?, ?)
-      `);
-      const update = this.db.prepare(`
-        UPDATE jobs SET status = ?, score = 0, score_breakdown = '{}' WHERE id = ?
-      `);
-      let screened = 0;
-      const parked: { job_id: number; findings: ScreenFinding[] }[] = [];
-      for (const row of rows) {
-        const findings = evaluate(
-          unwrapJob(row),
-          this.getLatestSnapshot(row.id)?.description ?? "",
+      return rows.map((row) => {
+        const job = unwrapJob(row);
+        return this.saveScreen(
+          job,
+          evaluate(job, this.getLatestSnapshot(job.id)),
         );
-        const previous = latest.all(
-          row.id,
-          row.id,
-        ) as unknown as (ScreenFinding & {
-          at: string;
-        })[];
-        const status = findings.some(({ result }) => result === "fail")
-          ? "parked"
-          : row.status === "ready"
-            ? "ready"
-            : "screened";
-        if (status !== row.status) update.run(status, row.id);
-        if (
-          findings.length !== previous.length ||
-          findings.some(
-            (finding) =>
-              !previous.some(
-                ({ gate, result, evidence }) =>
-                  gate === finding.gate &&
-                  result === finding.result &&
-                  evidence === finding.evidence,
-              ),
-          )
-        ) {
-          const at = new Date(
-            Math.max(now, previous[0] ? Date.parse(previous[0].at) + 1 : now),
-          ).toISOString();
-          for (const finding of findings)
-            save.run(
-              row.id,
-              finding.gate,
-              finding.result,
-              finding.evidence,
-              at,
-            );
-        }
-        if (status === "parked") parked.push({ job_id: row.id, findings });
-        else screened++;
-      }
-      return { screened, parked };
+      });
     });
+  }
+
+  savePostingLanguage(
+    snapshotId: number,
+    language: string | null,
+    confidence: number,
+  ): void {
+    this.db
+      .prepare(`
+        UPDATE job_snapshots SET language = ?, language_confidence = ?
+        WHERE id = ? AND language_confidence IS NULL
+      `)
+      .run(language, confidence, snapshotId);
+  }
+
+  cachedAgentScreen(jobId: number, inputHash: string): ScreenFinding[] | null {
+    const cached = this.db
+      .prepare(
+        "SELECT at FROM agent_screenings WHERE job_id = ? AND input_hash = ?",
+      )
+      .get(jobId, inputHash);
+    if (!cached) return null;
+    return this.db
+      .prepare(`
+        SELECT gate, result, evidence, source FROM screens
+        WHERE job_id = ? AND at = ? AND source = 'agent' ORDER BY gate
+      `)
+      .all(jobId, cached.at ?? null) as unknown as ScreenFinding[];
+  }
+
+  finishAgentScreen(
+    job: Job,
+    snapshotId: number,
+    revision: string,
+    decision: ScreenDecision,
+    inputHash?: string,
+  ): ScreenedPosting | null {
+    return transaction(this.db, () => {
+      const current = this.getJob(job.id);
+      // Discovery, a claim, or a newer screening decision can supersede a
+      // pending review while the agent is running.
+      if (
+        current?.status !== "new" ||
+        current.closed_at ||
+        current.title !== job.title ||
+        current.company_norm !== job.company_norm ||
+        current.location !== job.location ||
+        current.work_mode !== job.work_mode ||
+        this.getLatestSnapshot(job.id)?.id !== snapshotId ||
+        this.db
+          .prepare("SELECT MAX(at) AS at FROM screens WHERE job_id = ?")
+          .get(job.id)?.at !== revision
+      )
+        return null;
+
+      const screened = this.saveScreen(current, decision);
+      if (inputHash !== undefined)
+        this.db
+          .prepare(
+            "INSERT INTO agent_screenings (job_id, input_hash, at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+          )
+          .run(job.id, inputHash, screened.at);
+      return screened;
+    });
+  }
+
+  private saveScreen(job: Job, decision: ScreenDecision): ScreenedPosting {
+    const findings = decision.findings.map((finding) => ({
+      ...finding,
+      source: finding.source ?? ("rule" as const),
+    }));
+    const previous = this.db
+      .prepare(`
+      SELECT gate, result, evidence, source, at FROM screens
+      WHERE job_id = ? AND at = (SELECT MAX(at) FROM screens WHERE job_id = ?)
+    `)
+      .all(
+        job.id,
+        job.id,
+      ) as unknown as (ScreenedPosting["findings"][number] & { at: string })[];
+    const status = decision.pending
+      ? "new"
+      : findings.some(({ result }) => result === "fail")
+        ? "parked"
+        : job.status === "ready"
+          ? "ready"
+          : "screened";
+    if (status !== job.status)
+      this.db
+        .prepare(`
+        UPDATE jobs SET status = ?, score = 0, score_breakdown = '{}' WHERE id = ?
+      `)
+        .run(status, job.id);
+
+    let at = previous[0]?.at ?? "";
+    if (
+      // A newly scheduled review owns its revision, even if its findings
+      // match those from an overlapping run.
+      decision.pending === "scheduled" ||
+      findings.length !== previous.length ||
+      findings.some(
+        (finding) =>
+          !previous.some(
+            ({ gate, result, evidence, source }) =>
+              gate === finding.gate &&
+              result === finding.result &&
+              evidence === finding.evidence &&
+              source === finding.source,
+          ),
+      )
+    ) {
+      at = new Date(
+        Math.max(Date.now(), at ? Date.parse(at) + 1 : 0),
+      ).toISOString();
+      const save = this.db.prepare(`
+        INSERT INTO screens (job_id, gate, result, evidence, source, at)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `);
+      for (const finding of findings)
+        save.run(
+          job.id,
+          finding.gate,
+          finding.result,
+          finding.evidence,
+          finding.source,
+          at,
+        );
+    }
+    return { job_id: job.id, status, findings, at };
   }
 
   rankJobs(evaluate: (job: Job, description: string, now: Date) => JobRanking) {
