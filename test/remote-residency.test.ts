@@ -271,6 +271,9 @@ describe("residency lists in descriptions", () => {
     "We are looking for candidates in IT or Finance.",
     "The base salary range for this role is currently for residents of the EU, applicable in the specified country only.",
     "Export controls apply to individuals who are located in or are nationals of the following sanctioned countries: Belarus, Cuba or Iran.",
+    "Unfortunately we can't consider candidates in Germany or the UK.",
+    "We are not able to accept applications from the UK or Switzerland.",
+    "We are unable to hire candidates located in Germany.",
   ])("passes %s", (text) => {
     expect(gates({ location: "Remote - Europe" }, text)).toEqual([]);
   });

@@ -341,6 +341,8 @@ function allowedCountries(value: string): string[] {
 // where it has teams or customers, not where candidates must live.
 const residencyList =
   /(?:^|\b(?:only|exclusively)\s+)(?:applications|applicants|candidates)\s+(?:are\s+)?(?:only\s+)?(?:(?:accepted|considered)\s+)?from\s+|\b(?:looking for|interested in|seeking|hiring|welcome|welcoming|accept|accepting|consider|considering|open to|recruiting|searching for)\s+(?:[\p{L}-]+\s+){0,2}?(?:candidates|applicants|applications|residents)\s+(?:who (?:are|live|reside)\s+)?(?:currently\s+)?(?:(?:based|located|residing|living)\s+)?(?:in|from|of)\s+/iu;
+const listNegation =
+  /\b(?:not|no|never|cannot|unable|nor|except|excluding|without)\b|n['’]t\b/iu;
 // The people a list names before its places, as in "applications from
 // candidates (based) in the UK and Switzerland".
 const residencyListPeople =
@@ -702,7 +704,17 @@ export function screenJob(
     // A list of places eligible candidates live in. A candidate willing to
     // relocate may move into the list, unless it says "currently".
     const listed = listsResidence ? residencyList.exec(clause) : null;
-    if (listed) {
+    // "We can't consider candidates in Germany or the UK" excludes places
+    // rather than listing the only ones allowed.
+    const negated =
+      listed !== null &&
+      listNegation.test(
+        clause.slice(
+          Math.max(0, listed.index - 60),
+          listed.index + listed[0].length,
+        ),
+      );
+    if (listed && !negated) {
       let rest = clause.slice(listed.index + listed[0].length);
       const people = residencyListPeople.exec(rest)?.[0] ?? "";
       rest = rest.slice(people.length);
