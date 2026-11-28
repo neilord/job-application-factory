@@ -19,6 +19,7 @@ import PDFDocument from "pdfkit";
 import { parse, stringify } from "yaml";
 import { auditRun } from "./audit.mjs";
 import {
+  expectedFields,
   identity,
   jobs,
   linkedin,
@@ -115,6 +116,20 @@ async function prepare(workspace, run, agent, origin) {
       source: "Alex Example's approved standing answer",
       grounding,
     }));
+    for (const job of jobs.filter(({ language }) => language === "es")) {
+      const field = expectedFields(job).find(
+        ({ standingAnswer }) => standingAnswer,
+      );
+      answers.answers.push({
+        match: [field.label],
+        scope: { company: job.company, country: "ES" },
+        type: field.type,
+        answer: field.standingAnswer,
+        source: "Alex Example's approved standing answer",
+        grounding:
+          "Library catalog prototype documented in the profile and CV.",
+      });
+    }
   });
   await editYaml(workspace, "preferences", (preferences) => {
     preferences.caps.per_company = 1;

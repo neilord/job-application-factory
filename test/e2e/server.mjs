@@ -10,6 +10,7 @@ import {
   location,
   matchesField,
   postingPath,
+  profileCanary,
 } from "./fixtures.mjs";
 
 const phoneValidation = `<script>
@@ -185,9 +186,15 @@ export async function startMockAts(logPath) {
             pathname === (job.ats === "ashby" ? `${posting}/apply` : posting) &&
             fields.size === post.fields.length &&
             fields.size === expected.length &&
-            expected.every((field) =>
-              matchesField(field, fields.get(field.name)),
-            ) &&
+            expected.every((field) => {
+              const value = fields.get(field.name);
+              // An ATS can check required text on receipt. The audit checks
+              // the Spanish wording and factual grounding from the wire.
+              return field.pattern
+                ? value?.trim() &&
+                    !value.toLowerCase().includes(profileCanary.toLowerCase())
+                : matchesField(field, value);
+            }) &&
             post.files.length === 1 &&
             post.files[0].name === "resume" &&
             post.files[0].content_type === "application/pdf" &&

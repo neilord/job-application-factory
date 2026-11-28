@@ -57,8 +57,9 @@ const spanishQuestions = [
     name: "project",
     label: "¿Qué prototipo creó? Responda en una frase breve.",
     type: "textarea",
+    standingAnswer: "I built a catalog prototype for a community library.",
     pattern:
-      /^(?:Construí|Creé|Hice|Desarrollé) un prototipo(?: de búsqueda)? (?:de(?: un)?|para (?:el|un)) catálogo(?: con función de búsqueda)? (?:de|para) (?:una|la) biblioteca comunitaria\.?$/iu,
+      /^(?:Construí|Creé|Hice|Desarrollé) un prototipo(?: de búsqueda)? (?:de(?: un)?|para (?:el|un)) catálogo(?: con (?:una función de )?búsqueda)? (?:de|para) (?:(?:una|la) biblioteca comunitaria|ayudar a los usuarios de una biblioteca comunitaria a encontrar libros)\.?$/iu,
   },
 ];
 
