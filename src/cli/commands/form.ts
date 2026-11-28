@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { FormEdit } from "../../browser/document.js";
 import {
   attachFile,
   fillForm,
@@ -18,19 +19,40 @@ import {
   required,
 } from "../command.js";
 
+const text = z.string().trim().min(1);
+const valueEdit = z.strictObject({
+  selector: text,
+  value: z.union([z.string(), z.boolean(), z.array(z.string())]),
+});
+// A choice edit names a combobox, select, radio group, or checkbox group by
+// CSS selector or question label and picks options by their visible labels.
+const choiceEdit = z
+  .strictObject({
+    selector: text.optional(),
+    label: text.optional(),
+    choose: z.union([text, z.array(text), z.boolean()]),
+    search: text.optional(),
+  })
+  .refine(
+    ({ selector, label }) => (selector === undefined) !== (label === undefined),
+    {
+      message: "Give exactly one of selector or label.",
+    },
+  );
 const editFile = z
-  .array(
-    z.strictObject({
-      selector: z.string().trim().min(1),
-      value: z.union([z.string(), z.boolean(), z.array(z.string())]),
-    }),
-  )
+  .array(z.union([valueEdit, choiceEdit]))
   .min(1)
   .refine(
     (edits) =>
-      new Set(edits.map(({ selector }) => selector)).size === edits.length,
+      new Set(
+        edits.map((edit) =>
+          edit.selector !== undefined
+            ? `selector:${edit.selector}`
+            : `label:${"label" in edit ? edit.label : ""}`,
+        ),
+      ).size === edits.length,
     {
-      message: "Each CSS selector may appear only once.",
+      message: "Each CSS selector or label may appear only once.",
     },
   );
 
@@ -42,8 +64,21 @@ const target = {
 const selector = { selector: { type: "string" } } as const;
 const fields = { fields: { type: "string" } } as const;
 
-function readEdits(path: string) {
-  return validate(editFile, readJson(path), "form edits");
+export function parseEdits(value: unknown): FormEdit[] {
+  return validate(editFile, value, "form edits").map((edit) => {
+    if ("value" in edit) return edit;
+    const { selector, label, choose, search } = edit;
+    return {
+      ...(selector === undefined ? {} : { selector }),
+      ...(label === undefined ? {} : { label }),
+      ...(search === undefined ? {} : { search }),
+      choose,
+    };
+  });
+}
+
+function readEdits(path: string): FormEdit[] {
+  return parseEdits(readJson(path));
 }
 
 function formTarget(values: {
@@ -62,7 +97,7 @@ function formTarget(values: {
 export const command: CommandDefinition = {
   summary: "Inspect and fill application forms in the dedicated Chrome.",
   usage:
-    "jaf form inspect | fill/check --fields <json-file> | attach [--attempt <id>] --selector <css> --file <path> | submit <attempt> --selector <css> [--fields <json-file>] [--claim-token <token> or JAF_CLAIM_TOKEN] (all require --tab <id> --url <url> and --worker <name> or JAF_WORKER) [--json]",
+    "jaf form inspect | fill/check --fields <json-file> (value or choice edits) | attach [--attempt <id>] --selector <css> --file <path> | submit <attempt> --selector <css> [--fields <json-file>] [--claim-token <token> or JAF_CLAIM_TOKEN] (all require --tab <id> --url <url> and --worker <name> or JAF_WORKER) [--json]",
   async run([subcommand, ...args], { workspace, withStore }) {
     requireBrowserActive(workspace);
     if (subcommand === "inspect") {

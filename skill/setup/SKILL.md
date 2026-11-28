@@ -382,7 +382,11 @@ Do one supervised application yourself, following
    returns no job, check the [queue](#queue) detail in setup status.
 2. Prepare the application in the dedicated browser. Use only confirmed
    facts and standing answers. Ask the user when a required answer is
-   missing.
+   missing. Fill comboboxes, location pickers, radio groups, and checkbox
+   groups with `jaf form fill` choice edits. See the
+   [form guide](../references/forms.md). Ask the user to set a control by
+   hand only when `jaf form inspect` does not list it or the helper reports
+   an error you cannot resolve.
 3. Before submitting, pause. Show the user the live posting, every answer,
    and the CV you attached. Submit only after they say yes to this specific
    application.

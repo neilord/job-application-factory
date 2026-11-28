@@ -126,6 +126,7 @@ pnpm test        # vitest
 pnpm build
 node test/smoke/browser.mjs
 node test/smoke/forms.mjs
+node test/smoke/choices.mjs
 ```
 
 CI runs all of these on macOS, Linux, and Windows. The smoke tests need

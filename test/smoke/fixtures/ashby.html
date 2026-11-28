@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ashby-style application</title>
+<style>
+  body { font-family: sans-serif; margin: 24px; }
+  ._fieldEntry { margin: 16px 0; }
+  ._label { display: block; font-weight: bold; }
+  ._portal { position: absolute; background: #fff; border: 1px solid #999; z-index: 10; min-width: 240px; }
+  ._portal [role=option] { padding: 4px 8px; cursor: pointer; }
+  ._radio { display: inline-block; padding: 6px 12px; border: 1px solid #999; margin-right: 8px; cursor: pointer; }
+  ._radio[aria-checked=true] { background: #335; color: #fff; }
+  ._option { position: relative; margin: 4px 0; }
+  ._option input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  ._option label { padding-left: 20px; cursor: pointer; }
+  fieldset { border: 0; padding: 0; }
+</style>
+</head>
+<body>
+<h1>Fictional application form</h1>
+<form id="application" onsubmit="return false">
+  <div class="_fieldEntry">
+    <label class="_label" for="name">Name</label>
+    <input id="name" name="name">
+  </div>
+
+  <!-- Autocomplete combobox. The listbox renders in a portal after a debounce. -->
+  <div class="_fieldEntry">
+    <label class="_label" for="location">Where are you currently located?<span>*</span></label>
+    <input id="location" role="combobox" aria-autocomplete="list" aria-expanded="false"
+      aria-controls="location-listbox" autocomplete="off" aria-required="true">
+    <input type="hidden" id="location-value" name="location">
+  </div>
+
+  <!-- Autocomplete combobox without aria-controls or aria-owns. -->
+  <div class="_fieldEntry">
+    <label class="_label" for="school">Which university did you attend?</label>
+    <input id="school" role="combobox" aria-autocomplete="list" aria-expanded="false" autocomplete="off">
+    <input type="hidden" id="school-value" name="school">
+  </div>
+
+  <!-- Select-like combobox: click to open, no typing. -->
+  <div class="_fieldEntry">
+    <div class="_label" id="office-label">Which location are you applying for?</div>
+    <div id="office" role="combobox" tabindex="0" aria-haspopup="listbox" aria-expanded="false"
+      aria-labelledby="office-label">Select...</div>
+    <input type="hidden" id="office-value" name="office">
+  </div>
+
+  <!-- Custom radio group built from divs. -->
+  <div class="_fieldEntry">
+    <div class="_label" id="work-label">Are you legally allowed to work in Exampleland?</div>
+    <div id="work" role="radiogroup" aria-labelledby="work-label">
+      <!-- biome-ignore lint/a11y/useSemanticElements: mimics a custom ATS radio -->
+      <div class="_radio" role="radio" aria-checked="false" tabindex="0">Yes</div>
+      <!-- biome-ignore lint/a11y/useSemanticElements: mimics a custom ATS radio -->
+      <div class="_radio" role="radio" aria-checked="false" tabindex="-1">No</div>
+    </div>
+  </div>
+
+  <!-- Appears after "Yes". Native radios hidden behind styled labels. -->
+  <fieldset class="_fieldEntry" id="rtw-question" hidden>
+    <!-- biome-ignore lint/a11y/noLabelWithoutControl: Ashby titles radio groups with a label -->
+    <label class="_label">What is the nature of your right to work?</label>
+    <div class="_option"><input type="radio" name="rtw" id="rtw-citizen" value="citizen"><label for="rtw-citizen">Citizen</label></div>
+    <div class="_option"><input type="radio" name="rtw" id="rtw-permanent" value="permanent"><label for="rtw-permanent">Permanent residence permit</label></div>
+    <div class="_option"><input type="radio" name="rtw" id="rtw-sponsored" value="sponsored"><label for="rtw-sponsored">Work permit sponsored by an employer</label></div>
+  </fieldset>
+
+  <fieldset class="_fieldEntry" id="languages">
+    <legend>Which languages do you speak?</legend>
+    <label><input type="checkbox" name="lang" value="en"> English</label>
+    <label><input type="checkbox" name="lang" value="es"> Spanish</label>
+    <label><input type="checkbox" name="lang" value="fr" checked> French</label>
+  </fieldset>
+
+  <button type="submit" id="submit">Submit application</button>
+</form>
+
+<script>
+  const cities = [
+    "Springfield, Exampleland",
+    "Shelbyville, Exampleland",
+    "Capital City, Exampleland",
+    "North Haverbrook, Exampleland",
+    "Springfield Heights, Fictionland",
+  ];
+  const schools = ["Example University", "Example Institute of Technology", "Sample College"];
+  const offices = ["North Office", "South Office", "Remote (Exampleland)"];
+
+  // Mimics a React autocomplete: debounced search, portal listbox, commit only on
+  // a trusted pointer selection, revert uncommitted text on blur.
+  function autocomplete(input, hidden, items, { link, delay }) {
+    let committed = "";
+    let timer;
+    let portal;
+    function close() {
+      portal?.remove();
+      portal = undefined;
+      input.setAttribute("aria-expanded", "false");
+    }
+    function render(query) {
+      close();
+      if (!query) return;
+      portal = document.createElement("div");
+      portal.className = "_portal";
+      portal.setAttribute("role", "listbox");
+      if (link) portal.id = link;
+      const rect = input.getBoundingClientRect();
+      portal.style.left = `${rect.left + window.scrollX}px`;
+      portal.style.top = `${rect.bottom + window.scrollY}px`;
+      const matching = items.filter((item) => item.toLowerCase().includes(query.toLowerCase()));
+      for (const item of matching) {
+        const option = document.createElement("div");
+        option.setAttribute("role", "option");
+        option.innerHTML = `<span>${item}</span>`;
+        option.addEventListener("mousedown", (event) => {
+          event.preventDefault();
+          if (!event.isTrusted) return;
+          committed = item;
+          input.value = item;
+          hidden.value = item;
+          close();
+        });
+        portal.append(option);
+      }
+      document.body.append(portal);
+      input.setAttribute("aria-expanded", "true");
+    }
+    input.addEventListener("input", () => {
+      hidden.value = "";
+      committed = "";
+      clearTimeout(timer);
+      close();
+      timer = setTimeout(() => render(input.value), delay);
+    });
+    input.addEventListener("blur", () => {
+      clearTimeout(timer);
+      close();
+      if (input.value !== committed) input.value = committed;
+    });
+  }
+  autocomplete(document.querySelector("#location"), document.querySelector("#location-value"), cities, {
+    link: "location-listbox",
+    delay: 150,
+  });
+  autocomplete(document.querySelector("#school"), document.querySelector("#school-value"), schools, {
+    delay: 200,
+  });
+
+  const office = document.querySelector("#office");
+  let officeList;
+  office.addEventListener("click", (event) => {
+    if (!event.isTrusted) return;
+    if (officeList) {
+      officeList.remove();
+      officeList = undefined;
+      office.setAttribute("aria-expanded", "false");
+      return;
+    }
+    officeList = document.createElement("div");
+    officeList.className = "_portal";
+    officeList.setAttribute("role", "listbox");
+    for (const item of offices) {
+      const option = document.createElement("div");
+      option.setAttribute("role", "option");
+      option.textContent = item;
+      option.addEventListener("click", (clicked) => {
+        if (!clicked.isTrusted) return;
+        office.textContent = item;
+        document.querySelector("#office-value").value = item;
+        officeList.remove();
+        officeList = undefined;
+        office.setAttribute("aria-expanded", "false");
+      });
+      officeList.append(option);
+    }
+    document.body.append(officeList);
+    office.setAttribute("aria-expanded", "true");
+  });
+
+  for (const radio of document.querySelectorAll("#work [role=radio]")) {
+    radio.addEventListener("click", (event) => {
+      if (!event.isTrusted) return;
+      for (const other of document.querySelectorAll("#work [role=radio]"))
+        other.setAttribute("aria-checked", String(other === radio));
+      document.querySelector("#rtw-question").hidden = radio.textContent !== "Yes";
+    });
+  }
+</script>
+</body>
+</html>

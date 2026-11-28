@@ -9,21 +9,44 @@ jaf form check --tab '<target-id>' --url '<current-url>' --fields '<edits.json>'
 jaf form attach --tab '<target-id>' --url '<current-url>' --selector '#resume' --file '<cv-path>'
 ```
 
-An edits file maps unique CSS selectors to explicit values. Use the option's recorded value for a native select and use an array of option values for a multiple select. Use a boolean for a checkbox and `true` for the chosen radio button.
+An edits file is a JSON array of edits, applied in order. Each edit is one of two kinds.
+
+- **Value edit:** `{ "selector": "<css>", "value": ... }` sets a native field. Use text for text fields, the option's recorded `value` for a native select, an array of option values for a multiple select, a boolean for a checkbox, and `true` for the chosen radio button.
+- **Choice edit:** `{ "label": "<question>", "choose": ... }`, or `"selector"` in place of `"label"`, picks options by their visible labels. It works for autocomplete and select-like ARIA comboboxes (common on Ashby), native selects, radio groups (native, `role=radiogroup`, or custom `role=radio` elements), and checkbox groups. Use one option label for a combobox, select, or radio group. For a checkbox group, pass the array of labels that should end up checked; the helper unchecks the others. Use `true` or `false` for a single checkbox. For an autocomplete, add `"search"` when the text to type differs from the option label.
 
 ```json
 [
   { "selector": "#first-name", "value": "Alex" },
   { "selector": "#region", "value": "jp" },
-  { "selector": "#relocation-no", "value": true }
+  {
+    "label": "Where are you currently located?",
+    "choose": "Springfield, Exampleland",
+    "search": "Spring"
+  },
+  { "label": "Which location are you applying for?", "choose": "North Office" },
+  {
+    "label": "Are you legally allowed to work in Exampleland?",
+    "choose": "Yes"
+  },
+  {
+    "label": "What is the nature of your right to work?",
+    "choose": "Citizen"
+  },
+  { "label": "Which languages do you speak?", "choose": ["English", "Spanish"] }
 ]
 ```
 
-Check `verified` and inspect again after filling. Conditional fields can appear after an answer, and a site may perform additional validation after the helper returns. Verify the visible upload status in addition to the filename. CSS selectors operate on the main document. Use the browser UI for controls inside frames, custom widgets, or uploaders that require interaction. Avoid generic selectors that match multiple controls.
+`form inspect` lists these controls under `choices`, separate from `fields`. Each entry has `kind` (`combobox`, `select`, `radio`, or `checkbox`), `label`, `selector` (or `null`), current `value`, `required`, `disabled`, and `options` (visible option labels). A combobox also reports `editable` and `expanded`. Its `options` stay empty until its list is open, because sites load them as you type. Copy `label` and option labels from `inspect`. Never invent an answer to fit the options.
+
+Labels and options match in this order: exact text after collapsing whitespace, then case-insensitive equality, then a unique case-insensitive substring. So `"Where are you currently located?"` matches a label shown as `Where are you currently located?*`. If more than one control or option matches, the helper fails without choosing. Pass the full label, or a `selector` from `inspect`.
+
+The helper uses real pointer clicks and typing from Chrome. For a combobox it clears and types the search text, or clicks to open a select-like combobox. It waits up to five seconds for `role=option` items, including lists rendered elsewhere on the page. It clicks the matching option, leaves the field, and checks that the field still shows the option and its list has closed. A combobox's committed value must equal `choose` apart from case and spacing to verify, so pass the full option label (a unique partial label can pick the option, but `verified` stays false). Choice edits never click a control that would submit its form, such as a `<button>` without `type="button"` inside the form. They fail with a `BROWSER` error instead. Use the browser UI for such a control only after checking that the click will not submit. For radio and checkbox options it clicks the option, or its label when the input is hidden, and checks the checked state. A failure is a `BROWSER` error naming the edit's `index`. When no option matched, `details.options` lists the options seen. When no control matched the label, `details.candidates` lists the labels found. Pick from these lists, or ask the candidate when none fits. Never pick the nearest option.
+
+Check `verified` and inspect again after filling. Each choice result reports `matches`, `valid`, and the committed `value`. Conditional questions often appear after an answer. List the edit that reveals a question before the edit that answers it. A site may perform additional validation after the helper returns. Verify the visible upload status in addition to the filename. CSS selectors operate on the main document. Use the browser UI for controls inside frames, uploaders that require interaction, and widgets that `inspect` does not list, such as Yes/No questions drawn as plain buttons without radio roles. Avoid generic selectors that match multiple controls.
 
 For `jaf form submit`, the current URL must match the claimed posting or application URL apart from its fragment. Choose a visible and enabled native submit control from `form inspect` → `submit_controls`. Pass `--claim-token <token>` or set `JAF_CLAIM_TOKEN` from the current claim. Check posting identity, all values, attachments, and authorization before using it. The helper persists the same marker as `jaf mark-click` and rechecks the reviewed form, submit control, destination, and native field values, including attachments, in the same browser operation as the click. A successful helper call confirms the click. The resulting page provides the evidence for recording the outcome.
 
-Pass the reviewed edits with `--fields <edits.json>` to verify those values and their form association immediately before marking and again before clicking. Use `form check` for a read-only check after changes.
+Pass the reviewed edits with `--fields <edits.json>` to verify those values and their form association immediately before marking and again before clicking. Choice edits are checked against the committed values of their controls, without the form-association check. The pinned native state covers native selects, radios, checkboxes, and inputs that a widget writes its answer to. Custom `role=radio` and combobox display text are checked again just before the click. Use `form check` for a read-only check after changes. It never clicks or types.
 
 ## Verified ATS redirects
 

@@ -30,6 +30,8 @@ jobs:
         run: node test/smoke/browser.mjs
       - name: Smoke test application forms
         run: node test/smoke/forms.mjs
+      - name: Smoke test choice controls
+        run: node test/smoke/choices.mjs
 
   gitleaks:
     runs-on: ubuntu-latest

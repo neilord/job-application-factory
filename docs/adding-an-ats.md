@@ -36,12 +36,15 @@ Recruitee, and Workable.
    mapping, malformed and incomplete feeds, and the refresh behavior. The
    existing tests cover registration, discovery, screening, and job closure.
    Use an isolated workspace when checking the CLI against a permitted live
-   public board, and check the application form with a local fixture.
+   public board, and check the application form with a local fixture. Add
+   fixtures for the ATS's custom widgets to `test/smoke/fixtures/`, with
+   assertions in `test/smoke/choices.mjs`.
 
 ```sh
 pnpm exec vitest run test/discovery.test.ts test/discovery-review.test.ts test/discovery-store.test.ts
 pnpm build
 node test/smoke/forms.mjs
+node test/smoke/choices.mjs
 jaf boards --help
 jaf discover --help
 ```

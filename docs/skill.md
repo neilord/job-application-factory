@@ -40,6 +40,7 @@ jaf browser tabs --worker "$JAF_WORKER"
 jaf browser text --tab '<tab-id>'
 jaf browser click --tab '<tab-id>' --url '<current-url>' --text 'Apply'
 jaf form inspect --tab '<tab-id>' --url '<current-url>'
+jaf form fill --tab '<tab-id>' --url '<current-url>' --fields '<edits.json>'
 jaf browser screenshot --tab '<tab-id>' --out '<workspace>/screenshots/application.png'
 ```
 
@@ -50,6 +51,12 @@ Omit `--tab` from browser text, click, or screenshot when you have one tab.
 The tab commands respect STOP and scope access to the named worker's tabs.
 Close your tabs after recording the outcome, except during a pre-click code
 wait. Close them before the next claim.
+
+`form inspect` returns native `fields`, `choices` (comboboxes, selects,
+radio groups, and checkbox groups with their option labels), and
+`submit_controls`. An edits file can set native fields by selector and pick
+choice options by question label. See the
+[form guide](../skill/references/forms.md#form-helpers).
 
 Use the `submit_controls` selectors returned by `form inspect` with
 `jaf form submit`. Pass `--claim-token <token>` or set `JAF_CLAIM_TOKEN` from

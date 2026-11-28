@@ -1037,13 +1037,53 @@ DevTools identity against the workspace profile before connecting.
 `browser stop` closes the dedicated profile. Start and stop are repeatable.
 `browser open <url>` opens an HTTP(S) URL and returns `targetId`.
 `browser tabs` returns tab IDs, URLs, and titles.
-After building, run `node test/smoke/browser.mjs` and
-`node test/smoke/forms.mjs` with Chrome installed to test against local fixtures.
+After building, run `node test/smoke/browser.mjs`,
+`node test/smoke/forms.mjs`, and `node test/smoke/choices.mjs` with Chrome
+installed to test against local fixtures.
 
 All `form` subcommands require a tab ID and its exact current HTTP(S) URL.
 They run against the main document. See the
 [form helper guide](../skill/references/forms.md) for the edit format and
 supported controls. Each selector must identify one element.
+
+`form inspect` returns `fields`, `choices`, and `submit_controls`. `choices`
+lists comboboxes (`role=combobox`, `aria-autocomplete` inputs, and
+`button[aria-haspopup=listbox]`), native selects, radio groups, and checkbox
+groups. Each entry has `kind` (`combobox`, `select`, `radio`, or `checkbox`),
+`label`, `selector` (string or null), `value` (option label, or an array of
+labels for a checkbox group), `required`, `disabled`, and `options` (visible
+option labels). A combobox also has `editable` and `expanded`. Its `value` is
+the input text or displayed text, and its `options` are the `role=option`
+items currently shown.
+
+`form fill` and `form check` accept value edits `{selector, value}` and choice
+edits `{selector | label, choose, search?}` in one array, applied in order.
+`choose` is an option label, an array of labels (the exact checked set of a
+checkbox group), or a boolean for a single checkbox. `search` is the text typed into
+an autocomplete combobox (default: `choose`). Labels and options match by
+whitespace-normalized exact text, then case-insensitive equality, then a
+unique case-insensitive substring. An ambiguous or missing match fails
+without choosing. Each selector or label may appear once. Choice edits use
+CDP pointer and text input (`Input.dispatchMouseEvent`, `Input.insertText`)
+and enable focus emulation for the tab. A combobox waits up to 5 seconds for
+options. It stops after 2 seconds if a list with no match stops changing and is
+not `aria-busy`. It clicks the match once two polls agree. It passes only when,
+after leaving the field, the value equals the clicked option label (ignoring
+case and spacing) and the list is closed (3 seconds). Verification (`form
+fill`, `form check`, and `form submit --fields`) requires a combobox's
+committed value to equal `choose` ignoring case and spacing. A substring is
+not a match, so pass the full option label. A combobox that already shows a
+matching value and is not focused is left unchanged. Radio and checkbox
+options are clicked, or their visible label when the input is hidden, until
+the checked set matches. Choice edits never click a control that would submit
+its form: a `<button>` with `type=submit` or no `type`, an `input` of type
+`submit` or `image`, or a label for one, when it has a form owner. Such a
+click fails with `BROWSER` before any input is sent. Errors are `BROWSER` with
+`details.index` (the failing edit) and, as applicable, `details.options`
+(options seen), `details.candidates` (control labels), `label`, or
+`selector`. Results list one entry per edit in order. A value edit reports
+`{selector, matches, valid}`. A choice edit reports
+`{selector | label, matches, valid, value}`.
 
 `form attach --selector <css> --file <path>` associates the attachment with an
 active unmarked attempt whose posting or application URL matches the tab URL,
@@ -1063,7 +1103,11 @@ the attempt has a verified CV attachment, the form must contain that staged
 copy. It checks form validity and persists the transactional click marker
 before rechecking the pinned state and invoking the control once. With
 `--fields <edits.json>` it also verifies the reviewed values belong to that form
-and match immediately before marking and clicking. Concurrent
+and match immediately before marking and clicking. Choice edits are verified
+by committed value in the same operation as the click. A mismatched choice is
+reported by its label or selector in `details.mismatches`. Custom
+`role=radio` state and combobox display text are not part of the pinned native
+state. Concurrent
 calls contend on the same marker. If Chrome errors after marking, preserve
 the marker and inspect the application for confirmation before recording
 the outcome.

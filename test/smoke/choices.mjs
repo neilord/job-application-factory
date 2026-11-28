@@ -1,0 +1,578 @@
+// Smoke test for choice controls: ARIA comboboxes with portal listboxes,
+// select-like comboboxes, custom radio groups, conditional questions, and
+// Greenhouse/Lever native selects, radios, and checkboxes. Runs headless
+// Chrome against local fixtures with fictional data.
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+
+import { withBrowser } from "../../dist/browser/index.js";
+import { resolveWorkspace } from "../../dist/config/workspace.js";
+
+const exec = promisify(execFile);
+const cli = fileURLToPath(new URL("../../dist/cli/index.js", import.meta.url));
+const fixtures = fileURLToPath(new URL("./fixtures/", import.meta.url));
+const workspace = await mkdtemp(join(tmpdir(), "jaf choices smoke "));
+const env = {
+  ...process.env,
+  JAF_HOME: workspace,
+  JAF_WORKER: "smoke",
+  JAF_CLAIM_TOKEN: undefined,
+};
+const paths = resolveWorkspace(workspace);
+const submissions = [];
+const confirmation = "Fictional application received";
+
+const server = createServer(async (request, response) => {
+  response.setHeader("Content-Type", "text/html");
+  if (request.method === "POST") {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    submissions.push(Buffer.concat(chunks).toString());
+    response.end(
+      `<!doctype html><title>${confirmation}</title>${confirmation}`,
+    );
+    return;
+  }
+  const page =
+    request.url === "/greenhouse"
+      ? "greenhouse"
+      : request.url === "/buttons"
+        ? "buttons"
+        : "ashby";
+  response.end(await readFile(join(fixtures, `${page}.html`)));
+});
+await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+const origin = `http://127.0.0.1:${server.address().port}`;
+const ashby = `${origin}/ashby`;
+const greenhouse = `${origin}/greenhouse`;
+const buttons = `${origin}/buttons`;
+
+async function run(args, expected = 0, overrides) {
+  let stdout;
+  let code = 0;
+  let diagnostic;
+  try {
+    ({ stdout } = await exec(process.execPath, [cli, "--json", ...args], {
+      env: { ...env, ...overrides },
+      encoding: "utf8",
+      timeout: 25_000,
+    }));
+  } catch (error) {
+    code = error.code;
+    stdout = error.stdout;
+    diagnostic = [error.message, error.stderr, stdout]
+      .filter(Boolean)
+      .join("\n");
+  }
+  assert.ok([expected].flat().includes(code), diagnostic ?? stdout);
+  return JSON.parse(stdout);
+}
+
+async function waitForTitle(targetId, title) {
+  const deadline = performance.now() + 15_000;
+  do {
+    const { tabs } = await run(["browser", "tabs"]);
+    if (tabs.some((tab) => tab.targetId === targetId && tab.title === title))
+      return;
+    await setTimeout(100);
+  } while (performance.now() < deadline);
+  assert.fail(`Tab did not display ${title}.`);
+}
+
+async function inPage(targetId, expression) {
+  return withBrowser(paths, async (cdp) => {
+    const { sessionId } = await cdp.send("Target.attachToTarget", {
+      targetId,
+      flatten: true,
+    });
+    const { result, exceptionDetails } = await cdp.send(
+      "Runtime.evaluate",
+      { expression, returnByValue: true },
+      sessionId,
+    );
+    assert.equal(exceptionDetails, undefined);
+    return result.value;
+  });
+}
+
+async function editsFile(name, edits) {
+  const file = join(workspace, `${name}.json`);
+  await writeFile(file, JSON.stringify(edits));
+  return file;
+}
+
+const byLabel = (choices, label) => {
+  const found = choices.filter((choice) => choice.label.startsWith(label));
+  assert.equal(found.length, 1, `${label}: ${JSON.stringify(choices)}`);
+  return found[0];
+};
+
+try {
+  await run(["init"]);
+  const profile = await readFile(paths.profile, "utf8");
+  await writeFile(
+    paths.profile,
+    profile.replace("alex@example.com", "fixture@example.test"),
+  );
+  await writeFile(
+    join(workspace, "fixture-cv.pdf"),
+    "%PDF-1.7\nFictional CV for smoke testing.\n",
+  );
+  await writeFile(
+    join(workspace, "cv.yaml"),
+    "variants:\n  engineering:\n    file: fixture-cv.pdf\n",
+  );
+  await run(["cv", "build"]);
+  // JAF_SMOKE_HEADFUL=1 runs the minimized headful window that workers use.
+  await run([
+    "browser",
+    "start",
+    ...(process.env.JAF_SMOKE_HEADFUL ? [] : ["--headless"]),
+  ]);
+  const { origin: browserOrigin } = await run(["browser", "status"]);
+  assert.ok(![9222, 9333, 9334].includes(Number(new URL(browserOrigin).port)));
+
+  // Ashby-style form.
+  const { targetId: ashbyTab } = await run(["browser", "open", ashby]);
+  await waitForTitle(ashbyTab, "Ashby-style application");
+  const ashbyTarget = ["--tab", ashbyTab, "--url", ashby];
+  // Workers fill background tabs. Bring another tab to the front.
+  const { targetId: front } = await run(["browser", "open", `${origin}/front`]);
+  await waitForTitle(front, "Ashby-style application");
+  await withBrowser(paths, (cdp) =>
+    cdp.send("Target.activateTarget", { targetId: front }),
+  );
+
+  const inspected = await run(["form", "inspect", ...ashbyTarget]);
+  assert.deepEqual(
+    inspected.fields.map((field) => field.id),
+    ["name", "location", "school", null, null, null],
+  );
+  const { choices } = inspected;
+  assert.deepEqual(byLabel(choices, "Where are you currently located?"), {
+    kind: "combobox",
+    label: "Where are you currently located?*",
+    selector: "#location",
+    value: "",
+    required: true,
+    disabled: false,
+    options: [],
+    editable: true,
+    expanded: false,
+  });
+  const office = byLabel(choices, "Which location are you applying for?");
+  assert.equal(office.kind, "combobox");
+  assert.equal(office.editable, false);
+  assert.equal(office.value, "Select...");
+  assert.deepEqual(byLabel(choices, "Are you legally allowed to work"), {
+    kind: "radio",
+    label: "Are you legally allowed to work in Exampleland?",
+    selector: "#work",
+    value: "",
+    required: false,
+    disabled: false,
+    options: ["Yes", "No"],
+  });
+  assert.equal(
+    choices.some((choice) => choice.label.includes("right to work")),
+    false,
+    "The conditional question starts hidden.",
+  );
+  const languages = byLabel(choices, "Which languages do you speak?");
+  assert.equal(languages.kind, "checkbox");
+  assert.deepEqual(languages.options, ["English", "Spanish", "French"]);
+  assert.deepEqual(languages.value, ["French"]);
+
+  // Errors report what the agent can pass instead.
+  const unknown = await run(
+    [
+      "form",
+      "fill",
+      ...ashbyTarget,
+      "--fields",
+      await editsFile("unknown", [
+        { label: "Favourite colour", choose: "Blue" },
+      ]),
+    ],
+    7,
+  );
+  assert.match(unknown.error.message, /No combobox/);
+  assert.ok(
+    unknown.error.details.candidates.includes("Which languages do you speak?"),
+  );
+  const noMatch = await run(
+    [
+      "form",
+      "fill",
+      ...ashbyTarget,
+      "--fields",
+      await editsFile("no-match", [
+        {
+          label: "Where are you currently located?",
+          choose: "Ogdenville, Exampleland",
+          search: "Spr",
+        },
+      ]),
+    ],
+    7,
+  );
+  assert.match(noMatch.error.message, /No option matches/);
+  assert.deepEqual(noMatch.error.details.options, [
+    "Springfield, Exampleland",
+    "Springfield Heights, Fictionland",
+  ]);
+  assert.equal(noMatch.error.details.index, 0);
+  const ambiguous = await run(
+    [
+      "form",
+      "fill",
+      ...ashbyTarget,
+      "--fields",
+      await editsFile("ambiguous", [
+        { label: "Where are you currently located?", choose: "Springfield" },
+      ]),
+    ],
+    7,
+  );
+  assert.match(ambiguous.error.message, /More than one option/);
+  assert.equal(
+    await inPage(ashbyTab, "document.querySelector('#location-value').value"),
+    "",
+  );
+
+  const ashbyEdits = await editsFile("ashby", [
+    { selector: "#name", value: "Alex Example" },
+    {
+      label: "Where are you currently located?",
+      choose: "Springfield, Exampleland",
+      search: "Spring",
+    },
+    { label: "Which university did you attend?", choose: "Example University" },
+    { label: "Which location are you applying for?", choose: "south office" },
+    { label: "Are you legally allowed to work in Exampleland?", choose: "Yes" },
+    {
+      label: "What is the nature of your right to work?",
+      choose: "Permanent residence permit",
+    },
+    { label: "Which languages do you speak?", choose: ["English", "Spanish"] },
+  ]);
+  const filled = await run([
+    "form",
+    "fill",
+    ...ashbyTarget,
+    "--fields",
+    ashbyEdits,
+  ]);
+  assert.equal(filled.verified, true, JSON.stringify(filled));
+  assert.deepEqual(filled.fields[0], {
+    selector: "#name",
+    matches: true,
+    valid: true,
+  });
+  assert.deepEqual(filled.fields[1], {
+    label: "Where are you currently located?",
+    matches: true,
+    valid: true,
+    value: "Springfield, Exampleland",
+  });
+  assert.deepEqual(filled.fields[6].value, ["English", "Spanish"]);
+  // The fixture commits only on trusted pointer selection.
+  assert.deepEqual(
+    await inPage(
+      ashbyTab,
+      `[
+        document.querySelector('#location-value').value,
+        document.querySelector('#school-value').value,
+        document.querySelector('#office-value').value,
+        document.querySelector('#work [role=radio]').getAttribute('aria-checked'),
+        document.querySelector('input[name=rtw]:checked')?.value,
+        [...document.querySelectorAll('input[name=lang]:checked')].map((box) => box.value),
+        document.querySelectorAll('[role=listbox]').length,
+      ]`,
+    ),
+    [
+      "Springfield, Exampleland",
+      "Example University",
+      "South Office",
+      "true",
+      "permanent",
+      ["en", "es"],
+      0,
+    ],
+  );
+  const after = await run(["form", "inspect", ...ashbyTarget]);
+  assert.equal(
+    byLabel(after.choices, "What is the nature of your right to work?").value,
+    "Permanent residence permit",
+  );
+  assert.equal(
+    byLabel(after.choices, "Which location are you applying for?").value,
+    "South Office",
+  );
+
+  assert.equal(
+    (await run(["form", "check", ...ashbyTarget, "--fields", ashbyEdits]))
+      .verified,
+    true,
+  );
+  const bySelector = await editsFile("by-selector", [
+    { selector: "#work", choose: "yes" },
+    { selector: "#rtw-permanent", choose: "Permanent residence permit" },
+    { selector: "#location", choose: "Springfield, Exampleland" },
+    { selector: "#languages", choose: ["Spanish", "English"] },
+  ]);
+  assert.equal(
+    (await run(["form", "check", ...ashbyTarget, "--fields", bySelector]))
+      .verified,
+    true,
+  );
+  // Filling again leaves already chosen options alone.
+  await inPage(
+    ashbyTab,
+    `document.querySelector('#location').addEventListener('input', () => {
+      window.retyped = true;
+    })`,
+  );
+  assert.equal(
+    (await run(["form", "fill", ...ashbyTarget, "--fields", ashbyEdits]))
+      .verified,
+    true,
+  );
+  assert.equal(await inPage(ashbyTab, "window.retyped ?? false"), false);
+  await inPage(
+    ashbyTab,
+    "document.querySelector('#office').textContent = 'North Office'",
+  );
+  const stale = await run([
+    "form",
+    "check",
+    ...ashbyTarget,
+    "--fields",
+    ashbyEdits,
+  ]);
+  assert.equal(stale.verified, false);
+  assert.deepEqual(
+    stale.fields.filter(({ matches }) => !matches).map(({ label }) => label),
+    ["Which location are you applying for?"],
+  );
+
+  // A committed value that only contains the wanted label does not match.
+  await run([
+    "form",
+    "fill",
+    ...ashbyTarget,
+    "--fields",
+    await editsFile("heights", [
+      {
+        label: "Where are you currently located?",
+        choose: "Springfield Heights, Fictionland",
+      },
+    ]),
+  ]);
+  const partial = await editsFile("partial", [
+    { label: "Where are you currently located?", choose: "Springfield" },
+  ]);
+  const partialCheck = await run([
+    "form",
+    "check",
+    ...ashbyTarget,
+    "--fields",
+    partial,
+  ]);
+  assert.equal(partialCheck.verified, false);
+  assert.equal(
+    partialCheck.fields[0].value,
+    "Springfield Heights, Fictionland",
+  );
+  // Fill does not leave it alone either: it searches and finds two options.
+  const partialFill = await run(
+    ["form", "fill", ...ashbyTarget, "--fields", partial],
+    7,
+  );
+  assert.match(partialFill.error.message, /More than one option/);
+
+  // Buttons that would submit their form are never clicked by choice edits.
+  const { targetId: buttonsTab } = await run(["browser", "open", buttons]);
+  await waitForTitle(buttonsTab, "Button-based application");
+  const buttonsTarget = ["--tab", buttonsTab, "--url", buttons];
+  for (const edit of [
+    { label: "Pick an office", choose: "South Office" },
+    {
+      label: "Are you legally allowed to work in Exampleland?",
+      choose: "Yes",
+    },
+  ]) {
+    const refusedClick = await run(
+      [
+        "form",
+        "fill",
+        ...buttonsTarget,
+        "--fields",
+        await editsFile("submit-trap", [edit]),
+      ],
+      7,
+    );
+    assert.match(refusedClick.error.message, /submit button/);
+  }
+  const buttonEdits = await editsFile("buttons", [
+    { label: "Which office do you prefer?", choose: "South Office" },
+    { label: "Will you require visa sponsorship?", choose: "No" },
+  ]);
+  const buttonFill = await run([
+    "form",
+    "fill",
+    ...buttonsTarget,
+    "--fields",
+    buttonEdits,
+  ]);
+  assert.equal(buttonFill.verified, true, JSON.stringify(buttonFill));
+  assert.deepEqual(
+    await inPage(
+      buttonsTab,
+      `[
+        document.title,
+        document.querySelector('#trap-office').textContent,
+        document.querySelector('#trap-work [aria-checked=true]'),
+        document.querySelector('#office').textContent,
+        document.querySelector('#visa [aria-checked=true]')?.textContent,
+      ]`,
+    ),
+    ["Button-based application", "Select...", null, "South Office", "No"],
+  );
+  assert.equal(submissions.length, 0);
+
+  // Greenhouse/Lever-style native controls, then a guarded submit.
+  const job = join(workspace, "job.json");
+  await writeFile(
+    job,
+    JSON.stringify({
+      company: "Example Co",
+      title: "Software Engineer",
+      url: greenhouse,
+      description: "Build a library catalog.",
+    }),
+  );
+  await run(["jobs", "add", "--json", job]);
+  await run(["screen", "--no-agent"]);
+  await run(["rank"]);
+  const { attempt_id, claim_token } = await run([
+    "next",
+    "--claim",
+    "--worker",
+    "smoke",
+  ]);
+  assert.ok(attempt_id);
+
+  const { targetId: ghTab } = await run(["browser", "open", greenhouse]);
+  await waitForTitle(ghTab, "Greenhouse-style application");
+  const ghTarget = ["--tab", ghTab, "--url", greenhouse];
+  const ghInspect = await run(["form", "inspect", ...ghTarget]);
+  const sponsorship = byLabel(
+    ghInspect.choices,
+    "Will you now or in the future",
+  );
+  assert.equal(sponsorship.kind, "select");
+  assert.equal(
+    sponsorship.selector,
+    "#job_application_answers_attributes_0_text_value",
+  );
+  assert.deepEqual(sponsorship.options, ["--", "Yes", "No"]);
+  const authorized = byLabel(ghInspect.choices, "Are you authorized to work");
+  assert.equal(authorized.kind, "radio");
+  assert.equal(authorized.required, true);
+  assert.deepEqual(authorized.options, ["Yes", "No"]);
+  assert.deepEqual(
+    byLabel(ghInspect.choices, "How did you hear about this job?").options,
+    ["Job board", "Friend or colleague", "Company website"],
+  );
+  assert.equal(byLabel(ghInspect.choices, "I consent").kind, "checkbox");
+
+  const ghChoices = [
+    {
+      label: "Will you now or in the future require visa sponsorship?",
+      choose: "No",
+    },
+    {
+      label: "Are you authorized to work in the country of this role?",
+      choose: "Yes",
+    },
+    { label: "How did you hear about this job?", choose: "company website" },
+    { label: "I consent to the processing", choose: true },
+  ];
+  const ghEdits = await editsFile("greenhouse", [
+    { selector: "#first_name", value: "Sam Example" },
+    ...ghChoices,
+  ]);
+  const ghFilled = await run([
+    "form",
+    "fill",
+    ...ghTarget,
+    "--fields",
+    ghEdits,
+  ]);
+  assert.equal(ghFilled.verified, true, JSON.stringify(ghFilled));
+  assert.deepEqual(
+    await inPage(
+      ghTab,
+      `[
+        document.querySelector('select').value,
+        document.querySelector('input[name="cards[0][field0]"]:checked')?.value,
+        document.querySelector('input[name=source]:checked')?.value,
+        document.querySelector('#consent').checked,
+      ]`,
+    ),
+    ["0", "Yes", "site", true],
+  );
+
+  const submit = [
+    "form",
+    "submit",
+    String(attempt_id),
+    ...ghTarget,
+    "--selector",
+    "#submit_app",
+    "--claim-token",
+    claim_token,
+  ];
+  const mismatched = await editsFile("mismatched", [
+    {
+      label: "Will you now or in the future require visa sponsorship?",
+      choose: "Yes",
+    },
+    { label: "How did you hear about this job?", choose: "Company website" },
+  ]);
+  const refused = await run([...submit, "--fields", mismatched], 7);
+  assert.deepEqual(refused.error.details.mismatches, [
+    "Will you now or in the future require visa sponsorship?",
+  ]);
+  assert.equal(submissions.length, 0);
+
+  const submitted = await run([...submit, "--fields", ghEdits]);
+  assert.equal(submitted.clicked, true);
+  await waitForTitle(ghTab, confirmation);
+  assert.equal(submissions.length, 1);
+  const body = new URLSearchParams(submissions[0]);
+  assert.equal(body.get("first_name"), "Sam Example");
+  assert.equal(body.get("answers[0]"), "0");
+  assert.equal(body.get("cards[0][field0]"), "Yes");
+  assert.equal(body.get("source"), "site");
+  assert.equal(body.get("consent"), "on");
+
+  console.log(
+    "Comboboxes, custom and native radio groups, checkbox groups, native selects, and guarded choice submission passed.",
+  );
+} finally {
+  try {
+    await run(["browser", "stop"]);
+  } finally {
+    server.close();
+    await rm(workspace, { recursive: true, force: true, maxRetries: 10 });
+  }
+}

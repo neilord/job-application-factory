@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Greenhouse-style application</title>
+</head>
+<body>
+<h1>Fictional application form</h1>
+<form id="application_form" method="post">
+  <div class="field">
+    <label for="first_name">First Name</label>
+    <input id="first_name" name="first_name" required>
+  </div>
+
+  <!-- Greenhouse: native select with a generated id. -->
+  <div class="field">
+    <label for="job_application_answers_attributes_0_text_value">Will you now or in the future require visa sponsorship?</label>
+    <select id="job_application_answers_attributes_0_text_value" name="answers[0]" required>
+      <option value="">--</option>
+      <option value="1">Yes</option>
+      <option value="0">No</option>
+    </select>
+  </div>
+
+  <!-- Lever: a question div labelled by class, radios wrapped in labels. -->
+  <div class="application-question">
+    <div class="application-label">Are you authorized to work in the country of this role?</div>
+    <ul class="application-field">
+      <li><label><input type="radio" name="cards[0][field0]" value="Yes" required> Yes</label></li>
+      <li><label><input type="radio" name="cards[0][field0]" value="No"> No</label></li>
+    </ul>
+  </div>
+
+  <!-- Native radios grouped by a fieldset legend. -->
+  <fieldset>
+    <legend>How did you hear about this job?</legend>
+    <label><input type="radio" name="source" value="board"> Job board</label>
+    <label><input type="radio" name="source" value="friend"> Friend or colleague</label>
+    <label><input type="radio" name="source" value="site"> Company website</label>
+  </fieldset>
+
+  <div class="field">
+    <label><input type="checkbox" id="consent" name="consent" required> I consent to the processing of this fictional application.</label>
+  </div>
+
+  <button type="submit" id="submit_app">Submit Application</button>
+</form>
+</body>
+</html>

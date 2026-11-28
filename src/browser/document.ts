@@ -1,3 +1,5 @@
+import type { ChoiceEdit, ChoiceKit, ChoiceStep } from "./choices.js";
+
 export type FieldValue = string | boolean | string[];
 
 export interface FieldEdit {
@@ -5,12 +7,15 @@ export interface FieldEdit {
   value: FieldValue;
 }
 
+export type FormEdit = FieldEdit | ChoiceEdit;
+
 type Request =
   | { kind: "inspect" | "assign-file" }
   | { kind: "fill" | "verify"; edits: FieldEdit[] }
+  | { kind: "choice"; edit: ChoiceEdit; step: ChoiceStep }
   | { kind: "file" | "filename"; selector: string }
   | { kind: "submission-file"; index: number }
-  | { kind: "check-submit" | "submit"; selector: string; edits: FieldEdit[] };
+  | { kind: "check-submit" | "submit"; selector: string; edits: FormEdit[] };
 
 type Field = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
 type Submitter = HTMLButtonElement | HTMLInputElement;
@@ -40,8 +45,14 @@ interface FormReview {
   };
 }
 
-// Runs inside a page's isolated world. Keep all runtime dependencies inside this function.
-export function formAction(this: FormReview, url: string, request: Request) {
+// Runs inside a page's isolated world. Keep all runtime dependencies inside
+// this function. The choice kit is built in the page and passed in.
+export function formAction(
+  this: FormReview,
+  url: string,
+  kit: ChoiceKit,
+  request: Request,
+) {
   const review = this;
   function documentError() {
     if (location.href !== url) return { error: "The tab URL changed." };
@@ -262,8 +273,11 @@ export function formAction(this: FormReview, url: string, request: Request) {
     return review.submission?.files[request.index] ?? null;
   }
 
+  if (request.kind === "choice") return kit.step(request.edit, request.step);
+
   if (request.kind === "inspect") {
     return {
+      choices: kit.inspect(),
       submit_controls: Array.from(
         document.querySelectorAll(
           "button, input:is([type=submit], [type=image])",
@@ -444,13 +458,15 @@ export function formAction(this: FormReview, url: string, request: Request) {
     return { error: "At least one field fails the form's native validation." };
   if ("edits" in request) {
     const mismatches = request.edits
-      .filter(({ selector, value }) => {
+      .filter((edit) => {
+        if ("choose" in edit) return !kit.verify(edit);
+        const { selector, value } = edit;
         const field = editableField(selector);
         return (
           !field || field.form !== element.form || !matchesValue(field, value)
         );
       })
-      .map(({ selector }) => selector);
+      .map((edit) => edit.selector ?? ("label" in edit ? edit.label : ""));
     if (mismatches.length)
       return { error: "The form differs from the reviewed edits.", mismatches };
   }
