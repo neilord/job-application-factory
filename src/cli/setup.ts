@@ -36,12 +36,40 @@ const templates = new URL("../../templates/", import.meta.url);
 const templatePath = (name: string) =>
   fileURLToPath(new URL(`${name}.example.yaml`, templates));
 
+// Warn only about the template's fictional candidate facts. Defaults such as
+// ranking weights or worker settings are meant to be kept.
+const profileFactKeys = [
+  "identity",
+  "location",
+  "links",
+  "work_authorization",
+  "availability",
+  "languages",
+  "education",
+  "experience_claims",
+  "salary",
+  "about_me",
+];
+const preferenceFactKeys = ["geographies"];
+
+function isEmptyExample(value: unknown): boolean {
+  return (
+    value === null ||
+    value === undefined ||
+    (Array.isArray(value) && value.length === 0) ||
+    (isRecord(value) && Object.keys(value).length === 0)
+  );
+}
+
 function templateWarnings(
   prefix: string,
   values: Record<string, unknown>,
   template: Record<string, unknown>,
+  keys?: string[],
 ): string[] {
   return Object.entries(template).flatMap(([key, example]) => {
+    if (keys && !keys.includes(key)) return [];
+    if (isEmptyExample(example)) return [];
     const value = values[key];
     const path = `${prefix}.${key}`;
     if (isDeepStrictEqual(value, example))
@@ -284,6 +312,7 @@ export async function setupStatus(workspace: WorkspacePaths) {
             "profile",
             candidate,
             loadYamlConfig(templatePath("profile"), profileSchema),
+            profileFactKeys,
           )
         : [],
     },
@@ -308,6 +337,7 @@ export async function setupStatus(workspace: WorkspacePaths) {
               "preferences",
               { ...configured, role_families: undefined },
               template,
+              preferenceFactKeys,
             ),
             ...configured.role_families.flatMap((family, index) =>
               isTemplateFamily(family)

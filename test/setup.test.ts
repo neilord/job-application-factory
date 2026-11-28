@@ -158,6 +158,14 @@ describe("setup status", () => {
     expect(step.warnings).not.toContainEqual(
       expect.stringContaining("preferences.role_families.0 "),
     );
+    // Defaults the user is meant to keep never produce template warnings.
+    for (const kept of ["ranking_weights", "workers", "caps", "work_modes"])
+      expect(step.warnings).not.toContainEqual(
+        expect.stringContaining(`preferences.${kept}`),
+      );
+    expect((await checkStep("profile")).warnings).not.toContainEqual(
+      expect.stringContaining("profile.canonical_cv_source"),
+    );
     expect((await status()).next).toMatchObject({ step: "boards" });
   });
 
