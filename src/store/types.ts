@@ -190,6 +190,13 @@ export interface JobSnapshot {
 
 export type CvAttachmentMode = "input" | "uploaded";
 
+/** A required question a form command found without an answer. */
+export interface RequiredQuestion {
+  kind: string;
+  label: string;
+  selector: string | null;
+}
+
 export interface Attempt {
   id: number;
   job_id: number;

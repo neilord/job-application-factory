@@ -65,6 +65,7 @@ import {
   type OutcomeStatus,
   type ReclaimResult,
   type RecordInput,
+  type RequiredQuestion,
   recordSchema,
   type ScreenDecision,
   type ScreenedPosting,
@@ -87,6 +88,8 @@ type AttemptState = Omit<Attempt, "rehearsal"> & {
   cv_attachment_pending: number;
   worker_session: string | null;
   ats_rate_limited: number;
+  required_unanswered: string | null;
+  form_checked_at: string | null;
 };
 
 type ActiveAttempt = AttemptState & { company_norm: string };
@@ -116,10 +119,24 @@ function publicAttempt({
   cv_attachment_pending: _pending,
   worker_session: _session,
   ats_rate_limited: _rate_limited,
+  required_unanswered: _unanswered,
+  form_checked_at: _checked,
   rehearsal,
   ...attempt
 }: AttemptState): Attempt {
   return { ...attempt, rehearsal: Boolean(rehearsal) };
+}
+
+function requiredUnanswered(
+  attempt: Pick<AttemptState, "required_unanswered">,
+): RequiredQuestion[] {
+  if (attempt.required_unanswered === null) return [];
+  try {
+    const parsed: unknown = JSON.parse(attempt.required_unanswered);
+    return Array.isArray(parsed) ? (parsed as RequiredQuestion[]) : [];
+  } catch {
+    return [];
+  }
 }
 
 async function hashFile(path: string): Promise<string> {
@@ -181,7 +198,7 @@ const submissionOutcomes = new Set<OutcomeStatus>([
   "SUBMIT_UNCERTAIN",
 ]);
 const rehearsalRefusal =
-  "Rehearsal mode is on: never submit. Stop before the final submit, take a screenshot, and record DRAFTED with evidence of the completed form and any required fields left empty.";
+  "Rehearsal mode is on: never submit. Stop before the final submit, take a screenshot, run jaf form check, and record DRAFTED with evidence of the completed form once its required_unanswered list is empty.";
 const postClickOutcomes = new Set<OutcomeStatus>([
   "SUBMITTED",
   "SUBMIT_UNCERTAIN",
@@ -1552,6 +1569,21 @@ export class Store {
     const current = this.requireActiveAttempt(attemptId);
     this.requireOwner(current, owner);
     this.requireRecordable(current, data.status);
+    // A form draft is checked against the latest form command's list of
+    // unanswered required questions. Without one (an email-only posting, or
+    // a worker that never ran a form command) jaf cannot tell.
+    const notes =
+      data.status === "DRAFTED" &&
+      this.rehearsalAttempt(current) &&
+      current.form_checked_at === null
+        ? [
+            "No jaf form inspect, fill, or check ran for this attempt, so jaf could not confirm that every required question was answered.",
+          ]
+        : [];
+    const withNotes = (attempt: Attempt, warnings: string[] = []) =>
+      warnings.length || notes.length
+        ? { ...attempt, warnings: [...warnings, ...notes] }
+        : attempt;
     const cvPath =
       data.cv_path === undefined ? undefined : resolve(data.cv_path);
     const completion: Completion = {
@@ -1572,14 +1604,14 @@ export class Store {
         );
       const currentHash = await hashFile(current.cv_path).catch(() => null);
       const attempt = this.complete(attemptId, completion, owner);
-      return currentHash === current.cv_sha256
-        ? attempt
-        : {
-            ...attempt,
-            warnings: [
+      return withNotes(
+        attempt,
+        currentHash === current.cv_sha256
+          ? []
+          : [
               "The source CV changed or could not be read. The attachment hash was preserved.",
             ],
-          };
+      );
     }
     if (cvPath !== undefined) {
       try {
@@ -1591,7 +1623,7 @@ export class Store {
         });
       }
     }
-    return this.complete(attemptId, completion, owner);
+    return withNotes(this.complete(attemptId, completion, owner));
   }
 
   skip(attemptId: number, input: SkipInput, owner?: ClaimOwner): Attempt {
@@ -2172,6 +2204,57 @@ export class Store {
     return row;
   }
 
+  /**
+   * Stores the required questions a form command found unanswered on the
+   * attempt the worker holds for that form: the worker's only active,
+   * unmarked attempt, or the one whose posting or application URL matches
+   * the tab when the worker holds several. Returns the attempt id, or null
+   * when no attempt matches (a form outside any claim).
+   */
+  recordFormCompleteness(
+    worker: string,
+    formUrl: string,
+    unanswered: readonly RequiredQuestion[],
+  ): number | null {
+    return transaction(this.db, () => {
+      const rows = this.db
+        .prepare(`
+        SELECT a.id, j.url, j.apply_url FROM attempts a JOIN jobs j ON j.id = a.job_id
+        WHERE a.released_at IS NULL AND a.click_marker_at IS NULL AND a.worker = ?
+      `)
+        .all(worker) as { id: number; url: string; apply_url: string | null }[];
+      const current = withoutFragment(formUrl);
+      const matching =
+        rows.length === 1
+          ? rows
+          : rows.filter(({ url, apply_url }) =>
+              [url, apply_url].some(
+                (candidate) =>
+                  current !== undefined &&
+                  withoutFragment(candidate) === current,
+              ),
+            );
+      const [match] = matching;
+      if (!match || matching.length !== 1) return null;
+      this.db
+        .prepare(
+          "UPDATE attempts SET required_unanswered = ?, form_checked_at = ? WHERE id = ?",
+        )
+        .run(
+          JSON.stringify(
+            unanswered.map(({ kind, label, selector }) => ({
+              kind,
+              label: scrubText(label),
+              selector,
+            })),
+          ),
+          new Date().toISOString(),
+          match.id,
+        );
+      return match.id;
+    });
+  }
+
   private findFormAttempt(formUrl: string): number {
     const current = withoutFragment(formUrl);
     const rows = this.db
@@ -2229,6 +2312,15 @@ export class Store {
   ): void {
     if (submissionOutcomes.has(status) && this.rehearsalAttempt(attempt))
       throw new JafError("REHEARSAL", rehearsalRefusal);
+    if (status === "DRAFTED" && this.rehearsalAttempt(attempt)) {
+      const unanswered = requiredUnanswered(attempt);
+      if (unanswered.length)
+        throw new JafError(
+          "CONFLICT",
+          "The latest form check of this attempt lists required questions without an answer. Answer them and run jaf form check again, or record NEEDS_USER naming them.",
+          { required_unanswered: unanswered },
+        );
+    }
     if (attempt.click_marker_at !== null && !postClickOutcomes.has(status)) {
       throw new JafError(
         "CONFLICT",

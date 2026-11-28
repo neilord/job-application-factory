@@ -298,6 +298,11 @@ class Store {
     owner?: ClaimOwner,
     holdMinutes?: number,
   ): Promise<Attempt & { warnings?: string[] }>;
+  recordFormCompleteness(
+    worker: string,
+    formUrl: string,
+    unanswered: readonly RequiredQuestion[], // { kind, label, selector }
+  ): number | null;
   skip(attemptId: number, input: SkipInput, owner?: ClaimOwner): Attempt;
   reclaimStale(maxAgeMinutes: number): ReclaimResult;
   refreshAtsHolds(holdMinutes: number): { ats: string; until_at: string }[];
@@ -465,6 +470,14 @@ interface StatsSummary {
   with claim and mark transactions. A worker drain similarly blocks new
   claims and markers for the supervised session. Already marked attempts
   can finish and `record` remains available during a stop or drain.
+- `recordFormCompleteness(worker, formUrl, unanswered)` stores a form
+  command's required-unanswered list (labels redacted like evidence) and its
+  time in `attempts.required_unanswered` and `attempts.form_checked_at` on
+  the worker's only active, unmarked attempt, or the one of several whose
+  posting or application URL matches `formUrl`. It returns that attempt id,
+  or null without writing when none or several match. These columns stay
+  out of `Attempt`. `record` refuses a rehearsal `DRAFTED` with `CONFLICT`
+  while the stored list is not empty, and warns when no list was stored.
 - After a click marker, allowed outcomes are `SUBMITTED`,
   `SUBMIT_UNCERTAIN`, `ALREADY`, and `AWAITING_CODE`. Other outcomes and
   `skip` return `CONFLICT` and leave the attempt active. Use
@@ -1201,21 +1214,48 @@ supported controls. Each selector must identify one element. Chrome network
 error pages return `BROWSER` with “The page failed to load.” for `browser text`
 and form operations.
 
-`form inspect` returns `fields`, `choices`, and `submit_controls`. `choices`
+`form inspect` returns `fields`, `choices`, `required_unanswered`,
+`submit_controls`, and `attempt_id`. `choices`
 lists comboboxes (`role=combobox`, `aria-autocomplete` inputs, and
 `button[aria-haspopup=listbox]`), native selects, radio groups, checkbox
-groups, and button groups. A button group is 2 to 8 visible sibling
+groups, button groups, and date fields. A button group is 2 to 8 visible sibling
 `<button>` (not `type=submit` or `reset`) or `role=button` elements without
 another role or `aria-haspopup` and not inside a link (`a[href]`), each with a
 distinct label of at most 40 characters and 5 words, none of them a navigation
 word (Back, Next, Continue, Previous, Submit, Apply, Cancel, Save, Close,
 Done, Finish), titled by the container's `aria-labelledby`,
 `aria-label`, legend, or the nearest preceding label in the same field (Ashby
-draws Yes/No questions this way). Each entry has `kind` (`combobox`,
-`select`, `radio`, `checkbox`, or `buttons`),
-`label`, `selector` (string or null), `value` (option label, or an array of
-labels for a checkbox group), `required`, `disabled`, and `options` (visible
-option labels). A combobox also has `editable` and `expanded`. Its `value` is
+draws Yes/No questions this way). A hidden checkbox or radio that is the
+container's direct child (Ashby's `<input type=checkbox name="<field id>"
+tabindex=-1>`) is the group's companion: it does not end the group's field,
+is listed neither as a checkbox question nor among `fields`, and a visible
+`label[for]` naming its name or id titles the group first. Ashby checks it
+exactly when Yes is chosen, so when every option carries `data-option="yes"`
+or `"no"`, a pressed option that disagrees with it does not count as
+selected. A date field is a native `input[type=date]` or a visible text
+input with a class containing `date`, inside an element whose class contains
+`datepicker` (react-datepicker), or with a placeholder that spells a format
+such as `MM/DD/YYYY`. Each entry has `kind` (`combobox`,
+`select`, `radio`, `checkbox`, `buttons`, or `date`),
+`label`, `selector`, `value` (option label, an array of
+labels for a checkbox group, or for a date field the ISO date it shows),
+`required`, `disabled`, and `options` (visible
+option labels). `selector` is the control's unique id, otherwise a unique
+anchor attribute (`name`, `data-field-path`, `data-testid`, `data-qa`,
+`data-test`, `data-automation-id`, as in `input[name="<field id>"]` for an
+Ashby Yes/No group's companion), otherwise a child path from the nearest
+anchored ancestor (`div[data-field-path="…"] > div > div > input`), using
+`:nth-of-type` only when tag names alone are ambiguous; null only when no
+such selector is unique. Fields without a unique id get the same kind of
+selector, and a field with no label, `aria-label`, or `aria-labelledby`
+takes the nearest preceding question label in its own field before its
+placeholder. `required` is true for the `required` or
+`aria-required="true"` attribute, or a visual marker on the question label:
+a class token `required` (such as Ashby's `_required_f7cvd_91`, but not
+`not-required`), or label text ending in `*` or `(required)`. A date field's
+`value` is ISO (`YYYY-MM-DD`) when its text reads as exactly one date under
+the format jaf last proved on it, the placeholder's format, or else
+`MM/dd/yyyy`, `dd/MM/yyyy`, and `yyyy-MM-dd`; otherwise it is the raw text. A combobox also has `editable` and `expanded`. Its `value` is
 the input text or displayed text; when the text box is empty, it is the text
 of a react-select style single-value element (class containing
 `single-value` or `singleValue`) in the combobox's own field, never its
@@ -1224,10 +1264,23 @@ they stay empty for lists that mount only when opened. A combobox text box
 made transparent while it shows a chosen value is still listed when its
 wrapper is visible.
 
+`required_unanswered` lists, in `choices` then `fields` order, every
+required question still without an answer as `{kind, label, selector}`:
+choices whose `value` is empty, then enabled required text, textarea, and
+file fields (`kind` is the input type) that belong to no choice. `form fill`
+and `form check` return the same list, read after their edits. After each
+`form inspect`, `fill`, or `check`, jaf stores the list on the attempt the
+worker holds for that form (its only active attempt without a click marker,
+or the one whose posting or application URL matches the tab) and reports
+that attempt as `attempt_id`, or null when none matches. A rehearsal
+`DRAFTED` record is refused while the stored list is not empty (see
+[Rehearsal mode](#rehearsal-mode)).
+
 `form fill` and `form check` accept value edits `{selector, value}` and choice
 edits `{selector | label, choose, search?}` in one array, applied in order.
 `choose` is an option label, an array of labels (the exact checked set of a
-checkbox group), or a boolean for a single checkbox. `search` is the text typed into
+checkbox group), a boolean for a single checkbox, or an ISO date
+(`YYYY-MM-DD`, a real calendar date) for a date field. `search` is the text typed into
 an autocomplete combobox (default: `choose`). Labels and options match by
 whitespace-normalized exact text, then case-insensitive equality, then a
 unique case-insensitive substring. An ambiguous or missing match fails
@@ -1284,10 +1337,27 @@ reads as unanswered in `form inspect`, `form check`, `form submit --fields`,
 and later `form fill` runs, and a later fill clicks it again. Focus and hover
 tokens never count. If no selected state appears within 3 seconds of the
 click, the edit fails with `BROWSER` ("could not be verified") instead of
-succeeding. Choice edits never click a control that would submit its form (a
-`<button>` with `type=submit` or no `type`, an `input` of type `submit` or
-`image`, or a label for one, when it has a form owner) or a link
-(`a[href]`). Such a click fails with `BROWSER` before any input is sent. Errors are `BROWSER` with
+succeeding. A button group option that is a `<button>` without a valid
+`type` attribute (submit by default, as on Ashby) gets `type="button"`
+before it is clicked, so the click can never submit a form; an explicit
+`type=submit` button never joins a group. Otherwise choice edits never click
+a control that would submit its form (a `<button>` with `type=submit` or no
+`type`, an `input` of type `submit` or `image`, or a label for one, when it
+has a form owner) or a link (`a[href]`). Such a click fails with `BROWSER`
+before any input is sent. A date field that already shows the date is left
+alone. A native date input gets the ISO value set with `input` and `change`
+events. A text date picker is clicked, then for each candidate format (the
+format jaf last proved on it, else the placeholder's format, else
+`MM/dd/yyyy`, `dd/MM/yyyy`, `yyyy-MM-dd`) its text is cleared and the date
+typed. The format is accepted when the typed text stays and an open calendar
+marks exactly that day as selected (`aria-selected=true`, `aria-pressed=true`,
+or a `--selected` class, read from the day's English accessible name such as
+"Choose Tuesday, December 15th, 2026"), or, with no calendar open, when the
+text can mean no other date. Then Escape closes the calendar, the field is
+left, and the edit passes when the text is unchanged and no calendar is open
+(3 seconds); jaf records the format on the input as
+`data-jaf-date-format` for later reads. A read-only date field, or one where
+no format is accepted, fails with `BROWSER`. Errors are `BROWSER` with
 `details.index` (the failing edit) and, as applicable, `details.options`
 (options seen), `details.candidates` (control labels), `label`, or
 `selector`. Results list one entry per edit in order. A value edit reports
@@ -1419,6 +1489,15 @@ STOP: toggling one never creates or removes the other.
   `REHEARSAL`. Any other outcome recorded without a click marker while the
   marker exists also flags the attempt as a rehearsal. Attempts whose click
   was marked before rehearsal began keep every post-click outcome and stay live.
+- A rehearsal `DRAFTED` record returns `CONFLICT` with
+  `details.required_unanswered` while the latest `form inspect`, `fill`, or
+  `check` of that attempt listed required questions without an answer
+  (stored on the attempt, see `required_unanswered` above). Answering them
+  and running `form check` again clears it; questions only the candidate can
+  answer are recorded as `NEEDS_USER` naming them. A rehearsal `DRAFTED`
+  record for an attempt with no form command (an email-only posting) is
+  accepted with a warning that jaf could not confirm the required questions.
+  Live attempts are not checked.
 - Rehearsal outcomes never satisfy the `first_application` setup step.
   `DRAFTED` releases the company reservation without counting as a
   submission, so it uses no company or daily cap. Active rehearsal claims

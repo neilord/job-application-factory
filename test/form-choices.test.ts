@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { matchOption, selectedButtons } from "../src/browser/choices.js";
+import {
+  dateKit,
+  matchOption,
+  requiredMarker,
+  selectedButtons,
+} from "../src/browser/choices.js";
 import { parseEdits } from "../src/cli/commands/form.js";
 
 describe("matchOption", () => {
@@ -299,5 +304,87 @@ describe("form edits", () => {
     expect(() => parseEdits(edits)).toThrow(
       expect.objectContaining({ code: "INVALID_INPUT" }),
     );
+  });
+});
+
+describe("requiredMarker", () => {
+  it("reads Ashby's CSS-module required class and trailing asterisks", () => {
+    expect(
+      requiredMarker(
+        [
+          "_heading_f7cvd_52",
+          "_required_f7cvd_91",
+          "ashby-application-form-question-title",
+        ],
+        "Will you require sponsorship?",
+      ),
+    ).toBe(true);
+    expect(requiredMarker(["is-required"], "Email")).toBe(true);
+    expect(requiredMarker([], "Email *")).toBe(true);
+    expect(requiredMarker([], "Email*\n")).toBe(true);
+    expect(requiredMarker([], "Email (required)")).toBe(true);
+  });
+
+  it("ignores negated tokens, longer words, and inner asterisks", () => {
+    expect(requiredMarker(["not-required", "notRequired"], "Email")).toBe(
+      false,
+    );
+    expect(requiredMarker(["requiredness"], "Email")).toBe(false);
+    expect(requiredMarker([], "Rate us * if you like")).toBe(false);
+    expect(requiredMarker(["_heading_f7cvd_52"], "Pronouns")).toBe(false);
+  });
+});
+
+describe("dateKit", () => {
+  const dates = dateKit();
+
+  it("parses only real ISO dates", () => {
+    expect(dates.parse("2026-12-15")).toEqual({
+      year: 2026,
+      month: 12,
+      day: 15,
+    });
+    expect(dates.parse("2026-02-30")).toBeNull();
+    expect(dates.parse("12/15/2026")).toBeNull();
+    expect(dates.parse("2026-1-5")).toBeNull();
+  });
+
+  it("formats and reads display formats", () => {
+    const date = { year: 2026, month: 3, day: 4 };
+    expect(dates.format(date, "MM/dd/yyyy")).toBe("03/04/2026");
+    expect(dates.format(date, "dd.MM.yyyy")).toBe("04.03.2026");
+    expect(dates.format(date, "M/d/yyyy")).toBe("3/4/2026");
+    expect(dates.read("04.03.2026", "dd.MM.yyyy")).toEqual(date);
+    expect(dates.read("13/31/2026", "MM/dd/yyyy")).toBeNull();
+    expect(dates.read("2026-03-04", "yyyy-MM-dd")).toEqual(date);
+  });
+
+  it("lists every reading of displayed text", () => {
+    expect(dates.readings("12/15/2026")).toEqual(["2026-12-15"]);
+    expect(dates.readings("03/04/2026")).toEqual(["2026-03-04", "2026-04-03"]);
+    expect(dates.readings("2026-03-04")).toEqual(["2026-03-04"]);
+    expect(dates.readings("soon")).toEqual([]);
+  });
+
+  it("derives a format from a placeholder that spells one", () => {
+    expect(dates.placeholderFormat("MM/DD/YYYY")).toBe("MM/dd/yyyy");
+    expect(dates.placeholderFormat("dd.mm.yyyy")).toBe("dd.MM.yyyy");
+    expect(dates.placeholderFormat("YYYY-MM-DD")).toBe("yyyy-MM-dd");
+    expect(dates.placeholderFormat("Pick date...")).toBeNull();
+    expect(dates.placeholderFormat("mm/mm/yyyy")).toBeNull();
+  });
+
+  it("reads calendar day names", () => {
+    expect(dates.dayLabel("Choose Tuesday, December 15th, 2026")).toEqual({
+      year: 2026,
+      month: 12,
+      day: 15,
+    });
+    expect(dates.dayLabel("Not available Monday, March 2nd, 2026")).toEqual({
+      year: 2026,
+      month: 3,
+      day: 2,
+    });
+    expect(dates.dayLabel("December 2026")).toBeNull();
   });
 });

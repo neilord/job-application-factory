@@ -9,6 +9,13 @@
   ._label { display: block; font-weight: bold; }
   ._yesno button { padding: 6px 12px; border: 1px solid #999; background: #fff; margin-right: 8px; }
   ._yesno button._active_k3x9_51, ._yesno button[aria-pressed=true] { background: #335; color: #fff; }
+  .ashby-application-form-field-entry { margin: 16px 0; }
+  ._required_f7cvd_91::after { content: "*"; color: #c00; }
+  .ashby-application-form-input-yesno button { padding: 6px 12px; border: 1px solid #999; background: #fff; margin-right: 8px; }
+  .ashby-application-form-input-yesno button._active_1svni_57 { background: #335; color: #fff; }
+  ._input_1svni_78 { display: none; }
+  .react-datepicker { border: 1px solid #999; padding: 8px; display: grid; grid-template-columns: repeat(7, 2em); gap: 2px; }
+  .react-datepicker__day--selected { background: #335; color: #fff; }
 </style>
 </head>
 <body>
@@ -48,7 +55,8 @@
     </div>
   </div>
 
-  <!-- Without type="button" these submit the form when clicked. -->
+  <!-- Without type="button" these submit the form when clicked natively. A
+       choice edit sets type="button" on the clicked option first. -->
   <div class="_fieldEntry">
     <div class="_label">Do you hold a driving licence?</div>
     <div class="_yesno" id="licence" data-toggle="class">
@@ -57,6 +65,68 @@
       <!-- biome-ignore lint/a11y/useButtonType: the missing type is the submit trap under test -->
       <button class="_option_k3x9_35">No</button>
     </div>
+  </div>
+
+  <!-- Explicit submit buttons are never answers. -->
+  <div class="_fieldEntry">
+    <div class="_label">Do you accept the terms?</div>
+    <div class="_yesno" id="terms" data-toggle="class">
+      <button type="submit" class="_option_k3x9_35">Yes</button>
+      <button type="submit" class="_option_k3x9_35">No</button>
+    </div>
+  </div>
+
+  <!-- Ashby's real markup: untyped option buttons with aria-pressed, a
+       hidden checkbox named after the field id (checked exactly when Yes is
+       chosen), and a question label whose `for` names that field id although
+       no element has that id. Required shows only as a `_required_` class
+       (Ashby draws the asterisk in CSS). Field ids may start with a digit. -->
+  <div class="_fieldEntry_1e3gg_28 ashby-application-form-field-entry" data-field-path="_systemfield_name">
+    <label class="_heading_f7cvd_52 _required_f7cvd_91 _label_1e3gg_42 ashby-application-form-question-title" for="_systemfield_name">Full Name</label>
+    <input placeholder="Type here..." name="_systemfield_name" id="_systemfield_name" type="text" class="_input_80epu_28 ashby-application-form-input-text" value="">
+  </div>
+  <div class="_fieldEntry_1e3gg_28 ashby-application-form-field-entry" data-field-path="e01a85db-feaa-42b3-a9ad-69b1dcbbab3f">
+    <label class="_heading_f7cvd_52 _required_f7cvd_91 _label_1e3gg_42 ashby-application-form-question-title" for="e01a85db-feaa-42b3-a9ad-69b1dcbbab3f">Are you able to work from our Springfield office three days a week?</label>
+    <div class="_container_1svni_28 _yesno_1e3gg_148  ashby-application-form-input-yesno">
+      <!-- biome-ignore lint/a11y/useButtonType: Ashby leaves the type out -->
+      <button class="_container_pjyt6_1 _option_1svni_32  ashby-application-form-input-yesno-option" aria-pressed="false" data-option="yes">Yes</button>
+      <!-- biome-ignore lint/a11y/useButtonType: Ashby leaves the type out -->
+      <button class="_container_pjyt6_1 _option_1svni_32  ashby-application-form-input-yesno-option" aria-pressed="false" data-option="no">No</button>
+      <input type="checkbox" class="_input_1svni_78" tabindex="-1" name="e01a85db-feaa-42b3-a9ad-69b1dcbbab3f"></div>
+  </div>
+  <div class="_fieldEntry_1e3gg_28 ashby-application-form-field-entry" data-field-path="790b5934-74f5-46f5-897a-675b7f37f2f3">
+    <label class="_heading_f7cvd_52 _required_f7cvd_91 _label_1e3gg_42 ashby-application-form-question-title" for="790b5934-74f5-46f5-897a-675b7f37f2f3">Will you now or in the future require Example Co to sponsor an immigration case in order to employ you?</label>
+    <div class="_container_1svni_28 _yesno_1e3gg_148  ashby-application-form-input-yesno">
+      <!-- biome-ignore lint/a11y/useButtonType: Ashby leaves the type out -->
+      <button class="_container_pjyt6_1 _option_1svni_32  ashby-application-form-input-yesno-option" aria-pressed="false" data-option="yes">Yes</button>
+      <!-- biome-ignore lint/a11y/useButtonType: Ashby leaves the type out -->
+      <button class="_container_pjyt6_1 _option_1svni_32  ashby-application-form-input-yesno-option" aria-pressed="false" data-option="no">No</button>
+      <input type="checkbox" class="_input_1svni_78" tabindex="-1" name="790b5934-74f5-46f5-897a-675b7f37f2f3"></div>
+  </div>
+  <div class="_fieldEntry_1e3gg_28 ashby-application-form-field-entry" data-field-path="3b1e0c55-0d8f-4b52-9f43-2a1c1f0e6a77">
+    <label class="_heading_f7cvd_52  _label_1e3gg_42 ashby-application-form-question-title" for="3b1e0c55-0d8f-4b52-9f43-2a1c1f0e6a77">Have you worked for Example Co before?</label>
+    <div class="_container_1svni_28 _yesno_1e3gg_148  ashby-application-form-input-yesno">
+      <!-- biome-ignore lint/a11y/useButtonType: Ashby leaves the type out -->
+      <button class="_container_pjyt6_1 _option_1svni_32  ashby-application-form-input-yesno-option" aria-pressed="false" data-option="yes">Yes</button>
+      <!-- biome-ignore lint/a11y/useButtonType: Ashby leaves the type out -->
+      <button class="_container_pjyt6_1 _option_1svni_32  ashby-application-form-input-yesno-option" aria-pressed="false" data-option="no">No</button>
+      <input type="checkbox" class="_input_1svni_78" tabindex="-1" name="3b1e0c55-0d8f-4b52-9f43-2a1c1f0e6a77"></div>
+  </div>
+
+  <!-- Ashby's "When can you start?" react-datepicker: a text input with no
+       id or name and a calendar popup. This one reads and shows dates as
+       dd/MM/yyyy, so the first format tried (MM/dd/yyyy) picks the wrong day
+       for an ambiguous date. -->
+  <div class="_fieldEntry_1e3gg_28 ashby-application-form-field-entry" data-field-path="a2031dfc-d851-4a24-a6c7-29ef9a72fa0d">
+    <label class="_heading_f7cvd_52 _required_f7cvd_91 _label_1e3gg_42 ashby-application-form-question-title" for="a2031dfc-d851-4a24-a6c7-29ef9a72fa0d">When can you start a new role?</label>
+    <div class="react-datepicker-wrapper"><div class="react-datepicker__input-container"><input type="text" placeholder="Pick date..." class="_input_gc9ve_28  _greedy_gc9ve_61 ashby-application-form-input-date" required value=""></div></div>
+    <div class="react-datepicker-popper" hidden></div>
+  </div>
+
+  <!-- A native date input. -->
+  <div class="_fieldEntry">
+    <label class="_label" for="interview">Earliest interview date</label>
+    <input type="date" id="interview">
   </div>
 
   <!-- One button has a resting class before anything is clicked, and every
@@ -130,6 +200,90 @@
       });
     }
   }
+
+  // Ashby Yes/No: React-style handlers that do not prevent the default
+  // action, so a native click on an untyped button would also submit.
+  for (const group of document.querySelectorAll(".ashby-application-form-input-yesno")) {
+    const store = group.querySelector("input[type=checkbox]");
+    for (const button of group.querySelectorAll("button")) {
+      button.addEventListener("click", (event) => {
+        if (!event.isTrusted) return;
+        for (const other of group.querySelectorAll("button")) {
+          other.setAttribute("aria-pressed", String(other === button));
+          other.classList.toggle("_active_1svni_57", other === button);
+        }
+        store.checked = button.dataset.option === "yes";
+      });
+    }
+  }
+
+  // A small react-datepicker look-alike that reads and shows dd/MM/yyyy.
+  const months = ["January", "February", "March", "April", "May", "June", "July",
+    "August", "September", "October", "November", "December"];
+  const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+  const ordinal = (day) =>
+    day + (day % 10 === 1 && day !== 11 ? "st" : day % 10 === 2 && day !== 12 ? "nd"
+      : day % 10 === 3 && day !== 13 ? "rd" : "th");
+  const pad = (value) => String(value).padStart(2, "0");
+  const picker = document.querySelector(".ashby-application-form-input-date");
+  const popper = document.querySelector(".react-datepicker-popper");
+  let selected = null;
+  function parse(text) {
+    const match = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(text);
+    if (!match) return null;
+    const date = new Date(Number(match[3]), Number(match[2]) - 1, Number(match[1]));
+    return date.getDate() === Number(match[1]) && date.getMonth() === Number(match[2]) - 1
+      ? date : null;
+  }
+  function render() {
+    const shown = selected ?? new Date(2026, 10, 1);
+    const grid = document.createElement("div");
+    grid.className = "react-datepicker";
+    const days = new Date(shown.getFullYear(), shown.getMonth() + 1, 0).getDate();
+    for (let day = 1; day <= days; day++) {
+      const date = new Date(shown.getFullYear(), shown.getMonth(), day);
+      const cell = document.createElement("div");
+      const chosen = selected && selected.getTime() === date.getTime();
+      cell.className = `react-datepicker__day react-datepicker__day--${pad(day)}${chosen ? " react-datepicker__day--selected" : ""}`;
+      cell.setAttribute("role", "option");
+      cell.setAttribute("aria-selected", String(Boolean(chosen)));
+      cell.setAttribute("aria-label",
+        `Choose ${weekdays[date.getDay()]}, ${months[date.getMonth()]} ${ordinal(day)}, ${date.getFullYear()}`);
+      cell.textContent = String(day);
+      cell.addEventListener("mousedown", (event) => {
+        event.preventDefault();
+        selected = date;
+        picker.value = `${pad(day)}/${pad(date.getMonth() + 1)}/${date.getFullYear()}`;
+        close();
+      });
+      grid.append(cell);
+    }
+    popper.replaceChildren(grid);
+  }
+  function open() {
+    render();
+    popper.hidden = false;
+  }
+  function close() {
+    popper.hidden = true;
+  }
+  picker.addEventListener("focus", open);
+  picker.addEventListener("click", open);
+  picker.addEventListener("input", () => {
+    selected = parse(picker.value);
+    if (!popper.hidden) render();
+  });
+  picker.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") close();
+  });
+  picker.addEventListener("blur", () => {
+    // Like react-datepicker, leaving the field shows the chosen date in the
+    // display format, or clears text that never parsed.
+    picker.value = selected
+      ? `${pad(selected.getDate())}/${pad(selected.getMonth() + 1)}/${selected.getFullYear()}`
+      : "";
+    close();
+  });
 </script>
 </body>
 </html>

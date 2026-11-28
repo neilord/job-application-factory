@@ -10,7 +10,7 @@ export interface FieldEdit {
 export type FormEdit = FieldEdit | ChoiceEdit;
 
 export type FormRequest =
-  | { kind: "inspect" | "assign-file" | "filename" }
+  | { kind: "inspect" | "completeness" | "assign-file" | "filename" }
   | { kind: "fill" | "verify"; edits: FieldEdit[] }
   | { kind: "choice"; edit: ChoiceEdit; step: ChoiceStep }
   | { kind: "file"; selector: string }
@@ -369,9 +369,94 @@ export function formAction(
 
   if (request.kind === "choice") return kit.step(request.edit, request.step);
 
+  // Visible native fields with their labels and state. Required counts the
+  // required and aria-required attributes and visual markers on the
+  // question label (Ashby's `_required_` class, a trailing `*`).
+  function listFields() {
+    return Array.from(document.querySelectorAll<Field>(controls))
+      .filter(
+        (field) =>
+          field.matches(`${editable}, input[type=file]`) &&
+          !field.matches("[autocomplete=one-time-code]") &&
+          (visible(field) ||
+            (field.type === "file" &&
+              Array.from(field.labels ?? []).some(visible))),
+      )
+      .map((field) => {
+        const found = kit.field(field);
+        return {
+          element: field,
+          id: field.id || null,
+          name: field.name || null,
+          selector:
+            field.id && select(`#${CSS.escape(field.id)}`) === field
+              ? `#${CSS.escape(field.id)}`
+              : found.selector,
+          label:
+            field.getAttribute("aria-label") ||
+            field
+              .getAttribute("aria-labelledby")
+              ?.split(/\s+/)
+              .map(
+                (id) => document.getElementById(id)?.textContent?.trim() ?? "",
+              )
+              .filter(Boolean)
+              .join(" ") ||
+            Array.from(field.labels ?? [], (label) =>
+              label.textContent.trim(),
+            ).join(" ") ||
+            found.label ||
+            field.getAttribute("placeholder") ||
+            field.name,
+          type: field.type,
+          required:
+            field.required ||
+            field.getAttribute("aria-required") === "true" ||
+            found.required,
+          disabled: !enabled(field),
+          valid: fieldValid(field),
+          value: fieldValue(field),
+          ...(field instanceof HTMLSelectElement
+            ? { options: options(field) }
+            : {}),
+        };
+      });
+  }
+
+  // Required questions still without an answer: choices from the choice
+  // kit, then native text, textarea, and file fields that no choice owns.
+  function completeness() {
+    const survey = kit.survey();
+    const fields = listFields();
+    const unanswered = [
+      ...survey.unanswered,
+      ...fields
+        .filter(
+          ({ element, required, disabled, value }) =>
+            required &&
+            !disabled &&
+            !survey.owned.has(element) &&
+            !(
+              element instanceof HTMLInputElement &&
+              ["checkbox", "radio"].includes(element.type)
+            ) &&
+            (Array.isArray(value)
+              ? value.length === 0
+              : typeof value === "string" && value.trim() === ""),
+        )
+        .map(({ type, label, selector }) => ({ kind: type, label, selector })),
+    ];
+    return { survey, fields, unanswered };
+  }
+
+  if (request.kind === "completeness")
+    return { required_unanswered: completeness().unanswered };
+
   if (request.kind === "inspect") {
+    const { survey, fields, unanswered } = completeness();
     return {
-      choices: kit.inspect(),
+      choices: survey.choices,
+      required_unanswered: unanswered,
       submit_controls: Array.from(
         document.querySelectorAll(
           "button, input:is([type=submit], [type=image])",
@@ -388,47 +473,7 @@ export function formAction(
               : control.textContent.trim()),
           disabled: !enabled(control),
         })),
-      fields: Array.from(document.querySelectorAll<Field>(controls))
-        .filter(
-          (field) =>
-            field.matches(`${editable}, input[type=file]`) &&
-            !field.matches("[autocomplete=one-time-code]") &&
-            (visible(field) ||
-              (field.type === "file" &&
-                Array.from(field.labels ?? []).some(visible))),
-        )
-        .map((field) => ({
-          id: field.id || null,
-          name: field.name || null,
-          selector:
-            field.id && select(`#${CSS.escape(field.id)}`) === field
-              ? `#${CSS.escape(field.id)}`
-              : null,
-          label:
-            field.getAttribute("aria-label") ||
-            field
-              .getAttribute("aria-labelledby")
-              ?.split(/\s+/)
-              .map(
-                (id) => document.getElementById(id)?.textContent?.trim() ?? "",
-              )
-              .filter(Boolean)
-              .join(" ") ||
-            Array.from(field.labels ?? [], (label) =>
-              label.textContent.trim(),
-            ).join(" ") ||
-            field.getAttribute("placeholder") ||
-            field.name,
-          type: field.type,
-          required:
-            field.required || field.getAttribute("aria-required") === "true",
-          disabled: !enabled(field),
-          valid: fieldValid(field),
-          value: fieldValue(field),
-          ...(field instanceof HTMLSelectElement
-            ? { options: options(field) }
-            : {}),
-        })),
+      fields: fields.map(({ element: _element, ...field }) => field),
     };
   }
 

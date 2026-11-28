@@ -12,7 +12,8 @@ export type ChoiceKind =
   | "select"
   | "radio"
   | "checkbox"
-  | "buttons";
+  | "buttons"
+  | "date";
 
 export interface ChoiceEdit {
   selector?: string;
@@ -163,6 +164,166 @@ export function selectedButtons(
   return states.map((_, index) => index === clicked && (alone || superset));
 }
 
+/**
+ * True when a question label marks its field as required without ARIA: a
+ * class token such as Ashby's `_required_f7cvd_91` or `is-required` (not
+ * `not-required`), or label text ending in `*` or `(required)`.
+ */
+export function requiredMarker(classes: string[], text: string): boolean {
+  const token = /(^|[^a-z])required([^a-z]|$)/i;
+  const negated = /(^|[^a-z])(not|non|no|un)[-_]?required/i;
+  return (
+    classes.some((name) => token.test(name) && !negated.test(name)) ||
+    /(\*|\(required\))\s*$/i.test(text.replace(/\s+/g, " ").trim())
+  );
+}
+
+export interface DateParts {
+  year: number;
+  month: number;
+  day: number;
+}
+
+/**
+ * Date helpers for date pickers. Choice edits take ISO dates (YYYY-MM-DD).
+ * A text date picker gets the date typed in a display format: the one its
+ * placeholder spells (`MM/DD/YYYY`, `dd.mm.yyyy`), otherwise each of
+ * `formats` in turn until the picker shows that date.
+ */
+export function dateKit() {
+  const formats = ["MM/dd/yyyy", "dd/MM/yyyy", "yyyy-MM-dd"];
+  const months = [
+    "january",
+    "february",
+    "march",
+    "april",
+    "may",
+    "june",
+    "july",
+    "august",
+    "september",
+    "october",
+    "november",
+    "december",
+  ];
+  const pad = (value: number, size: number) =>
+    String(value).padStart(size, "0");
+  function real({ year, month, day }: DateParts): DateParts | null {
+    const date = new Date(Date.UTC(year, month - 1, day));
+    return year >= 1000 &&
+      year <= 9999 &&
+      date.getUTCFullYear() === year &&
+      date.getUTCMonth() === month - 1 &&
+      date.getUTCDate() === day
+      ? { year, month, day }
+      : null;
+  }
+  const iso = (parts: DateParts) =>
+    `${pad(parts.year, 4)}-${pad(parts.month, 2)}-${pad(parts.day, 2)}`;
+  // Tokens: yyyy, MM, M, dd, d. Anything else is a literal separator.
+  const tokens = /yyyy|MM|M|dd|d/g;
+  function format(parts: DateParts, pattern: string): string {
+    return pattern.replace(tokens, (token) =>
+      token === "yyyy"
+        ? pad(parts.year, 4)
+        : token === "MM"
+          ? pad(parts.month, 2)
+          : token === "M"
+            ? String(parts.month)
+            : token === "dd"
+              ? pad(parts.day, 2)
+              : String(parts.day),
+    );
+  }
+  function read(text: string, pattern: string): DateParts | null {
+    const order: string[] = [];
+    const source = pattern
+      .split(tokens)
+      .map((literal) => literal.replace(/[.*+?^${}()|[\]\\/-]/g, "\\$&"));
+    const found = pattern.match(tokens) ?? [];
+    let expression = "";
+    source.forEach((literal, index) => {
+      expression += literal;
+      const token = found[index];
+      if (!token) return;
+      order.push(token[0] as string);
+      expression += token === "yyyy" ? "(\\d{4})" : "(\\d{1,2})";
+    });
+    const result = new RegExp(`^${expression}$`).exec(text.trim());
+    if (!result) return null;
+    const parts = { year: 0, month: 0, day: 0 };
+    order.forEach((kind, index) => {
+      const value = Number(result[index + 1]);
+      if (kind === "y") parts.year = value;
+      if (kind === "M") parts.month = value;
+      if (kind === "d") parts.day = value;
+    });
+    return real(parts);
+  }
+  return {
+    formats,
+    /** Parses a strict ISO date (YYYY-MM-DD) that exists on the calendar. */
+    parse(value: string): DateParts | null {
+      const result = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+      return result
+        ? real({
+            year: Number(result[1]),
+            month: Number(result[2]),
+            day: Number(result[3]),
+          })
+        : null;
+    },
+    iso,
+    format,
+    read,
+    /** The display format a placeholder such as `MM/DD/YYYY` spells, if any. */
+    placeholderFormat(placeholder: string): string | null {
+      const text = placeholder.trim();
+      if (!/^[dmy]+([./ -][dmy]+){2}$/i.test(text)) return null;
+      const pattern = text
+        .replace(/y+/gi, "yyyy")
+        .replace(/m+/gi, (run) => (run.length === 1 ? "M" : "MM"))
+        .replace(/(?<!y)d+/gi, (run) => (run.length === 1 ? "d" : "dd"));
+      const kinds = (pattern.match(tokens) ?? []).map((token) => token[0]);
+      return new Set(kinds).size === 3 ? pattern : null;
+    },
+    /**
+     * Reads a calendar day's accessible name, such as react-datepicker's
+     * "Choose Tuesday, December 15th, 2026", in English.
+     */
+    dayLabel(label: string): DateParts | null {
+      const text = label.toLowerCase();
+      const month = months.findIndex((name) =>
+        new RegExp(`\\b${name}\\b`).test(text),
+      );
+      const year = /\b(\d{4})\b/.exec(text);
+      const day = /\b(\d{1,2})(st|nd|rd|th)?\b(?!\d)/.exec(
+        text.replace(/\b\d{4}\b/, ""),
+      );
+      if (month === -1 || !year || !day) return null;
+      return real({
+        year: Number(year[1]),
+        month: month + 1,
+        day: Number(day[1]),
+      });
+    },
+    /**
+     * Every date the text can mean under the given display formats, as ISO
+     * strings without duplicates. One entry means the text is unambiguous.
+     */
+    readings(text: string, patterns: string[] = formats): string[] {
+      return [
+        ...new Set(
+          patterns.flatMap((pattern) => {
+            const parts = read(text, pattern);
+            return parts ? [iso(parts)] : [];
+          }),
+        ),
+      ];
+    },
+  };
+}
+
 export interface Point {
   x: number;
   y: number;
@@ -173,13 +334,17 @@ export type ChoiceStep =
   | { phase: "options" }
   | { phase: "search" }
   | { phase: "commit"; option: string }
+  | { phase: "date"; action: "type" | "read" | "commit"; format: number }
   | { phase: "verify" };
 
 export function choiceKit(
   match: typeof matchOption,
   selection: typeof selectedButtons,
   satisfiedCheckbox: (field: Element) => boolean,
+  requiredMark: typeof requiredMarker,
+  dates: typeof dateKit,
 ) {
+  const calendar = dates();
   interface ChoiceOption {
     element: HTMLElement;
     // Where a pointer click lands. A styled label stands in for a hidden input.
@@ -273,6 +438,17 @@ export function choiceKit(
     inclusive = false,
     boundary = inputs,
   ): string {
+    return clean(
+      nearbyHeading(start, members, inclusive, boundary)?.textContent,
+    );
+  }
+
+  function nearbyHeading(
+    start: Element,
+    members: Element[],
+    inclusive = false,
+    boundary = inputs,
+  ): Element | undefined {
     const within = (node: Element) =>
       members.some((member) => member === node || member.contains(node));
     const owns = (candidate: Element) =>
@@ -295,12 +471,11 @@ export function choiceKit(
           )
         )
           continue;
-        const text = clean(candidate.textContent);
-        if (text) return text;
+        if (clean(candidate.textContent)) return candidate;
       }
       current = current.parentElement;
     }
-    return "";
+    return undefined;
   }
 
   function fieldLabel(element: Element, wrapper?: Element): string {
@@ -424,7 +599,10 @@ export function choiceKit(
       }));
   }
 
-  function groups(kind: "radio" | "checkbox"): Choice[] {
+  function groups(
+    kind: "radio" | "checkbox",
+    skip: Set<Element> = new Set(),
+  ): Choice[] {
     const role = `[role=${kind}]`;
     const members = Array.from(
       document.querySelectorAll<HTMLElement>(
@@ -432,6 +610,7 @@ export function choiceKit(
       ),
     ).filter(
       (element) =>
+        !skip.has(element) &&
         !element.closest("[role=listbox], [role=menu]") &&
         (visible(element) ||
           (element instanceof HTMLInputElement &&
@@ -500,11 +679,42 @@ export function choiceKit(
   const navigation =
     /^(back|next|continue|previous|prev|submit|apply|cancel|save|close|done|finish)$/i;
 
+  // A hidden checkbox or radio inside a button group's container that stores
+  // the group's answer for the page, such as Ashby's
+  // `<input type=checkbox name="<field id>" tabindex=-1>` beside its Yes/No
+  // buttons. It belongs to the group: it is not a question of its own and
+  // does not mark the edge of the group's field.
+  function companionOf(container: HTMLElement): HTMLInputElement | undefined {
+    const hidden = Array.from(
+      container.querySelectorAll<HTMLInputElement>(
+        ":scope > input:is([type=checkbox], [type=radio])",
+      ),
+    ).filter((input) => !visible(input) && !labelsOf(input).some(visible));
+    return hidden.length === 1 ? hidden[0] : undefined;
+  }
+
+  // The visible question label that names a companion input by its name or
+  // id, as Ashby's `<label for="<field id>">` does although no element has
+  // that id.
+  function companionLabel(input: HTMLInputElement | undefined) {
+    if (!input) return undefined;
+    for (const key of [input.id, input.name]) {
+      if (!key) continue;
+      const found = Array.from(
+        document.querySelectorAll<HTMLLabelElement>(
+          `label[for="${CSS.escape(key)}"]`,
+        ),
+      ).filter((label) => visible(label) && clean(label.textContent));
+      if (found.length === 1) return found[0];
+    }
+    return undefined;
+  }
+
   // Questions drawn as sibling buttons with short labels, such as Ashby's
   // Yes/No questions. Buttons with another role or a popup belong to other
   // kinds, and links or navigation buttons are not answers. An untyped
-  // <button> in a form is listed, but point() refuses to click it because it
-  // would submit.
+  // <button> (whose default type is submit) is listed; act() sets
+  // type="button" on it before clicking so it can never submit a form.
   function buttonGroups(): Choice[] {
     const members = Array.from(
       document.querySelectorAll<HTMLElement>(buttons),
@@ -538,14 +748,34 @@ export function choiceKit(
         labels.some((label) => navigation.test(label))
       )
         continue;
+      const companion = companionOf(container);
       // Stop at an ancestor that holds another question's buttons.
-      const label = groupLabel(container, items, `${inputs}, ${buttons}`);
+      const label =
+        clean(companionLabel(companion)?.textContent) ||
+        groupLabel(
+          container,
+          companion ? [...items, companion] : items,
+          `${inputs}, ${buttons}`,
+        );
       if (!label) continue;
       const selected = selection(items.map(buttonState), clicks.get(container));
+      // Ashby's companion checkbox is checked exactly when Yes is chosen, so
+      // a pressed Yes that the page did not store is not an answer yet.
+      const answers = items.map((item) => item.getAttribute("data-option"));
+      if (
+        companion?.type === "checkbox" &&
+        answers.every((answer) => answer === "yes" || answer === "no")
+      )
+        selected.forEach((on, index) => {
+          if (on && answers[index] === "yes" && !companion.checked)
+            selected[index] = false;
+          if (on && answers[index] === "no" && companion.checked)
+            selected[index] = false;
+        });
       found.push({
         kind: "buttons",
         element: container,
-        input: undefined,
+        input: companion,
         container,
         label,
         options: items.map((element, index) => ({
@@ -560,13 +790,46 @@ export function choiceKit(
     return found;
   }
 
+  // A native date input, or a text input drawn as a date picker: a
+  // react-datepicker style widget (Ashby's "When can you start?") or a text
+  // box whose placeholder spells a date format.
+  function dateChoices(): Choice[] {
+    return Array.from(
+      document.querySelectorAll<HTMLInputElement>(
+        "input[type=date], input:not([type]), input[type=text]",
+      ),
+    )
+      .filter(
+        (input) =>
+          visible(input) &&
+          !input.matches("[role=combobox], [aria-autocomplete]") &&
+          (input.type === "date" ||
+            Array.from(input.classList).some((name) => /date/i.test(name)) ||
+            input.closest("[class*=datepicker i]") !== null ||
+            calendar.placeholderFormat(input.placeholder) !== null),
+      )
+      .map((input) => ({
+        kind: "date" as const,
+        element: input,
+        input,
+        container: undefined,
+        label: fieldLabel(input),
+        options: [],
+      }));
+  }
+
   function choices(): Choice[] {
+    const answered = buttonGroups();
+    const companions = new Set<Element>(
+      answered.flatMap((choice) => (choice.input ? [choice.input] : [])),
+    );
     return [
       ...comboboxes(),
       ...selects(),
-      ...groups("radio"),
-      ...groups("checkbox"),
-      ...buttonGroups(),
+      ...groups("radio", companions),
+      ...groups("checkbox", companions),
+      ...answered,
+      ...dateChoices(),
     ];
   }
 
@@ -678,7 +941,28 @@ export function choiceKit(
       : "";
   }
 
+  // The display format jaf typed into a text date picker and saw the picker
+  // accept, kept on the input so later commands read the date the same way.
+  const formatAttribute = "data-jaf-date-format";
+
+  function dateFormats(input: HTMLInputElement): string[] {
+    const known = input.getAttribute(formatAttribute);
+    const spelled = calendar.placeholderFormat(input.placeholder);
+    return known ? [known] : spelled ? [spelled] : calendar.formats;
+  }
+
+  // A date picker's value as an ISO date when it can be read without doubt,
+  // otherwise its raw text ("03/04/2026" could be March or April).
+  function dateValue(input: HTMLInputElement): string {
+    const text = clean(input.value);
+    if (input.type === "date" || text === "") return text;
+    const readings = calendar.readings(text, dateFormats(input));
+    return readings.length === 1 ? (readings[0] as string) : text;
+  }
+
   function committed(choice: Choice): ChoiceValue {
+    if (choice.kind === "date")
+      return dateValue(choice.element as HTMLInputElement);
     if (choice.kind === "combobox")
       return choice.input
         ? clean(choice.input.value) || displayed(choice)
@@ -698,34 +982,166 @@ export function choiceKit(
       .map((option) => option.label);
   }
 
+  // Attributes stable enough to anchor a selector for an element without a
+  // unique id: Ashby's field ids sit in `name` and `data-field-path`.
+  const anchors = [
+    "name",
+    "data-field-path",
+    "data-testid",
+    "data-qa",
+    "data-test",
+    "data-automation-id",
+  ];
+
+  function anchorOf(element: Element): string | null {
+    const id = idSelector(element);
+    if (id) return id;
+    for (const attribute of anchors) {
+      const value = element.getAttribute(attribute);
+      if (!value) continue;
+      const selector = `${element.localName}[${attribute}="${value.replace(/["\\]/g, "\\$&")}"]`;
+      if (unique(selector) === element) return selector;
+    }
+    return null;
+  }
+
+  // A CSS selector that matches only this element: its id, a unique
+  // attribute such as `input[name="<field id>"]`, or a child path from the
+  // nearest anchored ancestor (`div[data-field-path="…"] > div > input`).
+  // Positions (`:nth-of-type`) appear only when tag names alone are not
+  // unique, so a popup that opens beside the field keeps the path valid.
+  function selectorFor(element: Element | undefined): string | null {
+    if (!element) return null;
+    const plain: string[] = [];
+    const positioned: string[] = [];
+    for (
+      let current: Element | null = element;
+      current && current !== document.documentElement;
+      current = current.parentElement
+    ) {
+      const anchor = anchorOf(current);
+      if (anchor) {
+        plain.unshift(anchor);
+        positioned.unshift(anchor);
+        break;
+      }
+      const tag = current.localName;
+      const siblings = Array.from(current.parentElement?.children ?? []).filter(
+        (sibling) => sibling.localName === tag,
+      );
+      plain.unshift(tag);
+      positioned.unshift(
+        siblings.length > 1
+          ? `${tag}:nth-of-type(${siblings.indexOf(current) + 1})`
+          : tag,
+      );
+    }
+    for (const parts of [plain, positioned]) {
+      const selector = parts.join(" > ");
+      if (selector && unique(selector) === element) return selector;
+    }
+    return null;
+  }
+
   function selectorOf(choice: Choice): string | null {
+    const grouped =
+      choice.kind === "radio" ||
+      choice.kind === "checkbox" ||
+      choice.kind === "buttons";
     return (
       idSelector(choice.element) ??
       idSelector(choice.container) ??
-      (choice.kind === "radio" ||
-      choice.kind === "checkbox" ||
-      choice.kind === "buttons"
+      // A button group's companion input has a unique name on Ashby.
+      (grouped && choice.kind !== "buttons"
         ? null
-        : idSelector(choice.input))
+        : choice.input && anchorOf(choice.input)) ??
+      selectorFor(choice.container ?? choice.element)
     );
+  }
+
+  // The elements that title a control's question, for visual required
+  // markers: its labels, aria-labelledby targets, a fieldset legend, a label
+  // naming a button group's companion input, and the nearby heading that
+  // gave the control its label.
+  function questionElements(choice: Choice): Element[] {
+    const grouped =
+      choice.kind === "radio" ||
+      choice.kind === "checkbox" ||
+      choice.kind === "buttons";
+    const sources = (
+      grouped
+        ? [choice.container]
+        : [choice.input ?? choice.element, choice.container]
+    ).filter((source): source is HTMLElement => Boolean(source));
+    const found: Element[] = [];
+    for (const source of sources) {
+      found.push(...labelsOf(source));
+      for (const id of (source.getAttribute("aria-labelledby") ?? "")
+        .split(/\s+/)
+        .filter(Boolean)) {
+        const target = document.getElementById(id);
+        if (target) found.push(target);
+      }
+      if (source instanceof HTMLFieldSetElement) {
+        const legend = source.querySelector(":scope > legend");
+        if (legend) found.push(legend);
+      }
+    }
+    if (choice.kind === "buttons") {
+      const label = companionLabel(choice.input as HTMLInputElement);
+      if (label) found.push(label);
+    }
+    const members = grouped
+      ? [
+          ...choice.options.map((option) => option.element),
+          ...(choice.input ? [choice.input] : []),
+        ]
+      : [choice.element, ...(choice.container ? [choice.container] : [])];
+    const start =
+      choice.container ??
+      (grouped ? (members[0] as Element) : (choice.input ?? choice.element));
+    const heading = nearbyHeading(
+      start,
+      members,
+      Boolean(choice.container),
+      choice.kind === "buttons" ? `${inputs}, ${buttons}` : inputs,
+    );
+    if (heading) found.push(heading);
+    return found;
+  }
+
+  function markedRequired(elements: Element[]): boolean {
+    return elements.some((element) =>
+      requiredMark(Array.from(element.classList), clean(element.textContent)),
+    );
+  }
+
+  function requiredChoice(choice: Choice): boolean {
+    const field = choice.input ?? choice.element;
+    return (
+      field.matches(":required") ||
+      [field, choice.container].some(
+        (element) => element?.getAttribute("aria-required") === "true",
+      ) ||
+      choice.options.some((option) => option.element.matches(":required")) ||
+      markedRequired(questionElements(choice))
+    );
+  }
+
+  function answered(value: ChoiceValue): boolean {
+    return Array.isArray(value) ? value.length > 0 : value !== "";
   }
 
   function describe(choice: Choice) {
     const options =
       choice.kind === "combobox" ? listOptions(choice) : choice.options;
     const field = choice.input ?? choice.element;
-    const required =
-      field.matches(":required") ||
-      [field, choice.container].some(
-        (element) => element?.getAttribute("aria-required") === "true",
-      ) ||
-      choice.options.some((option) => option.element.matches(":required"));
     return {
       kind: choice.kind,
       label: choice.label,
       selector: selectorOf(choice),
       value: committed(choice),
-      required,
+      required: requiredChoice(choice),
       disabled: choice.options.length
         ? choice.options.every((option) => option.disabled)
         : !enabled(field),
@@ -754,7 +1170,7 @@ export function choiceKit(
       return (
         found ?? {
           error:
-            "The selector must identify one combobox, select, radio group, checkbox group, or button group.",
+            "The selector must identify one combobox, select, radio group, checkbox group, button group, or date field.",
         }
       );
     }
@@ -765,7 +1181,7 @@ export function choiceKit(
       error:
         found.error === "ambiguous"
           ? "More than one control matches the label. Use a selector."
-          : "No combobox, select, radio group, checkbox group, or button group matches the label.",
+          : "No combobox, select, radio group, checkbox group, button group, or date field matches the label.",
       candidates: (found.error === "ambiguous"
         ? found.candidates.map((index) => labels[index] ?? "")
         : labels
@@ -774,6 +1190,15 @@ export function choiceKit(
   }
 
   function wanted(choice: Choice, value: ChoiceValue) {
+    if (choice.kind === "date") {
+      const date = typeof value === "string" ? calendar.parse(value) : null;
+      if (!date)
+        return {
+          error:
+            "Choose a date field's value as an ISO date (YYYY-MM-DD) that exists on the calendar.",
+        };
+      return { labels: [calendar.iso(date)] };
+    }
     if (typeof value === "boolean") {
       if (choice.kind !== "checkbox" || choice.options.length !== 1)
         return {
@@ -816,6 +1241,8 @@ export function choiceKit(
   ): boolean {
     const want = wanted(choice, value);
     if ("error" in want) return false;
+    if (choice.kind === "date")
+      return committed(choice) === want.labels[0] && !datePopup(choice);
     if (choice.kind === "combobox") {
       const current = committed(choice) as string;
       const label = want.labels[0] ?? "";
@@ -974,6 +1401,115 @@ export function choiceKit(
     return { kind: choice.kind, ...act(choice, want.labels, edit, request) };
   }
 
+  function defuse(element: HTMLElement) {
+    if (!(element instanceof HTMLButtonElement)) return;
+    const type = (element.getAttribute("type") ?? "").trim().toLowerCase();
+    if (!["submit", "reset", "button"].includes(type))
+      element.setAttribute("type", "button");
+  }
+
+  const dayCells = "[role=gridcell], [role=option], [class*=day i]";
+
+  // An open calendar popup: a visible date picker, calendar, dialog, or grid
+  // with day cells that does not hold the input itself.
+  function datePopup(choice: Choice): HTMLElement | undefined {
+    return Array.from(
+      document.querySelectorAll<HTMLElement>(
+        "[class*=datepicker i], [class*=calendar i], [role=dialog], [role=grid]",
+      ),
+    ).find(
+      (element) =>
+        !element.contains(choice.element) &&
+        visible(element) &&
+        element.querySelector(dayCells) !== null,
+    );
+  }
+
+  // The date an open calendar marks as selected, read from the selected
+  // day's accessible name. Null when no calendar is open or none is marked.
+  function pickedDay(choice: Choice): string | null {
+    const popup = datePopup(choice);
+    if (!popup) return null;
+    for (const day of popup.querySelectorAll(
+      "[aria-selected=true], [aria-pressed=true], [class*=--selected]",
+    )) {
+      const parts = calendar.dayLabel(
+        day.getAttribute("aria-label") ?? day.getAttribute("title") ?? "",
+      );
+      if (parts) return calendar.iso(parts);
+    }
+    return null;
+  }
+
+  // Date pickers. A native date input takes the ISO value directly. A text
+  // picker is clicked, then each candidate display format is typed until the
+  // open calendar marks the wanted day, or, with no calendar to read, until
+  // the text reads back as that date and nothing else.
+  function actDate(
+    choice: Choice,
+    wantedDate: string,
+    request: ChoiceStep,
+  ): object {
+    const input = choice.element as HTMLInputElement;
+    if (request.phase === "start") {
+      if (matches(choice, wantedDate)) return { done: true };
+      if (input.readOnly || !enabled(input))
+        return {
+          error:
+            "The date field does not accept typing. Use the browser UI and check the result.",
+        };
+      if (input.type === "date") {
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )?.set?.call(input, wantedDate);
+        input.dispatchEvent(
+          new Event("input", { bubbles: true, composed: true }),
+        );
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+        return { done: true };
+      }
+      input.removeAttribute(formatAttribute);
+      const at = point(input);
+      if ("error" in at) return at;
+      return { click: at, formats: dateFormats(input).length };
+    }
+    if (request.phase !== "date") return {};
+    const pattern = dateFormats(input)[request.format];
+    const parts = calendar.parse(wantedDate);
+    if (!pattern || !parts) return { error: "No date format is left to try." };
+    const text = calendar.format(parts, pattern);
+    if (request.action === "type") {
+      clearText(input);
+      return { type: text };
+    }
+    if (request.action === "read") {
+      const picked = pickedDay(choice);
+      return {
+        value: clean(input.value),
+        picked,
+        shown: picked === wantedDate,
+        popup: Boolean(datePopup(choice)),
+        // Without a calendar to read, the typed text must mean the wanted
+        // date under every candidate format, or the placeholder must spell
+        // the format.
+        unambiguous:
+          calendar.readings(text).length === 1 ||
+          calendar.placeholderFormat(input.placeholder) === pattern,
+        text,
+      };
+    }
+    // Commit: leave the field so the picker formats and keeps the value.
+    if (document.activeElement === input) input.blur();
+    const kept = clean(input.value) === text;
+    if (kept) input.setAttribute(formatAttribute, pattern);
+    return {
+      value: committed(choice),
+      committed: kept && committed(choice) === wantedDate,
+      popup: Boolean(datePopup(choice)),
+    };
+  }
+
   function act(
     choice: Choice,
     labels: string[],
@@ -987,6 +1523,9 @@ export function choiceKit(
         valid: valid(choice),
         value: committed(choice),
       };
+
+    if (choice.kind === "date")
+      return actDate(choice, want.labels[0] ?? "", request);
 
     if (choice.kind === "select") {
       const picked = pick(choice.options, want.labels);
@@ -1014,6 +1553,12 @@ export function choiceKit(
       if (!next) return { done: true };
       if (!next.target)
         return { error: `The option "${next.label}" has no visible control.` };
+      // A <button> without a valid type attribute is a submit button by
+      // default (Ashby's Yes/No buttons). Inside a detected answer group it
+      // becomes type="button" first, so the click can never submit a form.
+      // An explicit type="submit" never joins a group, and point() still
+      // refuses any control that would submit.
+      if (choice.kind === "buttons") defuse(next.element);
       const at = point(next.target);
       if ("error" in at) return at;
       if (choice.kind === "buttons" && choice.container)
@@ -1105,8 +1650,53 @@ export function choiceKit(
     return { value: current, expanded: expanded(choice), committed: kept };
   }
 
+  // A native field outside the choice kinds (text, textarea, file): its
+  // question label when nothing references it, whether a visual marker on
+  // that label makes it required, and a selector when it has no unique id.
+  function field(element: HTMLElement) {
+    const elements: Element[] = [...labelsOf(element)];
+    for (const id of (element.getAttribute("aria-labelledby") ?? "")
+      .split(/\s+/)
+      .filter(Boolean)) {
+      const target = document.getElementById(id);
+      if (target) elements.push(target);
+    }
+    const heading = nearbyHeading(element, [element]);
+    if (heading) elements.push(heading);
+    return {
+      label: nearbyLabel(element, [element]),
+      required: markedRequired(elements),
+      selector: selectorFor(element),
+    };
+  }
+
+  // Every choice described, plus the elements that belong to a choice, so
+  // the native field list can leave them to the choice entry.
+  function survey() {
+    const all = choices();
+    const owned = new Set<Element>();
+    for (const choice of all)
+      for (const element of [
+        choice.element,
+        choice.input,
+        choice.container,
+        ...choice.options.map((option) => option.element),
+      ])
+        if (element) owned.add(element);
+    const described = all.map(describe);
+    return {
+      choices: described,
+      owned,
+      unanswered: described
+        .filter((choice) => choice.required && !answered(choice.value))
+        .map(({ kind, label, selector }) => ({ kind, label, selector })),
+    };
+  }
+
   return {
     inspect: () => choices().map(describe),
+    survey,
+    field,
     step,
     verify: (edit: ChoiceEdit) => {
       const choice = resolve(edit);

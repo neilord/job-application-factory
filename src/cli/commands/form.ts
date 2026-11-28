@@ -9,7 +9,7 @@ import {
 import { browserWorker, requireBrowserActive } from "../../browser/tabs.js";
 import { assertRealProfile } from "../../config/index.js";
 import { JafError } from "../../errors.js";
-import { httpUrl } from "../../store/types.js";
+import { httpUrl, type RequiredQuestion } from "../../store/types.js";
 import { validate } from "../../validation.js";
 import {
   attemptId,
@@ -101,23 +101,47 @@ export const command: CommandDefinition = {
     "jaf form inspect | fill/check --fields <json-file> (value or choice edits) | attach [--attempt <id>] --selector <css> --file <path> | submit <attempt> --selector <css> [--fields <json-file>] [--claim-token <token> or JAF_CLAIM_TOKEN] (all require --tab <id> --url <url> and --worker <name> or JAF_WORKER) [--json]",
   async run([subcommand, ...args], { workspace, withStore }) {
     requireBrowserActive(workspace);
+    // Keep each form command's required-unanswered list on the worker's
+    // attempt for that form, so a rehearsal DRAFTED record can refuse an
+    // incomplete draft. Forms outside a claim report attempt_id null.
+    const remember = async <
+      T extends { required_unanswered: RequiredQuestion[] },
+    >(
+      worker: string,
+      url: string,
+      result: T,
+    ) => ({
+      ...result,
+      attempt_id: await withStore((store) =>
+        store.recordFormCompleteness(worker, url, result.required_unanswered),
+      ),
+    });
     if (subcommand === "inspect") {
       const { values } = parseOptions(args, target);
-      return inspectForm(
-        workspace,
-        ...formTarget(values),
-        browserWorker(values.worker),
+      const [tab, url] = formTarget(values);
+      const worker = browserWorker(values.worker);
+      return remember(
+        worker,
+        url,
+        await inspectForm(workspace, tab, url, worker),
       );
     }
     if (subcommand === "fill" || subcommand === "check") {
       const { values } = parseOptions(args, { ...target, ...fields });
       const edits = readEdits(required(values.fields, "fields"));
-      return fillForm(
-        workspace,
-        ...formTarget(values),
-        edits,
-        subcommand === "fill",
-        browserWorker(values.worker),
+      const [tab, url] = formTarget(values);
+      const worker = browserWorker(values.worker);
+      return remember(
+        worker,
+        url,
+        await fillForm(
+          workspace,
+          tab,
+          url,
+          edits,
+          subcommand === "fill",
+          worker,
+        ),
       );
     }
     if (subcommand === "attach") {

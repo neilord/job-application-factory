@@ -5,13 +5,19 @@ import { basename, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { WorkspacePaths } from "../config/workspace.js";
 import { JafError } from "../errors.js";
-import type { Attempt, CvAttachmentMode } from "../store/types.js";
+import type {
+  Attempt,
+  CvAttachmentMode,
+  RequiredQuestion,
+} from "../store/types.js";
 import {
   type ChoiceEdit,
   type ChoiceKind,
   choiceKit,
+  dateKit,
   matchOption,
   type Point,
+  requiredMarker,
   selectedButtons,
 } from "./choices.js";
 import {
@@ -35,6 +41,7 @@ interface PageInput {
   focus: () => Promise<void>;
   click: (point: Point) => Promise<void>;
   type: (text: string) => Promise<void>;
+  escape: () => Promise<void>;
 }
 
 async function withForm<T>(
@@ -78,7 +85,7 @@ async function withForm<T>(
       expression: `((satisfiedCheckbox) => (${formAction.toString()}).bind(
         { document, root: document.documentElement },
         ${JSON.stringify(url)},
-        (${choiceKit.toString()})(${matchOption.toString()}, ${selectedButtons.toString()}, satisfiedCheckbox),
+        (${choiceKit.toString()})(${matchOption.toString()}, ${selectedButtons.toString()}, satisfiedCheckbox, ${requiredMarker.toString()}, ${dateKit.toString()}),
         satisfiedCheckbox,
       ))(${satisfiedCheckbox.toString()})`,
       contextId: executionContextId,
@@ -158,6 +165,16 @@ async function withForm<T>(
           await focus();
           await send("Input.insertText", { text });
         },
+        async escape() {
+          await focus();
+          for (const type of ["keyDown", "keyUp"])
+            await send("Input.dispatchKeyEvent", {
+              type,
+              key: "Escape",
+              code: "Escape",
+              windowsVirtualKeyCode: 27,
+            });
+        },
       },
     );
   });
@@ -179,6 +196,12 @@ interface StepResult {
   valid?: boolean;
   editable?: boolean;
   moving?: boolean;
+  formats?: number;
+  picked?: string | null;
+  popup?: boolean;
+  shown?: boolean;
+  unambiguous?: boolean;
+  text?: string;
 }
 
 const optionTimeout = 5_000;
@@ -204,6 +227,63 @@ function editKey(edit: FormEdit) {
     : { selector: edit.selector ?? "" };
 }
 
+// A text date picker: click it, then type each candidate display format
+// until the open calendar marks the wanted day (or, with no calendar, the
+// text reads back as that date alone), close the calendar with Escape, and
+// leave the field. The kit records the accepted format on the input.
+async function chooseDate(
+  step: (
+    phase: Extract<FormRequest, { kind: "choice" }>["step"],
+  ) => Promise<StepResult>,
+  input: PageInput,
+  start: StepResult,
+  failure: (message: string, details?: object) => JafError,
+) {
+  if (!start.click) throw failure("The date picker could not be clicked.");
+  await input.click(start.click);
+  const tried: string[] = [];
+  for (let format = 0; format < (start.formats ?? 0); format++) {
+    const typed = await step({ phase: "date", action: "type", format });
+    if (typed.type === undefined) break;
+    await input.type(typed.type);
+    tried.push(typed.type);
+    // Pickers parse typed text on change and redraw the calendar.
+    let read: StepResult | undefined;
+    const deadline = performance.now() + openTime;
+    for (;;) {
+      await sleep(pollInterval * 2);
+      read = await step({ phase: "date", action: "read", format });
+      if (read.picked || !read.popup || performance.now() > deadline) break;
+    }
+    // An open calendar must mark exactly the requested day. Without one, the
+    // typed text must stay and mean only that date.
+    const accepted =
+      read.value === read.text &&
+      (read.picked
+        ? read.shown === true
+        : !read.popup && read.unambiguous === true);
+    if (!accepted) continue;
+    await input.escape();
+    const committed = performance.now() + commitTimeout;
+    for (;;) {
+      const state = await step({ phase: "date", action: "commit", format });
+      if (state.committed && !state.popup) return;
+      if (performance.now() > committed)
+        throw failure("The date picker did not keep the typed date.", {
+          value: state.value,
+          popup: state.popup,
+        });
+      await input.escape();
+      await sleep(pollInterval);
+    }
+  }
+  await input.escape();
+  throw failure(
+    "The date picker did not show the requested date in any known format. Use the browser UI and check the result.",
+    { tried },
+  );
+}
+
 async function choose(
   evaluate: Evaluate,
   input: PageInput,
@@ -221,6 +301,10 @@ async function choose(
   await input.focus();
   let result = await step({ phase: "start" });
   if (result.done) return;
+  if (result.kind === "date") {
+    await chooseDate(step, input, result, failure);
+    return;
+  }
   if (result.kind !== "combobox") {
     // Each click toggles one option. Stop if a click leaves the state as it was.
     let previous: string | undefined;
@@ -397,6 +481,7 @@ export async function inspectForm(
       (await evaluate({ kind: "inspect" })).value as {
         fields: unknown[];
         choices: unknown[];
+        required_unanswered: RequiredQuestion[];
         submit_controls: {
           selector: string;
           label: string;
@@ -462,9 +547,12 @@ export async function fillForm(
         await flush();
       }
       const fields = await verifyEdits(evaluate, edits);
+      const { required_unanswered } = (await evaluate({ kind: "completeness" }))
+        .value as { required_unanswered: RequiredQuestion[] };
       return {
         fields,
         verified: fields.every(({ matches, valid }) => matches && valid),
+        required_unanswered,
       };
     },
   );

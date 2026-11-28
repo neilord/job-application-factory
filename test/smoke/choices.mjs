@@ -288,6 +288,7 @@ try {
     ashbyEdits,
   ]);
   assert.equal(filled.verified, true, JSON.stringify(filled));
+  assert.deepEqual(filled.required_unanswered, []);
   assert.deepEqual(filled.fields[0], {
     selector: "#name",
     matches: true,
@@ -470,6 +471,12 @@ try {
   await waitForTitle(yesnoTab, "Yes/No button application");
   const yesnoTarget = ["--tab", yesnoTab, "--url", yesno];
   const yesnoInspect = await run(["form", "inspect", ...yesnoTarget]);
+  const ashbyOffice =
+    "Are you able to work from our Springfield office three days a week?";
+  const ashbySponsor =
+    "Will you now or in the future require Example Co to sponsor an immigration case in order to employ you?";
+  const ashbyWorked = "Have you worked for Example Co before?";
+  const startDate = "When can you start a new role?";
   const buttonGroups = yesnoInspect.choices.filter(
     (choice) => choice.kind === "buttons",
   );
@@ -480,6 +487,12 @@ try {
       ["Will you require visa sponsorship?*", ["Yes", "No"], ""],
       ["Are you open to relocating?", ["Yes", "No"], ""],
       ["Do you hold a driving licence?", ["Yes", "No"], ""],
+      // Explicit submit buttons ("Do you accept the terms?") are not listed.
+      // Ashby's groups take their label from label[for] past the hidden
+      // checkbox.
+      [ashbyOffice, ["Yes", "No"], ""],
+      [ashbySponsor, ["Yes", "No"], ""],
+      [ashbyWorked, ["Yes", "No"], ""],
       // A resting class is not an answer, and aria-pressed="false" on every
       // button means none is chosen.
       ["Do you consent to background checks?", ["Yes", "No"], ""],
@@ -490,6 +503,77 @@ try {
     JSON.stringify(yesnoInspect.choices),
   );
   assert.equal(buttonGroups[0].selector, "#work");
+  // Each repeated Ashby Yes/No group has its own selector: the hidden
+  // checkbox's unique name. A visual _required_ class or a trailing * marks
+  // a question required.
+  const ashbyGroups = Object.fromEntries(
+    buttonGroups.map((group) => [group.label, group]),
+  );
+  assert.deepEqual(
+    [ashbyOffice, ashbySponsor, ashbyWorked].map((label) => [
+      ashbyGroups[label].selector,
+      ashbyGroups[label].required,
+    ]),
+    [
+      ['input[name="e01a85db-feaa-42b3-a9ad-69b1dcbbab3f"]', true],
+      ['input[name="790b5934-74f5-46f5-897a-675b7f37f2f3"]', true],
+      ['input[name="3b1e0c55-0d8f-4b52-9f43-2a1c1f0e6a77"]', false],
+    ],
+  );
+  assert.equal(new Set(buttonGroups.map((group) => group.selector)).size, 10);
+  assert.equal(
+    byLabel(buttonGroups, "Are you authorized to work").required,
+    true,
+  );
+  assert.equal(
+    byLabel(buttonGroups, "Are you open to relocating").required,
+    false,
+  );
+  // The hidden checkboxes are neither checkbox questions nor fields.
+  assert.equal(
+    yesnoInspect.choices.filter((choice) => choice.kind === "checkbox").length,
+    0,
+  );
+  assert.equal(
+    yesnoInspect.fields.filter((field) => field.type === "checkbox").length,
+    0,
+  );
+  // The date picker has no id or name: it gets a path selector, its label
+  // from the question title, and the required class.
+  const dates = yesnoInspect.choices.filter((choice) => choice.kind === "date");
+  assert.deepEqual(
+    dates.map(({ label, selector, required, value }) => [
+      label,
+      selector,
+      required,
+      value,
+    ]),
+    [
+      [
+        startDate,
+        'div[data-field-path="a2031dfc-d851-4a24-a6c7-29ef9a72fa0d"] > div > div > input',
+        true,
+        "",
+      ],
+      ["Earliest interview date", "#interview", false, ""],
+    ],
+  );
+  const fullName = yesnoInspect.fields.find(
+    (field) => field.selector === "#_systemfield_name",
+  );
+  assert.deepEqual([fullName.label, fullName.required], ["Full Name", true]);
+  assert.deepEqual(
+    yesnoInspect.required_unanswered.map(({ kind, label }) => [kind, label]),
+    [
+      ["buttons", "Are you authorized to work in Exampleland?*"],
+      ["buttons", "Will you require visa sponsorship?*"],
+      ["buttons", ashbyOffice],
+      ["buttons", ashbySponsor],
+      ["date", startDate],
+      ["text", "Full Name"],
+    ],
+  );
+  assert.equal(yesnoInspect.attempt_id, null);
   const yesnoAnswers = [
     { label: "Are you authorized to work in Exampleland?", choose: "Yes" },
     { label: "Will you require visa sponsorship?", choose: "No" },
@@ -603,23 +687,162 @@ try {
   );
   assert.equal(unverified.error.code, "BROWSER");
   assert.match(unverified.error.message, /could not be verified/);
-  const trapped = await run(
+  // An untyped button in a detected answer group becomes type="button"
+  // before the click, so answering it never submits the form.
+  const untyped = await run([
+    "form",
+    "fill",
+    ...yesnoTarget,
+    "--fields",
+    await editsFile("yesno-untyped", [
+      { label: "Do you hold a driving licence?", choose: "Yes" },
+    ]),
+  ]);
+  assert.equal(untyped.verified, true, JSON.stringify(untyped));
+  assert.deepEqual(
+    await inPage(
+      yesnoTab,
+      `Array.from(document.querySelectorAll('#licence button'), (b) => b.getAttribute('type'))`,
+    ),
+    ["button", null],
+  );
+  // Explicit submit buttons are refused, by label and by selector.
+  const terms = await run(
     [
       "form",
       "fill",
       ...yesnoTarget,
       "--fields",
-      await editsFile("yesno-trap", [
-        { label: "Do you hold a driving licence?", choose: "Yes" },
+      await editsFile("yesno-terms", [
+        { label: "Do you accept the terms?", choose: "Yes" },
       ]),
     ],
     7,
   );
-  assert.match(trapped.error.message, /submit button/);
+  assert.equal(terms.error.code, "BROWSER");
+  const submitButton = await run(
+    [
+      "form",
+      "fill",
+      ...yesnoTarget,
+      "--fields",
+      await editsFile("yesno-submit", [{ selector: "#submit", choose: "Yes" }]),
+    ],
+    7,
+  );
+  assert.equal(submitButton.error.code, "BROWSER");
   assert.equal(
     await inPage(yesnoTab, "document.title"),
     "Yes/No button application",
   );
+  assert.equal(submissions.length, 0);
+
+  // Real Ashby markup: repeated Yes/No groups addressed by label or by the
+  // selector from inspect, a react-datepicker date, and a native date.
+  const realAshbyState = `[
+    ...Array.from(document.querySelectorAll('.ashby-application-form-input-yesno'), (group) => [
+      ...Array.from(group.querySelectorAll('button'), (b) => b.getAttribute('aria-pressed')),
+      group.querySelector('input').checked,
+    ]),
+    document.querySelector('.ashby-application-form-input-date').value,
+    document.querySelector('.react-datepicker-popper').hidden,
+    document.querySelector('#interview').value,
+  ]`;
+  const realAshbyEdits = await editsFile("ashby-yesno", [
+    { selector: "#_systemfield_name", value: "Alex Example" },
+    { label: ashbyOffice, choose: "Yes" },
+    {
+      selector: 'input[name="790b5934-74f5-46f5-897a-675b7f37f2f3"]',
+      choose: "No",
+    },
+    { label: ashbyWorked, choose: "No" },
+    // 4 March is ambiguous: MM/dd/yyyy would show 3 April on this picker, so
+    // the helper must try dd/MM/yyyy and see the calendar mark 4 March.
+    { label: startDate, choose: "2026-03-04" },
+    { label: "Earliest interview date", choose: "2026-12-01" },
+  ]);
+  for (let pass = 0; pass < 2; pass++) {
+    // The second pass finds every answer committed and clicks nothing.
+    const filled = await run([
+      "form",
+      "fill",
+      ...yesnoTarget,
+      "--fields",
+      realAshbyEdits,
+    ]);
+    assert.equal(filled.verified, true, JSON.stringify(filled));
+    assert.deepEqual(
+      filled.fields.map(({ value }) => value ?? null),
+      [null, "Yes", "No", "No", "2026-03-04", "2026-12-01"],
+    );
+    assert.deepEqual(filled.required_unanswered, []);
+    assert.deepEqual(await inPage(yesnoTab, realAshbyState), [
+      ["true", "false", true],
+      ["false", "true", false],
+      ["false", "true", false],
+      "04/03/2026",
+      true,
+      "2026-12-01",
+    ]);
+  }
+  assert.equal(submissions.length, 0);
+  // A later read-only check reads the date in the format the fill proved.
+  const ashbyChecked = await run([
+    "form",
+    "check",
+    ...yesnoTarget,
+    "--fields",
+    realAshbyEdits,
+  ]);
+  assert.equal(ashbyChecked.verified, true, JSON.stringify(ashbyChecked));
+  // Changing answers: the wanted option replaces the pressed one.
+  const ashbyChanged = await run([
+    "form",
+    "fill",
+    ...yesnoTarget,
+    "--fields",
+    await editsFile("ashby-change", [
+      { label: ashbyOffice, choose: "No" },
+      { label: ashbySponsor, choose: "Yes" },
+      { label: startDate, choose: "2026-12-15" },
+    ]),
+  ]);
+  assert.equal(ashbyChanged.verified, true, JSON.stringify(ashbyChanged));
+  const changedState = await inPage(yesnoTab, realAshbyState);
+  assert.deepEqual(changedState.slice(0, 4), [
+    ["false", "true", false],
+    ["true", "false", true],
+    ["false", "true", false],
+    "15/12/2026",
+  ]);
+  const staleAshby = await run([
+    "form",
+    "check",
+    ...yesnoTarget,
+    "--fields",
+    realAshbyEdits,
+  ]);
+  assert.equal(staleAshby.verified, false);
+  assert.deepEqual(
+    staleAshby.fields.map(({ matches }) => matches),
+    [true, false, false, true, false, true],
+  );
+  // A date edit needs an ISO date that exists.
+  const badDate = await run(
+    [
+      "form",
+      "fill",
+      ...yesnoTarget,
+      "--fields",
+      await editsFile("ashby-bad-date", [
+        { label: startDate, choose: "15/12/2026" },
+      ]),
+    ],
+    7,
+  );
+  assert.match(badDate.error.message, /ISO date/);
+  const answeredInspect = await run(["form", "inspect", ...yesnoTarget]);
+  assert.deepEqual(answeredInspect.required_unanswered, []);
   assert.equal(submissions.length, 0);
 
   // Greenhouse/Lever-style native controls, then a guarded submit.
@@ -648,6 +871,12 @@ try {
   await waitForTitle(ghTab, "Greenhouse-style application");
   const ghTarget = ["--tab", ghTab, "--url", greenhouse];
   const ghInspect = await run(["form", "inspect", ...ghTarget]);
+  assert.ok(
+    ghInspect.required_unanswered.some(({ label }) =>
+      label.startsWith("Are you authorized to work"),
+    ),
+    JSON.stringify(ghInspect.required_unanswered),
+  );
   const sponsorship = byLabel(
     ghInspect.choices,
     "Will you now or in the future",
@@ -745,6 +974,7 @@ try {
     ghEdits,
   ]);
   assert.equal(ghFilled.verified, true, JSON.stringify(ghFilled));
+  assert.deepEqual(ghFilled.required_unanswered, []);
   assert.equal(
     (await run(["form", "check", ...ghTarget, "--fields", ghEdits])).verified,
     true,
@@ -885,6 +1115,12 @@ try {
   await waitForTitle(rsTab, "React-select application", second);
   const rsTarget = ["--tab", rsTab, "--url", reactSelect];
   const rsInspect = await run2(["form", "inspect", ...rsTarget]);
+  assert.ok(
+    rsInspect.required_unanswered.some(({ label }) =>
+      label.startsWith("Will you now"),
+    ),
+    JSON.stringify(rsInspect.required_unanswered),
+  );
   assert.deepEqual(
     rsInspect.choices.map(({ kind, label, selector, value, options }) => [
       kind,
@@ -972,6 +1208,7 @@ try {
     rsEdits,
   ]);
   assert.equal(rsFilled.verified, true, JSON.stringify(rsFilled));
+  assert.deepEqual(rsFilled.required_unanswered, []);
   const rsValues = [
     "Yes, I am authorized to work in Exampleland",
     "No",
