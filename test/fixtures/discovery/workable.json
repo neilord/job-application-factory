@@ -3,7 +3,15 @@
     {
       "shortcode": "CATALOG22",
       "title": "Catalog Engineer",
-      "location": { "location_str": "Tokyo", "workplace_type": "on_site" },
+      "location": {
+        "location_str": "Tokyo",
+        "country_code": "JP",
+        "workplace_type": "on_site"
+      },
+      "locations": [
+        { "city": "Tokyo", "country_code": "JP", "country_name": "Japan" },
+        { "city": "Example City", "country_code": "NZ" }
+      ],
       "created_at": "2026-01-02T00:00:00Z",
       "description": "<p>Maintain the catalog.</p>"
     }

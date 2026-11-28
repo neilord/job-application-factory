@@ -1,7 +1,7 @@
 import { decodeHTML } from "entities";
 import { convert } from "html-to-text";
 import { JafError } from "../errors.js";
-import { countryCode, countryName } from "../matching.js";
+import { countryCode, countryName } from "../geography/countries.js";
 import type { BoardSpec } from "../registry/schema.js";
 import type { DiscoveredJob } from "../store/types.js";
 import type { PublicHttp } from "./http.js";
@@ -32,30 +32,38 @@ function row(value: unknown): Row {
 }
 
 function location(value: unknown, primaryCountry?: unknown): string | null {
-  const fields = row(value);
-  const countryValue = text(
-    primaryCountry ?? fields.country_code ?? fields.countryCode,
-  );
-  const code =
-    countryValue &&
-    (countryCode(countryValue) ?? countryCode(countryValue.toUpperCase()));
+  const outer = row(value);
+  const fields = { ...outer, ...row(outer.location) };
+  const code = [
+    primaryCountry,
+    fields.country_code,
+    fields.countryCode,
+    fields.country,
+    fields.country_name,
+  ]
+    .map(text)
+    .filter((value): value is string => value !== null)
+    .map((value) => countryCode(value) ?? countryCode(value.toUpperCase()))
+    .find((code) => code !== undefined);
   const country = code ? countryName(code) : undefined;
   const place =
     text(value) ??
-    text(fields.name ?? fields.location_str ?? fields.location) ??
+    text(fields.location_str) ??
+    text(fields.location) ??
     ([
       text(fields.city),
-      text(fields.region ?? fields.state_name),
-      country ?? text(fields.country ?? fields.country_name),
+      text(fields.region ?? fields.state_name ?? fields.state),
     ]
       .filter(Boolean)
       .join(", ") ||
-      null);
+      text(fields.name) ||
+      (!country ? text(fields.country ?? fields.country_name) : null));
   if (!country) return place;
   if (!place) return country;
-  const modeScope = /^(remote|hybrid|on[- ]?site)\s*[-,:]\s*(.+)$/iu.exec(
-    place,
-  );
+  const modeScope =
+    /^(remote|hybrid|on[- ]?site)(?:\s*[-–—,:]\s*|\s+(?:in\s+)?)(.+)$/iu.exec(
+      place,
+    );
   if (countryCode(modeScope?.[2] ?? place)) {
     return modeScope ? `${modeScope[1]}, ${country}` : country;
   }
@@ -63,6 +71,24 @@ function location(value: unknown, primaryCountry?: unknown): string | null {
   return tail?.toLowerCase() === country.toLowerCase()
     ? place
     : `${place}, ${country}`;
+}
+
+function ashbyLocation(
+  value: unknown,
+  primaryAddress?: unknown,
+): string | null {
+  const fields = row(value);
+  const address = row(primaryAddress ?? fields.address);
+  const postal = row(address.postalAddress ?? address);
+  return location(
+    {
+      ...fields,
+      location: text(value) ?? fields.location,
+      city: postal.addressLocality ?? fields.city,
+      region: postal.addressRegion ?? fields.region,
+    },
+    postal.addressCountry,
+  );
 }
 
 function workMode(value: unknown): DiscoveredJob["work_mode"] {
@@ -137,19 +163,10 @@ function fields(board: BoardSpec, job: Row): JobFields | null {
         title: job.title,
         url: job.jobUrl,
         apply: job.applyUrl,
-        location: job.location,
+        location: ashbyLocation(job.location, job.address),
         secondary: Array.isArray(job.secondaryLocations)
-          ? job.secondaryLocations.map((entry) => {
-              if (typeof entry === "string") return entry;
-              const fields = row(entry);
-              const address = row(row(fields.address).postalAddress);
-              return {
-                ...fields,
-                country_code: address.addressCountry ?? fields.country_code,
-              };
-            })
-          : job.secondaryLocations,
-        countryCode: row(row(job.address).postalAddress).addressCountry,
+          ? job.secondaryLocations.map((entry) => ashbyLocation(entry))
+          : null,
         mode: job.workplaceType ?? (job.isRemote === true ? "remote" : null),
         date: job.publishedAt,
         plain: job.descriptionPlain,
@@ -162,17 +179,24 @@ function fields(board: BoardSpec, job: Row): JobFields | null {
         title: job.title,
         url: job.absolute_url,
         location: job.location,
+        secondary: job.offices,
         date: job.first_published,
         html: [greenhouseHtml(job.content)],
       };
-    case "lever":
+    case "lever": {
+      const categories = row(job.categories);
       return {
         id: job.id,
         title: job.text,
         url: job.hostedUrl,
         apply: job.applyUrl,
-        location: row(job.categories).location,
-        secondary: row(job.categories).allLocations,
+        location: categories.location,
+        secondary: Array.isArray(categories.allLocations)
+          ? categories.allLocations.filter(
+              (place) => text(place) !== text(categories.location),
+            )
+          : null,
+        countryCode: job.country,
         mode: job.workplaceType,
         date: job.createdAt,
         plain:
@@ -187,6 +211,7 @@ function fields(board: BoardSpec, job: Row): JobFields | null {
           job.additional,
         ],
       };
+    }
     case "recruitee":
       return {
         id: job.id,
@@ -195,7 +220,7 @@ function fields(board: BoardSpec, job: Row): JobFields | null {
         apply: job.careers_apply_url,
         location: job.location,
         secondary: job.locations,
-        countryCode: job.country_code,
+        countryCode: job.country_code ?? job.country,
         mode:
           job.hybrid === true
             ? "hybrid"

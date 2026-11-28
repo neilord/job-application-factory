@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { fetchBoard } from "../src/discovery/adapters.js";
 import { robotsPolicy } from "../src/discovery/robots.js";
+import { locationCountries } from "../src/geography/index.js";
 import { type Ats, boardSchema } from "../src/registry/schema.js";
 import { parseProposals } from "../src/scout/index.js";
 
@@ -23,7 +24,8 @@ describe("ATS adapters", () => {
       "ashby",
       "ashby-id",
       "hybrid",
-      "Tokyo; Osaka",
+      "Tokyo, Japan; Osaka, Japan; Example City, Australia",
+      ["JP", "AU"],
       "Maintain the catalog.",
       "jobs.ashbyhq.com/example/ashby-id",
     ],
@@ -31,7 +33,8 @@ describe("ATS adapters", () => {
       "greenhouse",
       "152",
       null,
-      "Tokyo",
+      "Tokyo, Japan; Example City, Canada",
+      ["JP", "CA"],
       "Maintain the catalog & its index.",
       "example.com/jobs?gh_jid=152",
     ],
@@ -39,7 +42,8 @@ describe("ATS adapters", () => {
       "lever",
       "lever-id",
       "remote",
-      "Tokyo; Osaka",
+      "Tokyo, Japan; Osaka; Example City, Spain",
+      ["JP", "ES"],
       "Index maintenance",
       "jobs.lever.co/example/lever-id",
     ],
@@ -47,7 +51,8 @@ describe("ATS adapters", () => {
       "recruitee",
       "305",
       "remote",
-      "Tokyo; Osaka, Japan",
+      "Tokyo, Japan; Example City, Portugal",
+      ["JP", "PT"],
       "Index maintenance",
       "example.recruitee.com/o/catalog-engineer",
     ],
@@ -55,13 +60,14 @@ describe("ATS adapters", () => {
       "workable",
       "CATALOG22",
       "onsite",
-      "Tokyo",
+      "Tokyo, Japan; Example City, New Zealand",
+      ["JP", "NZ"],
       "Maintain the catalog.",
       "apply.workable.com/example/j/CATALOG22/",
     ],
   ] as const)(
     "normalizes %s postings",
-    async (ats, id, mode, location, description, url) => {
+    async (ats, id, mode, location, countries, description, url) => {
       const { jobs, source } = await fetchBoard(spec(ats), {
         json: async () => fixture(ats),
       });
@@ -79,6 +85,7 @@ describe("ATS adapters", () => {
         posted_at: "2026-01-02T00:00:00.000Z",
       });
       expect(jobs[0]?.description).toContain(description);
+      expect(locationCountries(jobs[0]?.location ?? "")).toEqual(countries);
     },
   );
 
@@ -117,6 +124,7 @@ describe("ATS adapters", () => {
         jobs: [
           {
             ...payload.jobs[0],
+            locations: [],
             location: { location_str: "Example City, CA", country_code: "CA" },
           },
         ],
@@ -132,6 +140,7 @@ describe("ATS adapters", () => {
         jobs: [
           {
             ...payload.jobs[0],
+            locations: [],
             location: { location_str: "CA", country_code: "US" },
           },
         ],

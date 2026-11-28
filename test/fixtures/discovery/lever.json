@@ -2,7 +2,11 @@
   {
     "id": "lever-id",
     "text": "Catalog Engineer",
-    "categories": { "location": "Tokyo", "allLocations": ["Tokyo", "Osaka"] },
+    "categories": {
+      "location": "Tokyo",
+      "allLocations": ["Tokyo", "Osaka", "Example City, Spain"]
+    },
+    "country": "JP",
     "hostedUrl": "https://jobs.lever.co/example/lever-id",
     "applyUrl": "https://jobs.lever.co/example/lever-id/apply",
     "workplaceType": "remote",

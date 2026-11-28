@@ -626,6 +626,11 @@ jobs start in `new`. Changes to a screened posting's title, location, work
 mode, publication date, or description reset an unclaimed job to `new`.
 Reopening a screened posting also resets it to `new`. Snapshots store
 description text and are appended when that text changes.
+Discovery normalizes explicit country fields into the location label for each
+place and keeps multiple locations separated with semicolons. It uses Ashby
+postal addresses, Greenhouse posting and office locations, Lever location
+categories and the primary country, and the Workable and Recruitee location
+objects. Labels without country data remain available for geography matching.
 An empty or missing description yields no new snapshot. Open postings are
 tracked per board. Discovery sets `closed_at` only when a complete refresh
 omits a previously seen posting and no other tracked board still lists it.

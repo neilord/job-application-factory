@@ -3,7 +3,18 @@
     {
       "title": "Catalog Engineer",
       "location": "Tokyo",
-      "secondaryLocations": [{ "location": "Osaka" }],
+      "address": { "postalAddress": { "addressCountry": "JP" } },
+      "secondaryLocations": [
+        { "location": "Osaka", "address": { "addressCountry": "Japan" } },
+        {
+          "address": {
+            "postalAddress": {
+              "addressLocality": "Example City",
+              "addressCountry": "AU"
+            }
+          }
+        }
+      ],
       "isListed": true,
       "workplaceType": "Hybrid",
       "publishedAt": "2026-01-02T01:00:00+01:00",
