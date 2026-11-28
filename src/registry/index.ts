@@ -38,7 +38,7 @@ async function providerCompanyName(
 }
 
 // Iberian forms that ATS accounts often append, e.g. "Unipessoal Lda".
-const iberianSuffixes = /(?:\s(?:unipessoal|lda|sl|slu))+$/u;
+const iberianSuffixes = new Set(["unipessoal", "lda", "sl", "slu"]);
 
 /**
  * Compares employer names while ignoring case, diacritics, punctuation,
@@ -49,9 +49,16 @@ export function employerKey(name: string): string {
     name
       .normalize("NFKD")
       .replace(/\p{M}+/gu, "")
-      .replace(/&/gu, " and "),
+      .replace(/&/gu, " and ")
+      // Collapse dotted "S.L." / "S.L.U." before punctuation splits them apart.
+      .replace(/\bs\.l(\.u)?\b\.?/giu, (_, u) => (u ? "slu" : "sl")),
   );
-  return key.replace(iberianSuffixes, "") || key;
+  // A token loop rather than a repeated-group regex: provider-supplied names
+  // must not be able to trigger quadratic backtracking.
+  const words = key.split(" ");
+  while (words.length > 1 && iberianSuffixes.has(words[words.length - 1] ?? ""))
+    words.pop();
+  return words.join(" ");
 }
 
 export async function verifyAndRegisterBoard(
