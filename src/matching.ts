@@ -19,15 +19,16 @@ const TITLE_SEGMENT = /\s+[-\u2013\u2014]\s+|[/|,()]/u;
 
 // Words a spaced match may insert between a term's own words, because they
 // qualify the role without changing it: seniority and level, programming
-// languages, runtimes and frontend frameworks, "software", and major cloud
-// platforms. Anything else inserted,
-// such as "Category" in "Product Category Manager", "Safety" in "Software
-// Safety Engineer" or "Payable" in "Account Payable Executive", fails the
-// match. The user's own ranking_terms.stack and ranking_terms.domain terms
-// are allowed too (see titleQualifiers). "R" is left out because "R&D" splits
-// into "r" and "d", and "Head" because "Head of" is a different role. Entries
-// go through words(), so "Objective-C" is two words and ".NET", "Node.js",
-// "C++" and "C#" keep their symbols.
+// languages, runtimes and frontend frameworks, and major cloud platforms.
+// Anything else inserted, such as "Category" in "Product Category Manager",
+// "Safety" in "Software Safety Engineer" or "Payable" in "Account Payable
+// Executive", fails the match. "Software" and "Development" are allowed only
+// after a software discipline (see SOFTWARE_DISCIPLINES). The user's own
+// ranking_terms.stack and ranking_terms.domain terms are allowed too, unless
+// they name a different function (see FUNCTION_WORDS). "R" is left out
+// because "R&D" splits into "r" and "d", and "Head" because "Head of" is a
+// different role. Entries go through words(), so "Objective-C" is two words
+// and ".NET", "Node.js", "C++" and "C#" keep their symbols.
 export const TITLE_QUALIFIERS: readonly string[] = [
   // Seniority and level
   "senior",
@@ -82,8 +83,6 @@ export const TITLE_QUALIFIERS: readonly string[] = [
   "react",
   "vue",
   "angular",
-  // "Backend Software Engineer" is a backend engineer.
-  "software",
   // Cloud platforms
   "cloud",
   "aws",
@@ -93,12 +92,64 @@ export const TITLE_QUALIFIERS: readonly string[] = [
   "k8s",
 ];
 
-// "Development" qualifies only an engineer or developer: "Software
-// Development Engineer" is a software engineer, but "Product Development
-// Manager" is not a product manager.
+// "Software" qualifies a term word that names a software discipline:
+// "Backend Software Engineer" is a backend engineer and "Platform Software
+// Engineer" a platform engineer, but "Systems Software Engineer", "Network
+// Software Engineer" and "Security Software Engineer" are software engineers,
+// not systems, network or security engineers. The word before the insertion
+// point decides, so "Senior Backend Software Developer" matches "Senior
+// Backend Developer".
+const SOFTWARE_DISCIPLINES: ReadonlySet<string> = new Set([
+  "software",
+  "backend",
+  "frontend",
+  "full",
+  "fullstack",
+  "web",
+  "mobile",
+  "ios",
+  "android",
+  "ml",
+  "ai",
+  "data",
+  "platform",
+]);
+
+// "Development" qualifies the same disciplines, minus "data" and "platform",
+// and only before "engineer" or "developer": "Software Development Engineer"
+// is a software engineer, but "Product Development Engineer" (often a
+// mechanical role), "Platform Development Engineer" (often hardware) and
+// "Sales Development Engineer" are not product, platform or sales engineers.
+const DEVELOPMENT_DISCIPLINES: ReadonlySet<string> = new Set(
+  [...SOFTWARE_DISCIPLINES].filter(
+    (word) => word !== "data" && word !== "platform",
+  ),
+);
 const DEVELOPMENT_ROLES: ReadonlySet<string> = new Set([
   "engineer",
   "developer",
+]);
+
+// Words that name a different function. A user's ranking term containing one
+// is not allowed as an inserted word, so domain ["marketing"] does not make
+// "Product Marketing Manager" a product manager, nor domain ["security"]
+// "Software Security Engineer" a software engineer. Testing words
+// (TEST_ROLE_WORDS) are refused the same way.
+const FUNCTION_WORDS: ReadonlySet<string> = new Set([
+  "marketing",
+  "sales",
+  "operations",
+  "ops",
+  "support",
+  "analytics",
+  "security",
+  "data",
+  "design",
+  "finance",
+  "legal",
+  "hr",
+  "program",
+  "project",
 ]);
 
 // Testing words make a title a test or QA role wherever they appear, even
@@ -136,11 +187,12 @@ const BUILT_IN_QUALIFIERS = normalizeQualifiers(TITLE_QUALIFIERS);
 // one title segment, with at most `maxInserted` words inserted between them in
 // total. Every inserted word must belong to an allowed qualifier: one of
 // TITLE_QUALIFIERS or `qualifiers` (each word of a multi-word qualifier
-// counts), or "development" when the phrase's next word is "engineer" or
-// "developer". Words
-// before or after the matched words are not checked, except that the title
-// may not contain a testing word (TEST_ROLE_WORDS) outside the phrase's own
-// words. "Senior Backend Python Developer" contains "Senior Backend
+// counts; a qualifier containing a FUNCTION_WORDS or TEST_ROLE_WORDS word is
+// ignored), "software" after a SOFTWARE_DISCIPLINES word, or "development"
+// after a DEVELOPMENT_DISCIPLINES word and before "engineer" or "developer".
+// Words before or after the matched words are not checked, except that the
+// title may not contain a testing word (TEST_ROLE_WORDS) outside the phrase's
+// own words. "Senior Backend Python Developer" contains "Senior Backend
 // Developer", but "Senior Data Engineer" does not contain "Senior Backend
 // Engineer", "Backend Lead / Data Engineer" does not contain "Backend
 // Engineer", "Product Category Manager" does not contain "Product Manager",
@@ -162,12 +214,34 @@ export function hasSpacedPhrase(
     )
   )
     return false;
-  const allowed = qualifiers.length
-    ? normalizeQualifiers([...TITLE_QUALIFIERS, ...qualifiers])
+  const userQualifiers = normalizeQualifiers(qualifiers).filter(
+    (qualifier) =>
+      !qualifier.some(
+        (word) =>
+          FUNCTION_WORDS.has(word) ||
+          TEST_ROLE_WORDS.has(word.replace(/\./g, "")),
+      ),
+  );
+  const allowed = userQualifiers.length
+    ? [...BUILT_IN_QUALIFIERS, ...userQualifiers].sort(
+        (a, b) => b.length - a.length,
+      )
     : BUILT_IN_QUALIFIERS;
-  // Length of the allowed qualifier starting at segment[at], or 0.
-  const qualifierAt = (segment: string[], at: number, nextWord = "") => {
-    if (segment[at] === "development" && DEVELOPMENT_ROLES.has(nextWord))
+  // Length of the allowed qualifier starting at segment[at], or 0. The term's
+  // previous and next words decide whether "software" and "development" count.
+  const qualifierAt = (
+    segment: string[],
+    at: number,
+    previousWord: string,
+    nextWord: string,
+  ) => {
+    if (segment[at] === "software" && SOFTWARE_DISCIPLINES.has(previousWord))
+      return 1;
+    if (
+      segment[at] === "development" &&
+      DEVELOPMENT_DISCIPLINES.has(previousWord) &&
+      DEVELOPMENT_ROLES.has(nextWord)
+    )
       return 1;
     return (
       allowed.find((qualifier) =>
@@ -188,7 +262,12 @@ export function hasSpacedPhrase(
           at++;
           continue;
         }
-        const length = qualifierAt(segment, at, target[next]);
+        const length = qualifierAt(
+          segment,
+          at,
+          target[next - 1] ?? "",
+          target[next] ?? "",
+        );
         if (!length || inserted + length > maxInserted) return false;
         inserted += length;
         at += length;

@@ -1002,6 +1002,23 @@ describe("role-family title matching", () => {
       ["Product Payments Manager", product],
       ["Senior Data Platform Engineer", data],
       ["Backend API Engineer", backendOnly],
+      // "Software" and "Development" only qualify a software discipline.
+      ["Systems Software Engineer", family("systems", "Systems Engineer")],
+      ["Network Software Engineer", family("network", "Network Engineer")],
+      ["Security Software Engineer", family("security", "Security Engineer")],
+      [
+        "Solutions Software Engineer",
+        family("solutions", "Solutions Engineer"),
+      ],
+      ["Hardware Software Engineer", family("hardware", "Hardware Engineer")],
+      ["Sales Software Engineer", family("sales", "Sales Engineer")],
+      ["Product Development Engineer", family("product", "Product Engineer")],
+      [
+        "Senior Product Development Engineer",
+        family("product", "Product Engineer"),
+      ],
+      ["Platform Development Engineer", platform],
+      ["Sales Development Engineer", family("sales", "Sales Engineer")],
       // Often the same role, but not on the allowlist: add such titles as
       // synonyms, or the word as a ranking term.
       ["Backend Services Engineer", backendOnly],
@@ -1028,6 +1045,13 @@ describe("role-family title matching", () => {
       ["Senior Backend Software Engineer, Payments", backendOnly],
       ["Frontend React Engineer", family("frontend", "Frontend Engineer")],
       ["Platform Senior Engineer", platform],
+      ["Platform Software Engineer", platform],
+      ["Data Software Engineer", data],
+      ["Backend Software Development Engineer", backendOnly],
+      [
+        "Senior Backend Software Developer",
+        family("backend", "Senior Backend Developer"),
+      ],
       ["Data Mid-Level Engineer", data],
     ])("still matches %s", (title, target) => {
       expect(roleFamily(title, [target])?.name).toBe(target.name);
@@ -1052,6 +1076,26 @@ describe("role-family title matching", () => {
         roleFamily("Software Test Engineer", [software], ["test"]),
       ).toBeUndefined();
     });
+
+    it.each([
+      ["Product Marketing Manager", product, "marketing"],
+      ["Product Analytics Manager", product, "analytics"],
+      ["Product Operations Manager", product, "operations"],
+      ["Product Data Manager", product, "data"],
+      ["Product Program Manager", product, "Program Management"],
+      [
+        "Customer Success Operations Manager",
+        family("csm", "Customer Success Manager"),
+        "operations",
+      ],
+      ["Software Security Engineer", software, "security"],
+      ["Account Sales Executive", account, "sales"],
+    ])(
+      "does not let the user's term name a different function in %s",
+      (title, target, term) => {
+        expect(roleFamily(title, [target], [term])).toBeUndefined();
+      },
+    );
 
     it("leaves exact and contiguous matches alone", () => {
       expect(roleFamily("Data Engineer", [data])?.name).toBe("data");

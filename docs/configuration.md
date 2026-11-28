@@ -154,11 +154,23 @@ inserted-words match must lie within one part of the title, where `/`, `|`,
 Every inserted word must be an allowed qualifier: a seniority or level word
 ("Senior", "Sr", "Junior", "Lead", "Principal", "Staff", "Chief", "Mid-Level",
 "II"), a programming language, runtime or frontend framework ("Python", "Go",
-"Java", "Node.js", "C++", ".NET", "SQL", "React"), "Software", a cloud
-platform ("Cloud", "AWS", "GCP", "Azure", "Kubernetes"), "Development" when
-the term's next word is "Engineer" or "Developer", or one of your own `ranking_terms.stack` and
+"Java", "Node.js", "C++", ".NET", "SQL", "React"), a cloud platform
+("Cloud", "AWS", "GCP", "Azure", "Kubernetes"), "Software" after a software
+discipline ("Backend", "Frontend", "Full Stack", "Web", "Mobile", "iOS",
+"Android", "ML", "AI", "Data", "Platform", "Software"), "Development" after
+one of those disciplines other than "Data" and "Platform" and before
+"Engineer" or "Developer", or one of your own `ranking_terms.stack` and
 `ranking_terms.domain` terms, compared without regard to case. A multi-word
-term counts each of its words toward the two. The full built-in list is
+term counts each of its words toward the two. Your ranking terms widen title
+matching, so a term that names a different function would let that role in:
+a term containing "Marketing", "Sales", "Operations", "Ops", "Support",
+"Analytics", "Security", "Data", "Design", "Finance", "Legal", "HR",
+"Program", "Project" or a testing word is therefore never used as an inserted
+word. Other domain words can still change the role, so keep domain terms to
+the subject matter you want ("Payments", "Healthcare"), and list a title
+such as "Product Growth Manager" as a synonym instead. "Systems Software
+Engineer" does not match "Systems Engineer", and "Product Development
+Engineer" does not match "Product Engineer". The full built-in list is
 `TITLE_QUALIFIERS` in `src/matching.ts`. Words before or after the matched
 words are not checked, except that a testing word ("QA", "QC", "Quality",
 "Assurance", "Test", "Testing", "Tester", "SDET", "Verification",

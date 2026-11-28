@@ -235,7 +235,11 @@ Ask, grouped:
    better fit (`ranking_terms.stack`, `ranking_terms.domain`) with matching
    `ranking_weights`. These terms also widen title matching: with domain
    `payments`, "Senior Backend Payments Engineer" matches the role family
-   title "Senior Backend Engineer".
+   title "Senior Backend Engineer". So keep domain terms to subject matter,
+   not functions: a domain word such as "growth" or "risk" would also let
+   "Product Growth Manager" or "Data Risk Analyst" through. Terms containing
+   function words such as "marketing", "sales", "operations", "analytics",
+   "security" or "data" are never used to widen titles.
 6. **Application language.** When targeting non-English markets, ask if
    free-text answers should use the posting language by default or always
    use the profile's primary language. Set `writing.answer_language` to
