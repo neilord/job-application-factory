@@ -43,6 +43,9 @@
     data-options="Exampleland|Fictionland|Nowhereland|Placeholderia|Sampleton|Testovia|Mockistan|Demoland|Specimenia|Notaria|Imaginaria|Pretendia"></div>
   <div class="field" data-select="location" data-label="Location (City)" data-async
     data-options="Springfield, Exampleland|Springfield Heights, Fictionland|Shelbyville, Exampleland|Ogdenville, Exampleland"></div>
+  <!-- Greenhouse's phone country picker shows only the dialing code. -->
+  <div class="field" data-select="phone-country" data-label="Country" data-display="code"
+    data-options="Exampleland +31|Fictionland +32|Sampleton +33"></div>
   <div class="field">
     <label for="resume">Resume/CV</label>
     <input id="resume" name="resume" type="file">
@@ -153,7 +156,8 @@
       if (chosen && !input.value) {
         const value = document.createElement("div");
         value.className = "select__single-value";
-        value.textContent = chosen;
+        value.textContent =
+          field.dataset.display === "code" ? chosen.split(" ").at(-1) : chosen;
         placeholder.after(value);
       }
       // React-select hides the focused text box while it shows a value.

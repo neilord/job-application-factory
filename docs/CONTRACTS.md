@@ -842,6 +842,18 @@ seeded or unsupported boards it skipped in `skipped`, and disabled boards in
 `disabled`. Register a supported seed board by using the same ATS, slug, and
 company with `boards add`.
 
+Each refresh rewrites the stored `url` and `apply_url` of every listed
+posting, including claimed ones. For Greenhouse, `url` is the feed's
+`absolute_url` (often the employer's careers page) and `apply_url` is always
+Greenhouse's hosted form,
+`https://job-boards.greenhouse.io/embed/job_app?for=<slug>&token=<id>`
+(`job-boards.eu.greenhouse.io` when `absolute_url` is on an
+`*.eu.greenhouse.io` host). Employer careers pages load the form in a
+cross-origin frame that `form` commands cannot reach, and the
+`job-boards.greenhouse.io/<slug>/jobs/<id>` page redirects there for boards
+with a custom careers site, while the embed form renders the whole form
+without a redirect on every board.
+
 `boards disable <ats> <slug>` stops using a registered board without deleting
 it, for example an off-target employer added by scout. The board's `status`
 becomes `disabled` (shown by `boards list`; the column has existed since
@@ -1201,8 +1213,13 @@ draws Yes/No questions this way). Each entry has `kind` (`combobox`,
 `label`, `selector` (string or null), `value` (option label, or an array of
 labels for a checkbox group), `required`, `disabled`, and `options` (visible
 option labels). A combobox also has `editable` and `expanded`. Its `value` is
-the input text or displayed text, and its `options` are the `role=option`
-items currently shown.
+the input text or displayed text; when the text box is empty, it is the text
+of a react-select style single-value element (class containing
+`single-value` or `singleValue`) in the combobox's own field, never its
+placeholder. Its `options` are the `role=option` items currently shown, so
+they stay empty for lists that mount only when opened. A combobox text box
+made transparent while it shows a chosen value is still listed when its
+wrapper is visible.
 
 `form fill` and `form check` accept value edits `{selector, value}` and choice
 edits `{selector | label, choose, search?}` in one array, applied in order.
@@ -1213,15 +1230,28 @@ whitespace-normalized exact text, then case-insensitive equality, then a
 unique case-insensitive substring. An ambiguous or missing match fails
 without choosing. Each selector or label may appear once. Choice edits use
 CDP pointer and text input (`Input.dispatchMouseEvent`, `Input.insertText`)
-and enable focus emulation for the tab. A combobox waits up to 5 seconds for
+and enable focus emulation for the tab. A combobox that is not expanded is
+first opened with a pointer click on it (a hit anywhere in its own field
+counts), because react-select style lists mount only after a press on the
+control and ignore typing while closed; scrolling into view is instant. An
+editable combobox gets its search text typed (after clearing it) right after
+opening when the edit has `search`, or when the open list shows no options
+or no match for 1 second; one that cannot be clicked is typed into directly.
+A combobox waits up to 5 seconds for
 options. It stops after 2 seconds if a list with no match stops changing and is
-not `aria-busy`. It clicks the match once two polls agree. It passes only when,
+not `aria-busy`. When a typed search lists nothing, the error's
+`details.options` are the options the open list showed before the search. It
+clicks the match once two polls agree. It passes only when,
 after leaving the field, the value equals the clicked option label (ignoring
 case and spacing) and the list is closed (3 seconds). Verification (`form
 fill`, `form check`, and `form submit --fields`) requires a combobox's
 committed value to equal `choose` ignoring case and spacing. A substring is
-not a match, so pass the full option label. A combobox that already shows a
-matching value and is not focused is left unchanged. Radio and checkbox
+not a match, so pass the full option label. The one exception is a phone
+country picker whose committed value is only a dialing code such as `+32`:
+it matches an option label ending in that code, such as `Belgium +32`.
+A combobox that already shows a
+matching value is left unchanged unless it is focused with text typed into it.
+Radio and checkbox
 options are clicked, or their visible label when the input is hidden, until
 the checked set matches. A button group option is clicked once unless it is
 already selected. When any button of the group has `aria-pressed`,
@@ -1252,7 +1282,9 @@ succeeding. Choice edits never click a control that would submit its form (a
 
 `form attach --selector <css> --file <path>` associates the attachment with an
 active unmarked attempt whose posting or application URL matches the tab URL,
-ignoring the fragment. Use `--attempt <id>` if more than one active attempt
+ignoring the fragment. Any other URL is refused, including another page of
+the same site, so fill a Greenhouse job on its `apply_url` (the hosted form).
+Use `--attempt <id>` if more than one active attempt
 matches. Chrome stages a private workspace copy with the original filename in
 a detached input. It assigns the copy only while the reviewed document, input,
 and form still match.

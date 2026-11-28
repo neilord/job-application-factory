@@ -47,6 +47,9 @@ building.
    follow an Apply link or button, use
    `jaf browser click --tab <id> --url <current-url> --text 'Apply'` or pass
    `--selector <css>` in place of `--text`. Read the new page after navigating.
+   For a Greenhouse job, `apply_url` is Greenhouse's hosted application form:
+   fill it there, not on the employer careers page in `url`, whose embedded
+   form `jaf form` cannot reach or attach to.
    Review the [ATS notes](references/ats.md) and follow
    [email and verification](references/email.md) for email-only postings,
    codes, or verification links. Email access requires `email.enabled: true`.

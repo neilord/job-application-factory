@@ -598,10 +598,15 @@ export function choiceKit(
 
   // A committed combobox value must equal the wanted label, ignoring case and
   // spacing. A substring is not enough: "Amsterdam, New York" is not
-  // "Amsterdam".
+  // "Amsterdam". The one exception is a phone country picker (Greenhouse's
+  // "Country" next to the phone field), which lists "Belgium +32" but shows
+  // only the dialing code "+32" once chosen.
   function same(current: string, label: string): boolean {
+    const wanted = clean(label).toLowerCase();
     return (
-      current !== "" && current.toLowerCase() === clean(label).toLowerCase()
+      current !== "" &&
+      (current.toLowerCase() === wanted ||
+        (/^\+\d{1,4}$/.test(current) && wanted.endsWith(` ${current}`)))
     );
   }
 

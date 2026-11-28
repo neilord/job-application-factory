@@ -789,6 +789,7 @@ try {
       ],
       ["combobox", "Country of residence", "#country", "", []],
       ["combobox", "Location (City)", "#location", "", []],
+      ["combobox", "Country", "#phone-country", "", []],
     ],
     JSON.stringify(rsInspect.choices),
   );
@@ -828,6 +829,8 @@ try {
     { label: "Country of residence", choose: "Specimenia" },
     // Options load only after typing.
     { label: "Location (City)", choose: "Springfield, Exampleland" },
+    // Shows "+32" once chosen.
+    { selector: "#phone-country", choose: "Fictionland +32" },
   ];
   const rsEdits = await editsFile("react-select", [
     { selector: "#first_name", value: "Sam Example" },
@@ -847,6 +850,7 @@ try {
     "No",
     "Specimenia",
     "Springfield, Exampleland",
+    "+32",
   ];
   assert.deepEqual(
     rsFilled.fields.slice(1).map(({ value }) => value),
@@ -860,8 +864,8 @@ try {
     document.querySelectorAll('[role=listbox]').length,
   ]`;
   assert.deepEqual(await inPage(rsTab, rsState), [
-    rsValues,
-    ["", "", "", "", ""],
+    [...rsValues.slice(0, -1), "Fictionland +32"],
+    ["", "", "", "", "", ""],
     0,
   ]);
   assert.deepEqual(
