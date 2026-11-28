@@ -1567,8 +1567,13 @@ export class Store {
   }
 
   /** Toggle the rehearsal marker. Turning it off re-queues rehearsal drafts. */
-  setRehearsal(on: boolean): { rehearsal: boolean; requeued_jobs: number[] } {
+  setRehearsal(
+    on: boolean,
+    /** Runs inside the write transaction, serialized with supervisor registration. */
+    guard?: () => void,
+  ): { rehearsal: boolean; requeued_jobs: number[] } {
     return transaction(this.db, () => {
+      guard?.();
       if (on) {
         closeSync(openSync(this.workspace.rehearsal, "a", 0o600));
         return { rehearsal: true, requeued_jobs: [] };

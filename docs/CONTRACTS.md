@@ -291,7 +291,10 @@ class Store {
     needs_user: number[];
   };
   setStopped(stopped: boolean): void;
-  setRehearsal(on: boolean): { rehearsal: boolean; requeued_jobs: number[] };
+  setRehearsal(
+    on: boolean,
+    guard?: () => void,
+  ): { rehearsal: boolean; requeued_jobs: number[] };
   rehearsalStatus(): { rehearsal: boolean; active_rehearsal_attempts: number };
   assertSubmitAllowed(attemptId: number): void;
   timing(

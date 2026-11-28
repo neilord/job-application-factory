@@ -25,6 +25,10 @@ export const command: CommandDefinition = {
         ? `Next: ${result.next.command ?? result.next.detail}`
         : "Setup complete.",
     );
+    if (result.rehearsal)
+      lines.push(
+        "Rehearsal is on: jaf refuses every submit. Run jaf rehearse off only when the user asks.",
+      );
     return { ...result, [humanOutput]: lines.join("\n") };
   },
 };

@@ -1939,6 +1939,11 @@ describe("compiled jaf CLI", () => {
       requeued_jobs: [],
     });
     expect(run(["setup", "status"])).toMatchObject({ rehearsal: true });
+    const human = spawnSync(process.execPath, [cli, "setup", "status"], {
+      env: temp.env,
+      encoding: "utf8",
+    });
+    expect(human.stdout).toContain("Rehearsal is on");
     expect(run(["workers", "status"])).toMatchObject({
       running: false,
       stopped: false,

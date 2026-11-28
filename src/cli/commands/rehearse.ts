@@ -10,16 +10,18 @@ export const command: CommandDefinition = {
     switch (action) {
       case "on":
         return withStore((store) => store.setRehearsal(true));
-      case "off": {
-        // Workers approved for a rehearsal must not start submitting for real.
-        const supervisor = supervisorStatus(workspace);
-        if (supervisor.running || "unverified_pid" in supervisor)
-          throw new JafError(
-            "CONFLICT",
-            "Workers are running. Stop them with jaf workers stop before turning rehearsal off.",
-          );
-        return withStore((store) => store.setRehearsal(false));
-      }
+      case "off":
+        return withStore((store) =>
+          store.setRehearsal(false, () => {
+            // Workers approved for a rehearsal must not start submitting for real.
+            const supervisor = supervisorStatus(workspace);
+            if (supervisor.running || "unverified_pid" in supervisor)
+              throw new JafError(
+                "CONFLICT",
+                "Workers are running. Stop them with jaf workers stop before turning rehearsal off.",
+              );
+          }),
+        );
       case "status":
         return withStore((store) => store.rehearsalStatus());
       default:
