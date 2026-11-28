@@ -223,7 +223,8 @@ Required CV variants come from the role families and language mappings, plus
 language-specific CVs in `cv` and maps approved variants in `preferences`.
 If preferences cannot load,
 setup checks all variants. The CV step stays `todo`, without a command, while
-`cv.yaml` keeps the template summary or any entry titled like a template entry.
+a generated variant would render the template summary or an entry titled like a
+template entry. Variants that are all supplied PDFs skip this check.
 It then reports source errors and the cause of
 each unusable required variant. It suggests `jaf cv build` when that command can resolve the
 failures. The queue step reports the live claimable count and suggests
