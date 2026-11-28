@@ -801,8 +801,12 @@ code or `null`) and `language_confidence` (a heuristic score from 0 to 1)
 on the latest snapshot. Both fields start as `null` on a new or migrated
 snapshot. No posting is re-fetched for language detection.
 
-All rule gates still run. English and low-confidence descriptions use the
-rule result. For confidently non-English descriptions with no rule failure,
+All rule gates still run. Rule gates skip clauses under preferred
+qualification or benefit headings, such as "What we offer" or "The perks of
+being a …", unless the clause itself says it is required. The next
+recognized heading ends the section. An offer of language classes, lessons
+or courses is not a language requirement. English and low-confidence
+descriptions use the rule result. For confidently non-English descriptions with no rule failure,
 `screening.non_english: queue` adds the flag `screening/unscreened_language`
 and allows ranking, and `park` blocks with `screening/unsupported_language`.
 In the default `agent` mode, a structured review checks language proficiency,
