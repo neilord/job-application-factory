@@ -8,6 +8,7 @@ import {
   countryName,
   locationCountries,
   roleFamily,
+  singularWord,
   titleQualifiers,
 } from "../src/matching.js";
 import { screenJob } from "../src/prescreen/index.js";
@@ -1280,6 +1281,100 @@ describe("role-family title matching", () => {
     expect(
       roleFamily("Senior Backend Python Developer", [backend, python])?.name,
     ).toBe("python");
+  });
+
+  describe("singular and plural titles", () => {
+    const family = (name: string, ...titles: string[]) => ({
+      name,
+      titles,
+      synonyms: [],
+      cv_variant: "default",
+    });
+    const solutions = family(
+      "solutions",
+      "Solutions Engineer",
+      "Solutions Architect",
+    );
+    const implementation = family(
+      "implementation",
+      "Implementation Specialist",
+    );
+
+    it.each([
+      ["Solution Engineer", solutions],
+      ["Senior Solution Architect", solutions],
+      ["Solution Architect - Berlin", solutions],
+      ["Solutions Engineer", family("singular", "Solution Engineer")],
+      ["Implementation Specialists", implementation],
+      ["Senior Implementation Specialists (EMEA)", implementation],
+      ["Lead Solution Engineer", solutions],
+      ["Senior Solution Engineer II", solutions],
+    ])("matches %s", (title, target) => {
+      expect(roleFamily(title, [target])?.name).toBe(target.name);
+    });
+
+    it.each([
+      ["Sales Engineer", solutions],
+      ["Sale Engineer", family("sales", "Sales Engineer")],
+      ["Solutions Software Engineer", solutions],
+      ["Solution Software Engineer", solutions],
+      ["Solution Sales Engineer", solutions],
+      ["Solution QA Engineer", solutions],
+      ["Solution Senior Engineer in Test", solutions],
+      ["Systems Software Engineer", family("systems", "Systems Engineer")],
+      ["Systems Software Engineer", family("system", "System Engineer")],
+      ["System Engineer", family("systems", "Systems Engineer")],
+      ["Systems Engineer", family("system", "System Engineer")],
+      ["Operation Manager", family("operations", "Operations Manager")],
+      ["Analytic Engineer", family("analytics", "Analytics Engineer")],
+      ["Busines Analyst", family("business", "Business Analyst")],
+      ["Product Development Engineers", family("product", "Product Engineer")],
+    ])("does not match %s", (title, target) => {
+      expect(roleFamily(title, [target])).toBeUndefined();
+    });
+
+    it("does not let a function word through in its singular form", () => {
+      expect(
+        roleFamily("Solution Sales Engineer", [solutions], ["sales"]),
+      ).toBeUndefined();
+      expect(
+        roleFamily("Solution Operations Engineer", [solutions], ["operations"]),
+      ).toBeUndefined();
+      expect(
+        roleFamily("Solution Payments Engineer", [solutions], ["Payments"])
+          ?.name,
+      ).toBe("solutions");
+    });
+
+    it("keeps the family an unfolded match chose", () => {
+      const singular = family("singular", "Solution Engineer");
+      const plural = family("plural", "Solutions Engineer");
+      expect(roleFamily("Solutions Engineer", [singular, plural])?.name).toBe(
+        "plural",
+      );
+      expect(roleFamily("Solution Engineer", [plural, singular])?.name).toBe(
+        "singular",
+      );
+    });
+
+    it("folds only conservative plurals", () => {
+      expect(singularWord("solutions")).toBe("solution");
+      expect(singularWord("specialists")).toBe("specialist");
+      for (const word of [
+        "sales",
+        "systems",
+        "operations",
+        "analytics",
+        "business",
+        "status",
+        "analysis",
+        "devops",
+        "kubernetes",
+        "ios",
+        "aws",
+      ])
+        expect(singularWord(word)).toBe(word);
+    });
   });
 
   it("screens spaced matches in and still applies title exclusions", () => {

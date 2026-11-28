@@ -16,7 +16,7 @@ output. Use the same `JAF_HOME` for every command if the user chose a custom
 workspace.
 
 Inspect workspace data through jaf commands such as `jaf queue --json`,
-`jaf screen --json`, `jaf stats --json`, `jaf export … --json`, and
+`jaf screen --summary --json`, `jaf stats --json`, `jaf export … --json`, and
 `jaf setup status --json`. Never read the workspace database or import CLI
 internals directly. The internal schema changes. Tell the user if the CLI
 cannot provide information you need.
@@ -213,7 +213,15 @@ Ask, grouped:
    only when they are in `ranking_terms.stack`, so list every language the
    user would work in there: with stack `[TypeScript, Go]`, "Senior Backend
    Golang Engineer" matches "Senior Backend Engineer" but "Senior Backend
-   Python Engineer" does not. Use the
+   Python Engineer" does not. Draft the common variants of each target
+   too, because one word swapped is a different title: "AI Engineer" and
+   "GenAI Engineer" alongside "Applied AI Engineer"; "Solutions Engineer",
+   "Solutions Architect", "Solutions Consultant" and "Implementation
+   Specialist" for solutions roles; "Forward Deployed Engineer",
+   "Forward Deployed Software Engineer" and "Deployment Strategist" for
+   forward deployed roles. Singular and plural are matched automatically
+   ("Solution Engineer" matches "Solutions Engineer"), so list one form.
+   Use the
    variant names from the [cv](#cv)
    step for `role_families[].cv_variant`. If they allow unmatched roles, make
    sure the CV step has a usable `default`.
@@ -242,7 +250,10 @@ Ask, grouped:
    accept (`max_years_required`). Add terms for the target languages under
    `screening.seniority_terms` when the built-in terms need supplementation.
 4. **Exclusions.** Titles, companies, and specialties to avoid. Favorite
-   employers to rank higher.
+   employers to rank higher. A title exclusion matches anywhere in a
+   title, so "Manager" also excludes a role family title such as
+   "Technical Account Manager"; `jaf doctor` warns about such overlaps
+   in its `exclusions` check. Resolve each warning with the user.
 5. **Ranking terms.** Skills, tools, or domain terms that make a posting a
    better fit (`ranking_terms.stack`, `ranking_terms.domain`) with matching
    `ranking_weights`. These terms also widen title matching: with domain
@@ -345,7 +356,13 @@ screening and ranking flow. See the [manual posting commands](../../docs/CONTRAC
 
 ## queue
 
-Run `jaf screen` and `jaf rank`, then walk the user through
+Run `jaf screen --summary --json`. Its `gate_summary` counts parked postings
+by failing gate, and `near_misses` lists the titles parked only because no
+role family matched, most frequent first. Show the user the near misses,
+propose the relevant ones as role family synonyms, and add only those they
+approve. Run `jaf screen --summary --json` again, and repeat until
+`near_misses` holds no relevant titles. Then run `jaf rank` and walk the
+user through
 `jaf queue --top 20 --json`. Each job includes the title, company, location,
 posting URL, score, and score breakdown. If it shows roles they would
 decline, ask why and use `jaf jobs dismiss <job_id> --reason <text>`. This
@@ -358,7 +375,9 @@ job has been ranked or claimed. If a positive daily cap blocks ranked jobs,
 wait for it to reset.
 If the cap is zero and blocks ranked jobs, ask the user before changing it.
 If the queue is empty, run `jaf discover`, `jaf screen`, and `jaf rank`.
-Use `jaf screen --json` to see parked jobs and their evidence.
+Use `jaf screen --summary --json` for routine screening output. Use
+`jaf screen --json` only when you need each parked job's evidence; it lists
+every parked posting and can be very large.
 
 ## browser
 
@@ -478,7 +497,8 @@ want to resume. Run `jaf resume` only when they explicitly ask, then check
 
 ## Day-to-day operation
 
-- **Refresh.** Run `jaf discover`, `jaf screen`, `jaf rank`. Run `jaf scout`
+- **Refresh.** Run `jaf discover`, `jaf screen --summary --json`, `jaf rank`.
+  Offer new relevant `near_misses` titles as synonyms. Run `jaf scout`
   again when the user wants new employers.
 - **Report.** `jaf stats`, `jaf stats --by company`, and `jaf stats --by reason`
   for skip reasons.

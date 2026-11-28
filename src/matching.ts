@@ -215,20 +215,33 @@ function withAliases(qualifiers: readonly string[]): string[] {
 // Data Engineer" does not contain "Senior Backend Engineer", "Backend Lead /
 // Data Engineer" does not contain "Backend Engineer", "Product Category
 // Manager" does not contain "Product Manager", and "Software Development
-// Engineer in Test" does not contain "Software Engineer".
+// Engineer in Test" does not contain "Software Engineer". With `plurals`,
+// title and phrase words compare by singularWord, for roleFamily's fallback.
 export function hasSpacedPhrase(
   value: string,
   phrase: string,
   qualifiers: readonly string[] = [],
   maxInserted = 2,
+  plurals = false,
 ): boolean {
   const target = tokens(phrase);
   if (!target.length) return false;
+  // With `plurals`, a title word equals a term word when their singular forms
+  // match (see singularWord). Qualifier and guard lookups keep raw words.
+  const same = plurals
+    ? (a: string | undefined, b: string | undefined) =>
+        a !== undefined &&
+        b !== undefined &&
+        singularWord(a) === singularWord(b)
+    : (a: string | undefined, b: string | undefined) => a === b;
   const own = new Set(target);
+  const ownSingular = new Set(target.map(singularWord));
   if (
     tokens(value).some(
       (token) =>
-        !own.has(token) && TEST_ROLE_WORDS.has(token.replace(/\./g, "")),
+        !own.has(token) &&
+        !(plurals && ownSingular.has(singularWord(token))) &&
+        TEST_ROLE_WORDS.has(token.replace(/\./g, "")),
     )
   )
     return false;
@@ -270,12 +283,12 @@ export function hasSpacedPhrase(
   return value.split(TITLE_SEGMENT).some((part) => {
     const segment = tokens(part);
     return segment.some((token, start) => {
-      if (token !== target[0]) return false;
+      if (!same(token, target[0])) return false;
       let next = 1;
       let inserted = 0;
       let at = start + 1;
       while (next < target.length && at < segment.length) {
-        if (segment[at] === target[next]) {
+        if (same(segment[at], target[next])) {
           next++;
           at++;
           continue;
@@ -323,10 +336,95 @@ export function titleQualifiers(
   ];
 }
 
+// Words that end in "s" but are not plurals of a role word, or whose
+// singular would name something else: "Sales" is not "Sale", "Operations" and
+// "Systems" are kept apart from "Operation" and "System" on purpose, and
+// "Kubernetes" is a name. Words ending in "ss", "us", "is", "ics" or "ops"
+// ("Business", "Status", "Analysis", "Analytics", "DevOps") are kept too.
+const NOT_PLURAL: ReadonlySet<string> = new Set([
+  "sales",
+  "systems",
+  "operations",
+  "kubernetes",
+  "series",
+  "news",
+  "species",
+]);
+
+/**
+ * The singular form of one words() token for role-family comparison: a
+ * trailing "s" is dropped from words of five or more letters, except words
+ * in NOT_PLURAL and words ending in "ss", "us", "is", "ics" or "ops".
+ * "Solutions" -> "solution", "Specialists" -> "specialist".
+ */
+export function singularWord(word: string): string {
+  if (
+    word.length < 5 ||
+    !word.endsWith("s") ||
+    NOT_PLURAL.has(word) ||
+    /(?:ss|us|is|ics|ops)$/u.test(word)
+  )
+    return word;
+  return word.slice(0, -1);
+}
+
+function singularWords(value: string): string {
+  return tokens(value).map(singularWord).join(" ");
+}
+
+function familyTerms(family: RoleFamily): string[] {
+  return [...family.titles, ...family.synonyms];
+}
+
+/**
+ * The first family whose title or synonym matches `title`: an exact
+ * normalized match, then a whole phrase, then a spaced match (see
+ * hasSpacedPhrase). When none matches, the same three passes run again with
+ * simple English plurals folded on both sides (see singularWord), so
+ * "Solution Engineer" matches "Solutions Engineer" and every title that
+ * matched before keeps its family.
+ */
 export function roleFamily(
   title: string,
   families: readonly RoleFamily[],
   qualifiers: readonly string[] = [],
+): RoleFamily | undefined {
+  return (
+    exactRoleFamily(title, families, qualifiers) ??
+    pluralRoleFamily(title, families, qualifiers)
+  );
+}
+
+function pluralRoleFamily(
+  title: string,
+  families: readonly RoleFamily[],
+  qualifiers: readonly string[],
+): RoleFamily | undefined {
+  const singular = singularWords(title);
+  if (!singular) return undefined;
+  const padded = ` ${singular} `;
+  return (
+    families.find((family) =>
+      familyTerms(family).some((term) => singularWords(term) === singular),
+    ) ??
+    families.find((family) =>
+      familyTerms(family).some((term) => {
+        const target = singularWords(term);
+        return target !== "" && padded.includes(` ${target} `);
+      }),
+    ) ??
+    families.find((family) =>
+      familyTerms(family).some((term) =>
+        hasSpacedPhrase(title, term, qualifiers, 2, true),
+      ),
+    )
+  );
+}
+
+function exactRoleFamily(
+  title: string,
+  families: readonly RoleFamily[],
+  qualifiers: readonly string[],
 ): RoleFamily | undefined {
   const normalized = normalizeIdentity(title);
   return (
@@ -346,4 +444,26 @@ export function roleFamily(
       ),
     )
   );
+}
+
+/**
+ * Warnings for title exclusions that would also exclude a role family's own
+ * title or synonym, using the exclusion gate's whole-phrase match.
+ */
+export function titleExclusionConflicts(
+  preferences: Pick<PreferencesConfig, "role_families" | "exclusions">,
+): string[] {
+  const warnings: string[] = [];
+  for (const exclusion of preferences.exclusions.titles)
+    for (const family of preferences.role_families)
+      for (const [kind, terms] of [
+        ["title", family.titles],
+        ["synonym", family.synonyms],
+      ] as const)
+        for (const term of terms)
+          if (hasPhrase(term, exclusion))
+            warnings.push(
+              `exclusions.titles "${exclusion}" also excludes role family ${kind} "${term}".`,
+            );
+  return warnings;
 }

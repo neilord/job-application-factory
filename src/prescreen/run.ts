@@ -4,6 +4,7 @@ import type { Job, ScreenDecision, ScreenFinding } from "../store/types.js";
 import { agentScreenInput, candidateFacts, screenBatch } from "./agent.js";
 import { screenJob } from "./index.js";
 import { confidentLanguage, detectLanguage } from "./language.js";
+import { summarizeParked } from "./summary.js";
 
 function withFindings(rules: ScreenFinding[], extra: ScreenFinding[]) {
   return extra.length
@@ -41,9 +42,11 @@ export async function screenPostings(
     rules: ScreenFinding[];
     input: ReturnType<typeof agentScreenInput>;
   }[] = [];
+  const titles = new Map<number, string>();
   const results = new Map(
     store
       .screenJobs((job, snapshot) => {
+        titles.set(job.id, job.title);
         const rules = screenJob(job, snapshot?.description ?? "", config);
         const parked = rules.some(({ result }) => result === "fail");
         // Language detection is the costliest step and matters only for a
@@ -188,6 +191,9 @@ export async function screenPostings(
   }
   return {
     screened,
+    parked_count: parked.length,
+    flagged_count: flagged.length,
+    ...summarizeParked(parked, titles),
     parked,
     flagged,
     unscreened,

@@ -214,6 +214,19 @@ Engineer" whatever your stack, because the matched words are contiguous. Add
 such languages to `exclusions.titles` (for example `Ruby`) when you never
 want them, or dismiss them in queue review. Title exclusions still apply to
 every match.
+When no family matches, matching runs again with simple English plurals
+folded on both the title and the family side: a trailing "s" is dropped from
+words of five or more letters, so "Solution Engineer" matches "Solutions
+Engineer" and "Implementation Specialists" matches "Implementation
+Specialist". "Sales", "Systems", "Operations" and "Kubernetes", and words
+ending in "ss", "us", "is", "ics" or "ops" ("Business", "Analysis",
+"Analytics", "DevOps"), are left unchanged, so "System Engineer" still does
+not match "Systems Engineer". A title that matched without folding keeps its
+family. Inserted-word rules and ranking terms are compared without folding.
+A title exclusion is a whole phrase found anywhere in the title, so
+`exclusions.titles: [Manager]` also parks "Technical Account Manager". `jaf
+doctor` reports each such overlap with a role family title or synonym as an
+`exclusions` warning; it does not fail.
 Unknown ranking weights are configuration errors.
 `freshness` falls to zero over 30 UTC days. See the
 [scoring contract](CONTRACTS.md#m3-prescreen-and-rank). A cap of zero blocks
