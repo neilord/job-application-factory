@@ -24,6 +24,7 @@ function example(name: string): Record<string, unknown> {
 const authorized = { authorized: true, requires_sponsorship: false };
 const profile = profileSchema.parse({
   ...example("profile"),
+  location: { city: "Lisbon", country: "PT" },
   work_authorization: { PT: authorized, ES: authorized, DE: authorized },
 });
 // A Lisbon resident: onsite or hybrid near home, remote within Iberia.
@@ -188,9 +189,22 @@ describe("work mode inferred from the description", () => {
 
   it("uses an inferred remote mode when the feed gives none", () => {
     const remote = "We are a 100% remote company.";
-    expect(geographyFails("Spain", plain)).toBe(true);
-    expect(geographyFails("Spain", remote)).toBe(false);
-    expect(geographyFails("Germany", remote)).toBe(true);
+    const relocating = {
+      profile: {
+        ...profile,
+        availability: { ...profile.availability, willing_to_relocate: true },
+      },
+    };
+    const fails = (location: string, description: string) =>
+      screen(location, description, null, relocating).some(
+        ({ gate }) => gate === "geography",
+      );
+    expect(fails("Spain", plain)).toBe(true);
+    expect(fails("Spain", remote)).toBe(false);
+    expect(fails("Germany", remote)).toBe(true);
+    // Without relocation, a remote role in Spain hires Spanish residents.
+    expect(geographyFails("Spain", remote)).toBe(true);
+    expect(geographyFails("Portugal; Spain", remote)).toBe(false);
     expect(
       rankJob({ ...baseJob, location: "Spain" }, remote, preferences, now)
         .score,

@@ -288,6 +288,32 @@ at least one posting country must occur in the effective list after expanding
 names and aliases. For example, `remote_geographies: [ES, anywhere]` matches a
 remote role listed in Madrid, Spain, and a worldwide role.
 
+A scoped remote role hires people who live inside its scope. When
+`availability.willing_to_relocate` is false, a scoped remote segment also
+requires the candidate's home country (`profile.location.country`) to be one
+of the segment's countries. A Lisbon resident with
+`remote_geographies: [EU]` therefore matches `Remote - Europe`,
+`Remote, EMEA`, and `Remote, Portugal; Remote, Spain`, but not
+`Remote, Poland` or `Germany (Remote)`, even though Poland and Germany are on
+the remote list. Authorization for such a segment is checked for the home
+country only, since the candidate works from there. Unrestricted remote
+segments and candidates willing to relocate keep the plain list check. Ranking
+applies the same rule when `profile.yaml` is valid, and reads geography
+without it otherwise. In `rank` mode a non-matching posting loses its
+geography points but is not parked for it; screening falls back to
+authorization for all the posting's countries.
+
+Screening also parks a remote role whose title names its place, such as
+`Software Engineer | Germany | Remote`, and descriptions that list where
+eligible candidates live, such as "we are looking for candidates in the UK,
+Ireland or Spain", "we would be interested in applications from Germany and
+Sweden", "this role is open to residents of Canada", or "candidates must
+reside in the EU". Countries, regions, and cities in the list are resolved
+like locations. The `residency` gate fails when the home country is not in
+the list. A candidate willing to relocate passes unless the clause says
+"currently". Phrases that name no place, such as "applications from
+everyone" or "customers in 40 countries", do not restrict residence.
+
 Onsite and hybrid segments use `geographies`. An empty `geographies` list
 imposes no onsite or hybrid geography requirement. A city preference such as
 `Lisbon` can match the city itself for onsite and hybrid work and resolves to

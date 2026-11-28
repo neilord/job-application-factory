@@ -1,5 +1,6 @@
 import type { PreferencesConfig } from "../config/index.js";
 import { JafError } from "../errors.js";
+import type { Candidate } from "../geography/index.js";
 import {
   effectiveWorkMode,
   hasPhrase,
@@ -18,6 +19,7 @@ export function rankJob(
   description: string,
   preferences: PreferencesConfig,
   now: Date,
+  candidate?: Candidate,
 ) {
   const family = roleFamily(
     job.title,
@@ -36,6 +38,7 @@ export function rankJob(
           work_mode: effectiveWorkMode(job, description),
         },
         preferences,
+        candidate,
       ).matches,
     ),
     work_mode: Number(
