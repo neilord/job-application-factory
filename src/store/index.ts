@@ -437,6 +437,58 @@ export class Store {
     });
   }
 
+  /**
+   * Registers pre-verified boards in one transaction. A board already
+   * registered under the same ATS and slug is left untouched; one registered
+   * to a different employer is reported as a conflict.
+   */
+  importBoards(boards: RegistryBoard[]) {
+    for (const board of boards) boardFromRow(board);
+    return transaction(this.db, () => {
+      const now = new Date().toISOString();
+      const find = this.db.prepare(
+        "SELECT company FROM boards WHERE ats = ? AND slug = ?",
+      );
+      const insert = this.db.prepare(`
+        INSERT INTO boards (ats, slug, company, url, added_by)
+        VALUES (?, ?, ?, ?, ?) RETURNING id
+      `);
+      let added = 0;
+      let existing = 0;
+      const conflicts: { ats: string; slug: string; company: string }[] = [];
+      for (const board of boards) {
+        const previous = find.get(board.ats, board.slug) as
+          | { company: string }
+          | undefined;
+        if (previous) {
+          if (
+            normalizeCompany(previous.company) !==
+            normalizeCompany(board.company)
+          )
+            conflicts.push({
+              ats: board.ats,
+              slug: board.slug,
+              company: previous.company,
+            });
+          else existing++;
+          continue;
+        }
+        const saved = insert.get(
+          board.ats,
+          board.slug,
+          board.company,
+          board.url,
+          board.added_by,
+        ) as { id: number };
+        this.event(now, board.added_by, "board.registered", saved.id, {
+          ats: board.ats,
+        });
+        added++;
+      }
+      return { added, existing, conflicts };
+    });
+  }
+
   refreshBoard(board: Board, jobs: DiscoveredJob[], source: string) {
     return transaction(this.db, () => {
       const current = this.getBoard(board.ats, board.slug);

@@ -28,7 +28,9 @@ preferences for this run. Codex workers use `--effort`.
 Each worker gets its name, workspace, dedicated Chrome DevTools endpoint, and
 the path to the application skill. The CLI reserves company and daily cap
 slots in SQLite. Refresh the queue with `jaf discover`, `jaf screen`, and
-`jaf rank` as needed.
+`jaf rank` as needed. Discovery over a large board list, such as the shipped
+registry, takes several minutes, and a few failed boards do not fail the
+run.
 
 `jaf workers stop` starts a drain. It can report `stopping: true` while the
 drain continues. Use `jaf stop` to also block new claims and submit markers

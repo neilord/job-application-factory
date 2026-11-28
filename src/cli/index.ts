@@ -129,6 +129,10 @@ async function main(raw: string[]): Promise<void> {
           store.close();
         }
       },
+      progress(event) {
+        // Stdout carries only the final result; progress goes to stderr.
+        process.stderr.write(`${JSON.stringify({ progress: event })}\n`);
+      },
     };
     const result = await command.run(parsed.args, context);
     const human = result[humanOutput];

@@ -495,6 +495,17 @@ size of 5 MiB. Build returns the path and SHA-256 for each PDF and removes
 superseded generated PDFs that no recorded attempt used. Run `jaf cv list`
 to see usable supplied PDFs and current generated builds.
 
+## Board registry (`data/registry/boards.json`)
+
+The registry ships with the CLI and is not part of the workspace. It is read
+only by `jaf boards import registry`, which registers its boards in the
+workspace database; after that, the boards behave like any other registered
+board. The [registry README](../data/registry/README.md) documents the fields,
+source, license, and rebuild steps, and
+[`src/registry/shipped.ts`](../src/registry/shipped.ts) holds its schema.
+The `--countries` and `--remote` import filters use each board's
+`countries` and `remote` fields, which describe its postings at build time.
+
 ## Installing the CLI from source
 
 From a local checkout, run `npm install -g /path/to/checkout`. The

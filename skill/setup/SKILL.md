@@ -280,6 +280,20 @@ Run `jaf doctor` after editing `profile.yaml`, `answers.yaml`, and
 
 ## boards
 
+Start with the shipped registry. Ask the user whether to import it: it is
+free, takes a second, and needs no agent usage, but it is a broad public list
+of about 1,100 employers, mostly technology companies, so many of their
+postings will not fit every user. Screening and ranking filter them later.
+With consent, run `jaf boards import registry --json`. To keep discovery
+focused, pass `--countries <ISO,...>` (boards with postings in those
+countries) and `--remote` (boards with remote postings) that match the
+user's places; a board matching either is imported. Report `added`,
+`existing`, and any `conflicts`. Importing again is safe and adds only
+missing boards.
+
+Then run scout to add employers specific to the user's field and region,
+which the registry rarely covers outside technology.
+
 Run `jaf scout --count <n>`. The agent researches employers that match this
 user's roles, places, and preferences. The CLI registers each board it can
 verify and lists failed registrations with their reasons. `--count` is the
@@ -312,7 +326,12 @@ Workable.
 
 Run `jaf discover` to fetch postings from registered boards. Use
 `jaf discover --limit <n>` to cap the number of boards fetched. A single
-board can return hundreds of postings.
+board can return hundreds of postings. Discovery fetches several boards at
+once; after a registry import it takes several minutes and prints progress
+lines on stderr. Some boards fail on any large run (a removed board, a rate
+limit). Discovery still succeeds when at least one board refreshes; read
+`totals` and `failure_summary`, and tell the user only about patterns, not
+every failed board.
 
 For employer sites and boards jaf cannot discover, add only postings that
 match the user's preferences. Use `jaf jobs add --json <file>` or pass

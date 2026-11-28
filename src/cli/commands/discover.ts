@@ -1,14 +1,19 @@
-import { fetchBoard } from "../../discovery/adapters.js";
+import { feedUrl, fetchBoard } from "../../discovery/adapters.js";
 import { PublicHttp } from "../../discovery/http.js";
+import { feedConcurrency } from "../../discovery/limiter.js";
 import { JafError } from "../../errors.js";
-import { requireSuccessfulBoards, runBoards } from "../../registry/index.js";
+import { runBoards } from "../../registry/index.js";
 import {
   atsSchema,
   boardFromRow,
   registeredSpec,
 } from "../../registry/schema.js";
+import { summarizeFailures } from "../../scout/index.js";
 import { validate } from "../../validation.js";
 import { type CommandDefinition, parseOptions } from "../command.js";
+
+/** Minimum gap between progress lines on stderr. */
+const progressIntervalMs = 5000;
 
 export const command: CommandDefinition = {
   summary: "Refresh public ATS feeds into the SQLite job store.",
@@ -47,15 +52,68 @@ export const command: CommandDefinition = {
       const registered = slug
         ? boards
         : boards.filter((board) => registeredSpec(board));
+      const selected = registered.slice(0, limit);
+      const started = Date.now();
+      let fetched = 0;
+      let lastProgress = started;
       const summary = await runBoards(
-        registered.slice(0, limit),
+        selected,
         async (board) => {
           const { jobs, source } = await fetchBoard(boardFromRow(board), http);
-          return store.refreshBoard(board, jobs, source);
+          const result = store.refreshBoard(board, jobs, source);
+          fetched += result.fetched;
+          return result;
+        },
+        {
+          limits: feedConcurrency,
+          host: (board) => {
+            const spec = registeredSpec(board);
+            return spec ? feedUrl(spec).host : board.url;
+          },
+          onProgress({ done, total, failed }) {
+            const now = Date.now();
+            if (done < total && now - lastProgress < progressIntervalMs) return;
+            lastProgress = now;
+            context.progress?.({
+              command: "discover",
+              done,
+              total,
+              failed,
+              fetched,
+              elapsed_ms: now - started,
+            });
+          },
         },
       );
-      const result = { ...summary, skipped: boards.length - registered.length };
-      requireSuccessfulBoards(result);
+      const { results, failures } = summary;
+      const result = {
+        results,
+        failures,
+        failure_summary: summarizeFailures(
+          failures.map(({ ats, slug, message }) => ({
+            board: { ats, slug },
+            reason: message,
+          })),
+        ),
+        skipped: boards.length - registered.length,
+        totals: {
+          boards: selected.length,
+          succeeded: results.length,
+          failed: failures.length,
+          fetched,
+          added: results.reduce((sum, { added }) => sum + added, 0),
+          closed: results.reduce((sum, { closed }) => sum + closed, 0),
+        },
+        elapsed_ms: Date.now() - started,
+      };
+      // One unreachable board must not hide the rest of a large refresh:
+      // discovery fails only when no attempted board could be refreshed.
+      if (failures.length && !results.length)
+        throw new JafError(
+          "DISCOVERY",
+          `${failures.length} job board(s) failed.`,
+          result,
+        );
       return result;
     });
   },

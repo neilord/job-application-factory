@@ -1,14 +1,16 @@
 import { decodeHTML } from "entities";
 import { fetchBoard } from "../discovery/adapters.js";
 import type { PublicHttp } from "../discovery/http.js";
+import { type ConcurrencyLimits, createLimiter } from "../discovery/limiter.js";
 import { JafError } from "../errors.js";
 import { normalizeCompany } from "../store/identity.js";
 import type { Store } from "../store/index.js";
 import { type BoardSpec, boardUrl } from "./schema.js";
 
-async function providerCompanyName(
+/** The employer name from the provider's board metadata or hosted page. */
+export async function providerCompanyName(
   spec: BoardSpec,
-  http: PublicHttp,
+  http: Pick<PublicHttp, "json" | "html">,
 ): Promise<string | null> {
   if (spec.ats === "greenhouse") {
     const metadata = await http.json(
@@ -107,25 +109,86 @@ export function registerBoards(
   );
 }
 
+export interface BoardFailure {
+  ats: string;
+  slug: string;
+  code: string;
+  message: string;
+  details: unknown;
+}
+
+export interface BoardProgress {
+  done: number;
+  total: number;
+  failed: number;
+}
+
+export interface RunBoardsOptions<T> {
+  /** Runs boards concurrently under these limits; sequential when omitted. */
+  limits?: ConcurrencyLimits;
+  /** The host a board's requests go to, for the per-host limit. */
+  host?: (board: T) => string;
+  /** Called after each board settles. */
+  onProgress?: (progress: BoardProgress) => void;
+}
+
 export async function runBoards<
   T extends { ats: string; slug: string },
   R extends object,
->(boards: T[], run: (board: T) => Promise<R>) {
-  const results = [];
-  const failures = [];
-  for (const board of boards) {
-    try {
-      results.push({ ats: board.ats, slug: board.slug, ...(await run(board)) });
-    } catch (error) {
-      if (!(error instanceof JafError)) throw error;
-      failures.push({
-        ats: board.ats,
-        slug: board.slug,
-        code: error.code,
-        message: error.message,
-        details: error.details,
-      });
-    }
+>(
+  boards: T[],
+  run: (board: T) => Promise<R>,
+  options: RunBoardsOptions<T> = {},
+) {
+  const limiter = createLimiter(options.limits ?? { global: 1, perHost: 1 });
+  type Settled =
+    | ({ ats: string; slug: string } & R)
+    | { failure: BoardFailure }
+    | undefined;
+  const settled: Settled[] = new Array(boards.length);
+  let done = 0;
+  let failed = 0;
+  // An unexpected (non-JafError) failure is a bug rather than a board problem:
+  // start no further boards, let those in flight settle, then rethrow it.
+  let fatal: { error: unknown } | undefined;
+  await Promise.all(
+    boards.map((board, index) =>
+      limiter.run(options.host?.(board) ?? "", async () => {
+        if (fatal) return;
+        try {
+          settled[index] = {
+            ats: board.ats,
+            slug: board.slug,
+            ...(await run(board)),
+          };
+        } catch (error) {
+          if (!(error instanceof JafError)) {
+            fatal ??= { error };
+            return;
+          }
+          failed++;
+          settled[index] = {
+            failure: {
+              ats: board.ats,
+              slug: board.slug,
+              code: error.code,
+              message: error.message,
+              details: error.details,
+            },
+          };
+        }
+        done++;
+        options.onProgress?.({ done, total: boards.length, failed });
+      }),
+    ),
+  );
+  if (fatal) throw fatal.error;
+  const results: ({ ats: string; slug: string } & R)[] = [];
+  const failures: BoardFailure[] = [];
+  for (const entry of settled) {
+    if (!entry) continue;
+    if ("failure" in entry) failures.push(entry.failure);
+    else results.push(entry);
   }
   return { results, failures };
 }

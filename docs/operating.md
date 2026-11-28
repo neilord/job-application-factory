@@ -64,7 +64,13 @@ the shipped template. If you stopped the workspace, setup reports
    free-text answers and decide which translated CVs to use for each posting
    language. Run `jaf doctor` to check the files. See the
    [configuration reference](configuration.md).
-6. **Register relevant employers.** Run `jaf scout` to research employers
+6. **Register relevant employers.** For a broad start, run
+   `jaf boards import registry` to register the shipped list of verified
+   public boards (see [data/registry](../data/registry/README.md)). It needs
+   no network or agent usage. Add `--countries BE,NL` or `--remote` to import
+   only boards with postings in those countries or remote postings. The list
+   is mostly technology companies, so follow it with scout for employers in
+   your field and region. Run `jaf scout` to research employers
    matching your roles, geography, and preferences. The CLI registers each
    board it can verify and reports failures with reasons. It aims for 100 new
    boards by default, asking the agent in up to 3 rounds and skipping boards
@@ -76,7 +82,9 @@ the shipped template. If you stopped the workspace, setup reports
    is limited to Ashby, Greenhouse, Lever, Recruitee, and Workable.
 7. **Fetch, screen, and rank postings.** Run `jaf discover` to refresh the
    registered boards. `jaf discover --limit <n>` limits how many boards are
-   fetched. Use `jaf jobs add` for matching postings from employer sites or
+   fetched. Discovery fetches up to 12 boards at once, at most 4 per provider
+   host, and prints JSON progress lines on stderr. Individual board failures
+   are listed in the result without failing the run. Use `jaf jobs add` for matching postings from employer sites or
    job boards jaf cannot discover. Include the description. Run `jaf screen`
    to apply eligibility and preference gates, then `jaf rank` to score the
    screened jobs. See the [manual posting commands](CONTRACTS.md#manual-postings-and-queue-review).

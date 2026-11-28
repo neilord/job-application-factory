@@ -198,26 +198,26 @@ export class PublicHttp {
       throw new JafError("DISCOVERY", "Expected a credential-free HTTPS feed.");
 
     const interval = Math.max(this.intervalMs, crawlDelay);
-    const nextRequest = async () => {
-      const persisted = this.cacheDir
-        ? await readRetryAfter(this.cacheDir, url.origin)
-        : 0;
-      return Math.max(
-        persisted,
-        (this.lastRequest.get(url.origin) ?? 0) + interval,
-        this.retryAfter.get(url.origin) ?? 0,
-      );
-    };
     for (let attempt = 0; ; attempt++) {
-      let wait = (await nextRequest()) - Date.now();
-      while (wait > 0) {
+      for (;;) {
+        const persisted = this.cacheDir
+          ? await readRetryAfter(this.cacheDir, url.origin)
+          : 0;
+        // Check and claim the origin's slot without awaiting in between, so
+        // concurrent callers never start two requests inside one interval.
+        const wait =
+          Math.max(
+            persisted,
+            (this.lastRequest.get(url.origin) ?? 0) + interval,
+            this.retryAfter.get(url.origin) ?? 0,
+          ) - Date.now();
+        if (wait <= 0) break;
         if (wait > maxBackoff)
           throw new JafError(
             "DISCOVERY",
             "Provider requested a longer request interval. Try again later.",
           );
         await new Promise<void>((resolve) => setTimeout(resolve, wait));
-        wait = (await nextRequest()) - Date.now();
       }
       this.lastRequest.set(url.origin, Date.now());
       let response: Response;
