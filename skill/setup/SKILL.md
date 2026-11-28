@@ -125,6 +125,8 @@ Spain or an accountant in Brazil.
    every country where they are authorized; with a populated map, unlisted
    countries are treated as needing sponsorship.
 2. **Languages.** Each language and level, such as `native`, `fluent`, `B2`.
+   Ask which is their primary application language and record its lowercase
+   ISO 639-1 code in `primary_language` when confirmed.
 3. **Availability.** Notice period in days (`availability.notice_days`),
    earliest start date (`start_date`, a quoted `YYYY-MM-DD`, or `null`),
    willingness to relocate, and acceptable work modes (`remote`, `hybrid`,
@@ -183,8 +185,9 @@ they flag. If the build reports characters the font cannot render, use their
 own PDF for that text. Keep the variant names for the preferences step.
 Use `jaf cv list` to check which PDFs are current and usable.
 
-Setup checks the variants referenced by `preferences.yaml`. If the template
-references a variant the user will replace, confirm the intended mapping and
+Setup checks the role-family and language variants referenced by
+`preferences.yaml`. If the template references a variant the user will
+replace, confirm the intended mapping and
 update it in [preferences](#preferences), then run setup status again.
 See the [configuration reference](../../docs/configuration.md#canonical-cv-cvyaml-in-the-template).
 
@@ -217,6 +220,12 @@ Ask, grouped:
 5. **Ranking terms.** Skills, tools, or domain terms that make a posting a
    better fit (`ranking_terms.stack`, `ranking_terms.domain`) with matching
    `ranking_weights`.
+6. **Application language.** When targeting non-English markets, ask if
+   free-text answers should use the posting language by default or always
+   use the profile's primary language. Set `writing.answer_language` to
+   `posting` or `profile`. Ask which languages should use approved
+   translated PDFs and record the variants under `cv_language_variants`.
+   See [application language and CVs](../../docs/configuration.md#application-language-and-cvs).
 
 Explain `screening.non_english`. The default `agent` reviews confidently
 non-English postings that pass the local rules and uses the configured agent's
@@ -265,14 +274,25 @@ Run `jaf discover` to fetch postings from registered boards. Use
 `jaf discover --limit <n>` to cap the number of boards fetched. A single
 board can return hundreds of postings.
 
+For employer sites and boards jaf cannot discover, add only postings that
+match the user's preferences. Use `jaf jobs add --json <file>` or pass
+`--company`, `--title`, `--url`, and `--description-file` to `jaf jobs add`.
+Capture the posting text and include the application URL, location, and
+work mode when the posting gives them. Manual postings enter the same
+screening and ranking flow. See the [manual posting commands](../../docs/CONTRACTS.md#manual-postings-and-queue-review).
+
 ## queue
 
 Run `jaf screen` and `jaf rank`, then walk the user through
 `jaf queue --top 20 --json`. Each job includes the title, company, location,
 posting URL, score, and score breakdown. If it shows roles they would
-decline, ask why, confirm any preference changes, and rerun screening and
-ranking. Setup keeps the queue step done once a job has been ranked or
-claimed. If a positive daily cap blocks ranked jobs, wait for it to reset.
+decline, ask why and use `jaf jobs dismiss <job_id> --reason <text>` for
+individual jobs they want removed. Review dismissed jobs with
+`jaf queue --include-dismissed --json`, and use `jaf jobs restore <job_id>`
+followed by screening and ranking if they reconsider. Confirm any broader
+preference changes before saving them. Setup keeps the queue step done once a
+job has been ranked or claimed. If a positive daily cap blocks ranked jobs,
+wait for it to reset.
 If the cap is zero and blocks ranked jobs, ask the user before changing it.
 If the queue is empty, run `jaf discover`, `jaf screen`, and `jaf rank`.
 Use `jaf screen --json` to see parked jobs and their evidence.

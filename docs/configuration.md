@@ -14,13 +14,14 @@ Replace the fictional profile, answers, and CV with your own information.
 An `example.com` profile email blocks `jaf next --claim` and `jaf form submit`.
 Run `jaf doctor` after editing. It reports placeholder identities and YAML or
 validation errors with the affected file and field path. It also validates the
-canonical CV at `canonical_cv_source` and every role family's CV variant.
+canonical CV at `canonical_cv_source` and the variants referenced by role
+families and language mappings.
 
 Run `jaf setup status` for the next setup step. With `--json`, the report
 includes the step states and the next command when one is available. Setup
 requires a personalized profile, valid standing answers that differ from the
 shipped template, usable PDFs for the required variants, and a customized
-role family. It also checks board registration, discovery, queue history,
+role family. It also checks posting sources, posting and queue history,
 the dedicated browser profile, and a submit outcome. Email and workers
 are optional. See the [setup status contract](CONTRACTS.md#setup-status).
 
@@ -52,7 +53,8 @@ country codes such as `US`, and the work modes `remote`, `hybrid`, and `onsite`.
 | `availability.willing_to_relocate`                  | Boolean.                                                                                    |
 | `availability.work_modes`                           | List of work modes the candidate can accept.                                                |
 | `security_clearances`                               | List of current clearances. Defaults to `[]`.                                               |
-| `languages[].language`                              | Language name.                                                                              |
+| `primary_language`                                  | Optional lowercase ISO 639-1 answer language, such as `en` or `de`.                         |
+| `languages[].language`                              | Language name or code.                                                                      |
 | `languages[].level`                                 | Proficiency string, such as `fluent`.                                                       |
 | `education[].institution`                           | School or institution.                                                                      |
 | `education[].qualification`                         | Qualification or degree.                                                                    |
@@ -98,6 +100,8 @@ are `intern`, `junior`, `mid`, `senior`, `staff`, `principal`, `lead`, `manager`
 | `role_families[].titles`              | List of at least one preferred title.                                                                                                     |
 | `role_families[].synonyms`            | List of alternate title phrases.                                                                                                          |
 | `role_families[].cv_variant`          | Name of the CV variant to suggest for a match.                                                                                            |
+| `cv_language_variants.<language>`     | CV variant name for a lowercase ISO 639-1 posting language. Defaults to `{}`. A match overrides the role-family suggestion.               |
+| `writing.answer_language`             | `posting` (default) uses the detected posting language when available. `profile` uses the candidate's primary language.                   |
 | `exclusions.titles`                   | List of title phrases to exclude.                                                                                                         |
 | `exclusions.companies`                | List of employers to exclude.                                                                                                             |
 | `exclusions.specialties`              | List of specialty phrases to exclude.                                                                                                     |
@@ -145,6 +149,35 @@ Unknown ranking weights are configuration errors.
 `freshness` falls to zero over 30 UTC days. See the
 [scoring contract](CONTRACTS.md#m3-prescreen-and-rank). A cap of zero blocks
 claims under that cap. An omitted `workers` object gets all worker defaults.
+
+### Application language and CVs
+
+Ask which language to use for free-text answers when targeting non-English
+markets. Set `profile.primary_language` explicitly when possible. If omitted,
+jaf uses the first listed profile language when it recognizes the code,
+English name, or native name. With `writing.answer_language: posting`, that
+profile language is the fallback for postings whose language is unknown.
+
+If the candidate has approved language-specific CVs, map each posting
+language to its variant name in `preferences.yaml`.
+
+```yaml
+cv_language_variants:
+  de: german
+```
+
+Define `variants.german.file` in `cv.yaml` to use the candidate's translated
+PDF. For a generated variant, add translated section headings and entries in
+`cv.yaml` with unique IDs, then select those IDs in `variants.german.include`.
+Set a translated variant headline and keep any shared summary suitable for all
+selected variants, or omit the shared summary. The implicit generated default
+includes every entry. To keep two languages in separate PDFs, use named
+variants that select their own entries, or set `variants.default.file` to your
+approved general PDF.
+
+Run `jaf cv build --variant german` for the language variant and review the
+PDF. If the embedded fonts cannot render the translation, use a supplied PDF.
+Setup checks that every mapped variant is usable.
 
 ### Screening by authorization, geography, role, and seniority
 

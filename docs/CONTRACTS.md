@@ -83,6 +83,7 @@ interface ProfileConfig {
     willing_to_relocate: boolean;
     work_modes: WorkMode[];
   };
+  primary_language?: string;
   languages: { language: string; level: string }[];
   education: {
     institution: string;
@@ -127,11 +128,14 @@ interface PreferencesConfig {
     synonyms: string[];
     cv_variant: string;
   }[];
+  cv_language_variants: Record<string, string>;
+  writing: { answer_language: "posting" | "profile" };
   exclusions: { titles: string[]; companies: string[]; specialties: string[] };
   geographies: string[];
   geography_aliases: Record<string, string[]>;
   remote_geographies: string[] | null;
   geography_mode: "rank" | "require";
+  allow_unmatched_roles: boolean;
   work_modes: WorkMode[];
   seniority: { min: Seniority | null; max: Seniority | null };
   max_years_required: number | null;
@@ -175,6 +179,9 @@ default to null for each answer. The sensitive opt-in list is empty by default,
 with `"Decline to answer"` as the fallback. Each sensitive standing answer
 requires an opt-in for its category. Caps default to `{ per_company: 3, daily:
 null }`. Zero disables claims under the corresponding cap.
+`primary_language` and `cv_language_variants` keys use lowercase ISO 639-1
+codes. `writing.answer_language` defaults to `posting`, and
+`cv_language_variants` defaults to `{}`.
 
 ### Setup status
 
@@ -203,18 +210,18 @@ Interactive setup decisions are handled by the caller.
 | `answers`           | Standing answers are valid and differ from the parsed template.                       |
 | `cv`                | Every required variant is current and usable.                                         |
 | `preferences`       | Valid preferences reference defined CV variants and include a customized role family. |
-| `boards`            | At least one public ATS board is registered.                                          |
-| `postings`          | At least one posting has been discovered.                                             |
+| `boards`            | A public ATS board is registered or a posting was added manually.                     |
+| `postings`          | At least one posting has been discovered or added manually.                           |
 | `queue`             | At least one job has been ranked or claimed, or the first application is done.        |
 | `browser`           | The dedicated browser profile directory exists.                                       |
 | `first_application` | An attempt reached `SUBMITTED`, `SUBMIT_UNCERTAIN`, or `ALREADY`.                     |
 | `email`             | Email is enabled with a provider. Otherwise `optional`.                               |
 | `workers`           | A worker supervisor has run. Otherwise `optional`.                                    |
 
-Required CV variants come from the role families, plus `default` when
-unmatched roles are allowed. If preferences cannot load, setup checks all
-variants. The CV step reports source errors and the cause of each unusable
-required variant. It suggests `jaf cv build` when that command can resolve the
+Required CV variants come from the role families and language mappings, plus
+`default` when unmatched roles are allowed. If preferences cannot load,
+setup checks all variants. The CV step reports source errors and the cause of
+each unusable required variant. It suggests `jaf cv build` when that command can resolve the
 failures. The queue step reports the live claimable count and suggests
 discovery, screening, and ranking until the step is done. It reports the
 daily cap when the cap blocks otherwise claimable jobs. When the first
@@ -234,6 +241,16 @@ class Store {
   close(): void;
 
   addJob(input: AddJobInput): { job: Job; snapshot: JobSnapshot | null };
+  addManualJobs(postings: ManualJob[]): { jobs: ManualJobResult[] };
+  dismissJob(
+    jobId: number,
+    reason: string | null,
+  ): {
+    job_id: number;
+    status: string;
+    reason: string | null;
+  };
+  restoreJob(jobId: number): { job_id: number; status: string };
   getJob(jobId: number): Job | null;
   getSnapshot(snapshotId: number): JobSnapshot | null;
   getLatestSnapshot(jobId: number): JobSnapshot | null;
@@ -284,6 +301,20 @@ interface Claim {
   snapshot: JobSnapshot | null;
   attempt_id: number;
   claim_token: string;
+}
+interface ManualJob {
+  company: string;
+  title: string;
+  url: string;
+  description: string;
+  apply_url?: string | null;
+  location?: string | null;
+  work_mode?: WorkMode | null;
+  posted_at?: string | null;
+}
+interface ManualJobResult {
+  job_id: number;
+  duplicate: boolean;
 }
 interface AnswerInput {
   question: string;
@@ -336,7 +367,12 @@ interface StatsSummary {
   Snapshots are newest first by `fetched_at`, then by descending ID. A claim
   pins the chosen snapshot ID in its attempt and may return `null` for the
   snapshot if none exists. Missing single rows return `null`. Answer lists are
-  sorted by `ord` and may be empty.
+  sorted by `ord` and may be empty. Snapshot hashes are SHA-256 of UTF-8
+  descriptions.
+- The Store's low-level `addJob` takes a board, a job, and an optional
+  snapshot. It defaults status to `ready`, score to zero, and score breakdown
+  to an empty object. Missing first-seen and fetched times default to the
+  current time. A repeated `(ats, ats_job_id)` returns `CONFLICT`.
 - Claiming checks STOP and active ATS holds inside the write transaction. It
   reclaims stale claims before selecting ready, open jobs ordered by descending
   `score`, ascending `first_seen_at`, then ascending ID. Company caps count
@@ -408,7 +444,8 @@ interface StatsSummary {
   `job_id`. An `attempt.recorded` event includes `status` and `reason`.
   A timed-out marked verification includes `reason: "verification_timeout"`.
   The first successful rank records `queue.ranked` with a job ID as `ref`.
-  `job.added` payloads include `ats`.
+  `job.added` payloads include `ats`. `job.dismissed` records the reason
+  in `payload.reason` (null when omitted). `job.restored` records the restore.
 - Stats return observed counts by status and optional key. UTC day is the
   submission, release, or claim date, in that order. Reason grouping uses
   `null` for rows without a reason. Company grouping uses the normalized
@@ -416,53 +453,84 @@ interface StatsSummary {
   reads the grouped counts and workspace-wide summary under one snapshot.
   `needs_user_review` counts `NEEDS_USER`, `SUBMIT_UNCERTAIN`, and `MANUAL` outcomes.
 
-### Developer seeding
+### Manual postings and queue review
 
-`jaf jobs add --json <file>` accepts one job. This development command is
-available in the compiled CLI. Its JSON shape also defines the Store's
-`addJob` input.
+Use `jaf jobs add` for postings that match the candidate's preferences on
+employer sites and boards jaf cannot discover. Provide the posting text in a
+UTF-8 file or pipe it into the command.
+
+```sh
+jaf jobs add --company "Example Company" --title "Software Engineer" \
+  --url https://example.test/jobs/catalog --location "Boston, MA, US" \
+  --work-mode remote --description-file posting.txt
+```
+
+The single-posting flags also accept `--apply-url <url>`,
+`--description-stdin` in place of `--description-file`, and
+`--posted-at <date>`. `jaf jobs add --json <file>` reads one posting
+object or a nonempty array of posting objects. The fields corresponding
+to the flags use underscores, and the description is inline.
 
 ```json
 {
-  "board": {
-    "ats": "ashby",
-    "slug": "example-company",
-    "company": "Example Company",
-    "url": "https://example.com/jobs"
-  },
-  "job": {
-    "ats_job_id": "example-1",
-    "title": "Software Engineer",
-    "url": "https://example.com/jobs/1",
-    "score": 10
-  },
-  "snapshot": {
-    "source": "manual seed",
-    "description": "Build a library catalog."
-  }
+  "company": "Example Company",
+  "title": "Software Engineer",
+  "url": "https://example.test/jobs/catalog",
+  "description": "Build a library catalog.",
+  "work_mode": "remote",
+  "posted_at": "2026-01-03"
 }
 ```
 
-An existing board is reused by `(ats, slug)` when the normalized company
-matches. `board.added_by` defaults to `jobs add`. Jobs are unique by
-`(ats, ats_job_id)`. Another seed with that key returns `CONFLICT`.
-Optional job fields are `apply_url`, `location`, `work_mode`, `posted_at`,
-`first_seen_at`, `closed_at`, `score`, `score_breakdown`, and `status`.
-Score defaults to zero, score breakdown to an empty object, and status to
-`ready`. Seeds accept `new`, `screened`, `ready`, and `parked`. The snapshot
-is optional and accepts an optional `fetched_at`. Missing first-seen and
-fetched times default to the current time. Snapshot hashes are SHA-256 of UTF-8
-descriptions. `normalizeIdentity` applies NFKC, lowercasing, and whitespace
-normalization. Company normalization also treats punctuation as separators
-and removes recognized trailing legal suffixes such as Inc, Ltd, GmbH,
-B.V., SAS, and LLC. The fingerprint is the JSON-encoded pair
-`[company_norm, title_norm]`. Companies that normalize to the same key share
-the company cap and the upgrade merges their existing counts. Screening
-exclusions and ranking favorites use the same normalized company keys.
+`company`, `title`, `url`, and nonblank `description` are required.
+`apply_url`, `location`, `work_mode`, and `posted_at` are optional and may
+be null in JSON. URLs must be HTTP(S) and free of credentials. Dates accept
+`YYYY-MM-DD` or an ISO date and time with a time zone and are stored in UTC.
+The earlier nested `{ board, job, snapshot }` shape also works when it includes
+`snapshot.description`. It imports only the employer and posting fields.
+
+The batch is validated before writing. The result contains one entry per input
+in input order. A duplicate returns the existing ID and leaves the saved
+posting and snapshot intact.
+
+```json
+{
+  "ok": true,
+  "jobs": [
+    { "job_id": 42, "duplicate": false },
+    { "job_id": 17, "duplicate": true }
+  ]
+}
+```
+
+New postings start in `new` with a `source: "manual"` snapshot, on a
+synthetic `manual` board per normalized company. Manual boards are skipped
+by discovery and board validation. Add checks the existing fingerprint
+across ATSs and the posting URL for the same manual employer.
+`normalizeIdentity` applies NFKC, lowercasing, and whitespace normalization.
+Company normalization also treats punctuation as separators and removes
+recognized trailing legal suffixes such as Inc, Ltd, GmbH, B.V., SAS, and LLC.
+The fingerprint is the JSON-encoded pair `[company_norm, title_norm]`.
+Manual and discovered postings use the same cap, screening, ranking, and
+claim rules. Screening exclusions and ranking favorites use the same
+normalized company keys.
+
+Use `jaf jobs dismiss <job_id> [--reason <text>]` during queue review to
+exclude a screened or ranked job. It returns
+`{ "ok": true, "job_id": 42, "status": "dismissed", "reason": "Declined" }`.
+For a claimed job, the worker must skip the attempt. Claimed and done jobs
+return `CONFLICT`. The dismissal applies across rediscovery, including matching
+fingerprints on other ATS feeds. A feed can still update the posting snapshot.
+Setup queue progress stays complete once a job has been ranked or claimed.
+
+`jaf jobs restore <job_id>` returns
+`{ "ok": true, "job_id": 42, "status": "new" }`. Run `jaf screen` and
+`jaf rank` to make open, eligible jobs claimable again.
 
 ### Status and reason values
 
-- Job state is `new`, `screened`, `ready`, `claimed`, `done`, or `parked`.
+- Stored job state is `new`, `screened`, `ready`, `claimed`, `done`, or
+  `parked`. Queue review reports `dismissed` from the dismissal event.
 - Record accepts `SUBMITTED`, `SUBMIT_UNCERTAIN`, `ALREADY`,
   `AWAITING_CODE`, `DRAFTED`, `BLOCKED`, `MANUAL`, and `NEEDS_USER`.
   Use `skip` for the `SKIPPED` outcome. Attempt status is null before
@@ -534,15 +602,21 @@ records a hash of the file at record time. An unknown variant returns
 All commands accept `--json` and write a single compact JSON object to stdout.
 The default success output is indented JSON, with text for help, `doctor`, and
 `setup status`. For
-`jobs add --json <file>`, the flag takes the seed file and enables compact
+`jobs add --json <file>`, the flag takes the posting file and enables compact
 output. The global form `jaf --json jobs add --json <file>` is also supported.
 
 Success includes `"ok": true` plus the command's fields. `next --claim`
-accepts `--worker` or `JAF_WORKER`. `next` adds
-`suggested_cv_variant` from the same role-family matcher used by ranking.
-An exact normalized title or synonym wins before a whole-phrase match.
-Within either match type, configuration order breaks ties. On an empty queue, all five
-`next` result fields are null and exit code is zero. `record` reads a JSON
+accepts `--worker` or `JAF_WORKER`. A claim includes `job`, `snapshot`,
+`attempt_id`, `claim_token`, `language`, `answer_language`, and
+`suggested_cv_variant`. `language` copies the pinned snapshot's ISO 639-1
+code or null. `answer_language` uses that code in `posting` mode when
+available. It otherwise uses `profile.primary_language` or the recognized
+first entry in `profile.languages`. It is null when neither supplies a code.
+`suggested_cv_variant` uses the mapping for the posting language when
+configured. Otherwise the same role-family matcher used by ranking selects
+it. An exact normalized title or synonym wins before a whole-phrase match.
+Within either match type, configuration order breaks ties. An empty queue
+returns all seven fields as null and exits zero. `record` reads a JSON
 array of `AnswerInput` and returns the finalized `attempt`. Use `[]` when
 no questions were answered.
 
@@ -665,12 +739,13 @@ persisted. A failed refresh leaves that board's prior jobs and timestamp intact.
 jaf discover
 jaf screen [--no-agent] [--json]
 jaf rank
-jaf queue [--top <count>] [--json]
+jaf queue [--top <count>] [--include-dismissed] [--json]
 ```
 
-`screen` uses the latest description snapshot from discovery. It checks open
-and closed jobs with status `new` or `screened` and revisits jobs with
-previous screen results. Passing jobs become `screened` or keep their
+`screen` uses the latest description snapshot from discovery or manual intake.
+It checks open and closed jobs with status `new` or `screened` and revisits
+jobs with previous screen results. It skips dismissed jobs and matching
+fingerprints. Passing jobs become `screened` or keep their
 existing `ready` status. A blocked job becomes `parked`. A job awaiting
 agent review stays or returns to `new`. The `screens` table retains each
 changed result with source `rule` or `agent`. A later pass allows a parked
@@ -755,15 +830,17 @@ Each signal contributes its value times its weight. Omitted weights are
 zero. Stack and domain terms default to empty lists. Existing
 `profile.yaml` and `preferences.yaml` files can omit the new settings.
 Run `screen` followed by `rank` after editing gates or ranking
-preferences. Use `jaf jobs add` with a `ready` seed to supply a manually
-scored job.
+preferences or adding manual postings.
 
 `queue` previews up to 20 jobs by default. It uses the same eligibility
 checks as the next claim, including caps, duplicate guards, ATS holds, and
 STOP. It orders jobs by score descending, first-seen time
 ascending, then job ID. In JSON output, each job includes `title`,
 `company_norm`, `location`, `url`, `score`, and `score_breakdown`.
-Previewing creates no claims or cap reservations.
+Previewing creates no claims or cap reservations. With `--include-dismissed`,
+the response also includes a `dismissed` array with up to `--top` entries
+in the same order. Each entry has the usual job fields plus
+`status: "dismissed"` and `reason` (string or null).
 
 ## M4 dedicated browser and application forms
 

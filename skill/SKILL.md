@@ -16,7 +16,8 @@ building.
    `jaf browser close-tabs --worker "$JAF_WORKER"` before claiming. Run
    `jaf next --claim --worker "$JAF_WORKER" --json`. Stop if the queue is
    empty or the workspace is stopped. Save the `attempt_id`, `claim_token`,
-   job, description snapshot, and suggested CV variant. Pass
+   job, description snapshot, `language`, `answer_language`, and suggested
+   CV variant. Pass
    `--claim-token <token>` or set `JAF_CLAIM_TOKEN` for this claim whenever
    calling `mark-click`, `record`, `skip`, or `form submit`. Avoid sharing or
    recording the token.
@@ -40,9 +41,14 @@ building.
    visible native submit controls. Follow the [form guide](references/forms.md)
    to fill supported controls and attach a candidate-approved CV. Read the
    entire visible application again, including conditional fields, consent,
-   and disclosures. Use the [writing guide](references/writing.md) for open
-   questions. Save the actual questions and final accepted answers in a file
-   in the workspace, outside the repository.
+   and disclosures. Write free-text answers in `answer_language`. Translate
+   standing answers faithfully, preserving names, numbers, links, and every
+   factual claim. Claim proficiency only when supported by the profile.
+   If the candidate does not know that language and the form or posting
+   permits their primary language, use it. Follow the
+   [writing guide](references/writing.md) for open questions. Save the actual
+   questions and final accepted answers in a file in the workspace, outside
+   the repository.
 5. Confirm that the candidate authorized submission of this application.
    Use the appropriate selector from `submit_controls` with
    `jaf form submit <attempt> --claim-token <token> --tab <id> --url <current-url> --selector <submit-css>`.
@@ -94,7 +100,7 @@ The answers file contains an array of objects with `question`, `answer`, and
 Use an empty array for an attempt with no answers. Keep transient edit and
 answer files in the workspace and remove them after recording.
 
-If the candidate uses CV generation, build the suggested variant if it exists.
+Use the suggested CV variant when it exists and the candidate has approved it.
 For a null or unknown suggestion, match the role title against the role families
 in `preferences.yaml`. Prefer an exact normalized title or synonym, then a
 whole-phrase match. Use configuration order to break ties. If no configured

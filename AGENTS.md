@@ -65,6 +65,12 @@ gave when the operator started them.
 - **Change the user's configuration only with their consent.** This includes
   preferences, `workers.agent`, caps, exclusions, and geographies. Record
   assumptions as open questions so the user controls the scope of the search.
+- **Use `jaf jobs add` for matching postings from employers or boards jaf
+  cannot discover.** Include the posting text and run screening and ranking.
+  During queue review with the user, use `jaf jobs dismiss <job_id>` for
+  jobs they decline. During preferences setup for non-English markets, ask
+  which language to use for free-text answers and which language CVs the
+  candidate approves.
 - **Use only jaf's own browser and form commands (`jaf browser …`,
   `jaf form …`) with the dedicated Chrome.** Keep other browser tools,
   browser agents, and the user's personal browser out of the workflow to
