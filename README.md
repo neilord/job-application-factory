@@ -37,6 +37,15 @@ No browser plugin, Chrome extension, MCP server, or browser-use tool is
 needed. jaf drives its own Chrome over the DevTools protocol; the agent only
 needs a shell.
 
+## Where jobs come from
+
+jaf reads the public job feeds of Ashby, Greenhouse, Lever, Recruitee, and
+Workable boards. `jaf boards import registry` registers a shipped list of
+over a thousand verified public boards, mostly technology companies, built
+from the CC0 [ats-directory](https://github.com/moonie0201/ats-directory)
+dataset ([details](data/registry/README.md)). `jaf scout` then asks your
+agent to find employers in your own field and region.
+
 ## Safety defaults
 
 Email access is off. Workers run in `scoped` permission mode by default. Each

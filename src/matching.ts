@@ -1,16 +1,33 @@
 import type { PreferencesConfig } from "./config/index.js";
 import { normalizeIdentity } from "./store/types.js";
 
-function words(value: string): string {
-  return normalizeIdentity(value)
+// Screening asks hasPhrase about the same clause or description for dozens of
+// phrases in a row (every language name, every term), so remember recent
+// results instead of normalizing the same text again for each phrase.
+const recentWords = new Map<string, string>();
+const recentWordsLimit = 256;
+
+/** words(value) wrapped in single spaces, for whole-phrase searches. */
+function paddedWords(value: string): string {
+  const cached = recentWords.get(value);
+  if (cached !== undefined) return cached;
+  const result = ` ${normalizeIdentity(value)
     .replace(/\.(?=$|[^\p{L}\p{N}])/gu, "")
     .replace(/[^\p{L}\p{N}+#.]+/gu, " ")
-    .trim();
+    .trim()} `;
+  if (recentWords.size >= recentWordsLimit)
+    recentWords.delete(recentWords.keys().next().value as string);
+  recentWords.set(value, result);
+  return result;
+}
+
+function words(value: string): string {
+  return paddedWords(value).slice(1, -1);
 }
 
 export function hasPhrase(value: string, phrase: string): boolean {
   const target = words(phrase);
-  return target !== "" && ` ${words(value)} `.includes(` ${target} `);
+  return target !== "" && paddedWords(value).includes(` ${target} `);
 }
 
 // Title separators: a spaced match may not span two parts of a title such as

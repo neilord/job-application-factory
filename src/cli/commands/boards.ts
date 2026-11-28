@@ -1,6 +1,7 @@
 import { fileURLToPath } from "node:url";
-import { fetchBoard } from "../../discovery/adapters.js";
+import { fetchBoard, limiterKey } from "../../discovery/adapters.js";
 import { PublicHttp } from "../../discovery/http.js";
+import { feedConcurrency } from "../../discovery/limiter.js";
 import { JafError } from "../../errors.js";
 import {
   registerBoards,
@@ -13,7 +14,14 @@ import {
   boardFromRow,
   boardSchema,
   packSchema,
+  registeredSpec,
 } from "../../registry/schema.js";
+import {
+  filterRegistry,
+  loadRegistry,
+  parseCountryList,
+  registryBoard,
+} from "../../registry/shipped.js";
 import { validate } from "../../validation.js";
 import {
   type CommandDefinition,
@@ -29,6 +37,7 @@ export const command: CommandDefinition = {
     "jaf boards list [--ats <ats>]",
     "jaf boards validate [<ats> <slug>]",
     "jaf boards import <pack.json|example>",
+    "jaf boards import registry [--countries <ISO,...>] [--remote]",
   ].join("\n       "),
   async run([action, ...args], context) {
     switch (action) {
@@ -88,17 +97,62 @@ export const command: CommandDefinition = {
           if (slug && !boards.length)
             throw new JafError("NOT_FOUND", "Board is not registered.");
           return requireSuccessfulBoards(
-            await runBoards(boards, async (board) => {
-              const { jobs } = await fetchBoard(boardFromRow(board), http);
-              return { postings: jobs.length };
-            }),
+            await runBoards(
+              boards,
+              async (board) => {
+                const { jobs } = await fetchBoard(boardFromRow(board), http);
+                return { postings: jobs.length };
+              },
+              {
+                limits: feedConcurrency,
+                host: (board) => {
+                  const spec = registeredSpec(board);
+                  return spec ? limiterKey(spec) : board.url;
+                },
+              },
+            ),
           );
         });
       }
       case "import": {
         const {
           positionals: [file],
-        } = parseOptions(args, {}, 1);
+          values,
+        } = parseOptions(
+          args,
+          { countries: { type: "string" }, remote: { type: "boolean" } },
+          1,
+        );
+        if (file === "registry") {
+          const filter = {
+            ...(values.countries !== undefined && {
+              countries: parseCountryList(values.countries),
+            }),
+            ...(values.remote && { remote: true }),
+          };
+          const registry = loadRegistry();
+          const matched = filterRegistry(registry.boards, filter);
+          return context.withStore((store) => {
+            const { added, existing, conflicts } = store.importBoards(
+              matched.map(registryBoard),
+            );
+            return {
+              source: registry.source,
+              built_at: registry.builtAt,
+              available: registry.boards.length,
+              matched: matched.length,
+              added,
+              existing,
+              conflicts,
+              filter,
+            };
+          });
+        }
+        if (values.countries !== undefined || values.remote)
+          throw new JafError(
+            "USAGE",
+            "--countries and --remote apply only to jaf boards import registry.",
+          );
         const path =
           file === "example"
             ? fileURLToPath(

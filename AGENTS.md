@@ -97,7 +97,9 @@ gave when the operator started them.
   notes.
 - `skill/setup/SKILL.md`: operator setup and day-to-day playbook.
 - `templates/`: fictional YAML copied by `jaf init`.
-- `migrations/`: SQLite schema migrations. `data/`: example board pack.
+- `migrations/`: SQLite schema migrations. `data/`: example board pack and
+  the shipped board registry (`data/registry/`, rebuilt with
+  `node scripts/build-registry.mjs`).
 - `docs/`: [operating manual](docs/operating.md),
   [configuration](docs/configuration.md), [workers](docs/workers.md),
   [how it works](docs/how-it-works.md), [application skill](docs/skill.md),

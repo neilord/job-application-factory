@@ -608,3 +608,26 @@ it("migrates existing version-six findings and detects their snapshot language l
     legacy.cleanup();
   }
 });
+
+it("detects the language only of postings the rules let through", async () => {
+  const parked = add(postings.de, "parked-german", "Head Chef");
+  const passed = add(postings.de, "passed-german");
+  await run("--no-agent");
+  const db = new DatabaseSync(temp.workspace.db, { readOnly: true });
+  try {
+    const language = (id: number) =>
+      db
+        .prepare(
+          "SELECT language, language_confidence FROM job_snapshots WHERE job_id = ?",
+        )
+        .get(id);
+    expect(store.getJob(parked)?.status).toBe("parked");
+    expect({ ...language(parked) }).toEqual({
+      language: null,
+      language_confidence: null,
+    });
+    expect({ ...language(passed) }).toMatchObject({ language: "de" });
+  } finally {
+    db.close();
+  }
+});

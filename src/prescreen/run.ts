@@ -44,7 +44,12 @@ export async function screenPostings(
   const results = new Map(
     store
       .screenJobs((job, snapshot) => {
-        if (snapshot?.language_confidence === null) {
+        const rules = screenJob(job, snapshot?.description ?? "", config);
+        const parked = rules.some(({ result }) => result === "fail");
+        // Language detection is the costliest step and matters only for a
+        // posting the rules let through, so a parked posting skips it until
+        // a later run passes it.
+        if (!parked && snapshot?.language_confidence === null) {
           const detected = detectLanguage(snapshot.description);
           Object.assign(snapshot, detected);
           store.savePostingLanguage(
@@ -53,12 +58,11 @@ export async function screenPostings(
             detected.language_confidence,
           );
         }
-        const rules = screenJob(job, snapshot?.description ?? "", config);
         if (
+          parked ||
           !snapshot?.language ||
           snapshot.language === "en" ||
-          (snapshot.language_confidence ?? 0) < confidentLanguage ||
-          rules.some(({ result }) => result === "fail")
+          (snapshot.language_confidence ?? 0) < confidentLanguage
         )
           return { findings: rules };
 

@@ -704,6 +704,7 @@ jaf boards add lever example --company "Example" --region eu
 jaf boards list [--ats <ats>]
 jaf boards validate [<ats> <slug>]
 jaf boards import <pack.json|example>
+jaf boards import registry [--countries <ISO,...>] [--remote]
 jaf scout [--count <1–100>]
 jaf discover [--ats <ats> [--slug <slug>]]
 ```
@@ -713,6 +714,22 @@ A board pack has `version: 1` and a `boards` array of objects with `ats`,
 `ashby`, `greenhouse`, `lever`, `recruitee`, and `workable`. Lever
 defaults to the global region and accepts `eu` for an EU-hosted board.
 The [example pack](../data/boards.example.json) shows the JSON format.
+
+`boards import registry` registers boards from the shipped
+[registry](../data/registry/README.md), `data/registry/boards.json`. Its
+boards were verified live when the file was built, so the import makes no
+network requests; it validates the file against its schema and registers
+every board in one transaction with `added_by: "registry"`. A board
+already registered under the same ATS and slug is left untouched and counted
+in `existing`; one registered to a different employer is left untouched and
+listed in `conflicts: Array<{ ats, slug, company }>` with the registered
+company. `--countries` takes comma-separated ISO 3166-1 alpha-2 codes and
+keeps boards whose postings named any of those countries at build time;
+`--remote` keeps boards with a remote posting. Given both, a board matching
+either is kept. The flags are rejected for a board pack. The response is
+`{ source: { url, commit, license }, built_at, available, matched, added,
+existing, conflicts, filter }`, where `available` counts the registry's
+boards and `matched` those that passed the filter.
 
 `boards add`, `boards import`, and `scout` register a board after a
 successful public feed read. Empty feeds are accepted. `boards validate`
@@ -789,10 +806,30 @@ Provider references are linked below.
 - [Recruitee public offers API](https://docs.recruitee.com/reference/offers)
 - [Workable public published-jobs endpoint](https://help.workable.com/hc/en-us/articles/115012771647-Using-the-Workable-API-to-create-a-careers-page)
 
-Batch commands report individual failures with successful results. A batch
-with any failed board exits with `DISCOVERY` (6). For JSON output, the results
-and failures are in `error.details`. Successful boards in the same batch are
-persisted. A failed refresh leaves that board's prior jobs and timestamp intact.
+Batch commands report individual failures with successful results. For
+`boards validate` and `boards import <pack>`, a batch with any failed board
+exits with `DISCOVERY` (6). For JSON output, the results and failures are in
+`error.details`. Successful boards in the same batch are persisted. A failed
+refresh leaves that board's prior jobs and timestamp intact.
+
+`discover` succeeds when at least one attempted board refreshed, and exits
+with `DISCOVERY` (6) only when every attempted board failed, with the same
+fields in `error.details`. Its result is `{ results, failures,
+failure_summary, skipped, totals, elapsed_ms }`. `failures` items are
+`{ ats, slug, code, message, details }`; `failure_summary: Array<{ reason,
+count, boards }>` groups them by message, most frequent first, as scout
+does. `totals` is `{ boards, succeeded, failed, fetched, added, closed }`
+over the attempted boards. `results` and `failures` keep registration order.
+
+`discover` and `boards validate` fetch boards concurrently: at most 12 at a
+time and 4 per provider host, where all Recruitee subdomains count as one
+host because Recruitee rate-limits them together. Requests to one origin still start at least one
+second apart, or the robots.txt crawl delay if longer, so concurrency
+overlaps slow downloads rather than raising the request rate. While running,
+`discover` writes progress to stderr as JSON lines, `{"progress": {
+"command": "discover", done, total, failed, fetched, elapsed_ms }}`, at most
+every five seconds and once when the last board settles. Stdout carries only
+the final result.
 
 ## M3 prescreen and rank
 
@@ -882,7 +919,9 @@ defines alias precedence, region membership and city inference.
 `screen` detects language locally and lazily fills `language` (an ISO 639-1
 code or `null`) and `language_confidence` (a heuristic score from 0 to 1)
 on the latest snapshot. Both fields start as `null` on a new or migrated
-snapshot. No posting is re-fetched for language detection.
+snapshot. No posting is re-fetched for language detection. Detection runs
+only for a posting that no rule gate fails; a parked posting keeps `null`
+until a later screen passes it.
 
 All rule gates still run. Rule gates skip clauses under preferred
 qualification headings unless the clause itself says it is required. The

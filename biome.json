@@ -7,6 +7,7 @@
       "!**/coverage",
       "!**/.jaf",
       "!docs/PLAN.md",
+      "!data/registry/boards.json",
       "!!**/.claude"
     ]
   },

@@ -26,6 +26,8 @@ export interface CommandContext {
     run: (store: Store) => T | Promise<T>,
     options?: { create?: boolean },
   ): Promise<T>;
+  /** Reports progress of a long command as one JSON line on stderr. */
+  progress?(event: Record<string, unknown>): void;
 }
 
 export function parseOptions<const T extends ParseArgsOptionsConfig>(
