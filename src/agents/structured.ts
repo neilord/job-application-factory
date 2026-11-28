@@ -134,9 +134,36 @@ export function stdoutTail(output: string, maxLines = 10): string {
       return [];
     }
   });
-  const tail = (results.length ? results : lines)
+  return (results.length ? results : lines)
     .slice(-maxLines)
-    .map((line) => (line.length > 500 ? `${line.slice(0, 500)}…` : line))
+    .map(scrubAndCut)
     .join("\n");
-  return scrubText(tail);
+}
+
+const maxLineLength = 500;
+const redacted = "[redacted verification data]";
+// A quoted value after a secret-looking key that runs to the end of the text,
+// i.e. one whose closing quote was cut off.
+const unterminatedSecret =
+  /((?:token|password|passwd|pwd|secret|api[-_ ]?key|credential|auth\w*|cookie|code|pin|otp)["'`]*[ \t]*(?:[:=]|\bis\b)[ \t]*)(["'`])(?:(?!\2)[^\r\n])*$/iu;
+
+/**
+ * Scrubs the whole line before truncating it, so a secret is never cut in a
+ * way that hides it from the scrubber. A cut line is scrubbed again, and a
+ * trailing quoted value after a secret-looking key is redacted too.
+ */
+function scrubAndCut(line: string): string {
+  const scrubbed = scrubText(line);
+  if (scrubbed.length <= maxLineLength) return scrubbed;
+  // Never split a redaction marker, or the re-scrub would redact its stub.
+  const marker = scrubbed.lastIndexOf(redacted, maxLineLength - 1);
+  const end =
+    marker !== -1 && marker + redacted.length > maxLineLength
+      ? marker + redacted.length
+      : maxLineLength;
+  const cut = scrubText(scrubbed.slice(0, end)).replace(
+    unterminatedSecret,
+    (_, label: string, quote: string) => `${label}${quote}${redacted}`,
+  );
+  return `${cut}…`;
 }
