@@ -960,7 +960,7 @@ the final result.
 
 ```sh
 jaf discover
-jaf screen [--no-agent] [--summary] [--json]
+jaf screen [--no-agent] [--summary] [--near-misses <n>] [--json]
 jaf rank
 jaf queue [--top <count>] [--include-dismissed] [--json]
 ```
@@ -1104,7 +1104,7 @@ The JSON response includes these fields.
 | `parked_count`    | Count of blocked postings.                                                                 |
 | `flagged_count`   | Count of postings eligible for ranking with at least one flag.                             |
 | `gate_summary`    | Object keyed by failing gate: `{ parked, alone }` counts. See below.                       |
-| `near_misses`     | Up to 25 `{ title, count, sample_job_id }` titles parked only by `FIT/no_role_family`.     |
+| `near_misses`     | Up to `--near-misses` (default 25, max 200) `{ title, count, sample_job_id, relevance }`.  |
 | `parked`          | Blocked postings and their findings. Omitted with `--summary`.                             |
 | `flagged`         | Postings eligible for ranking with a flag, and their findings. Omitted with `--summary`.   |
 | `unscreened`      | Postings awaiting agent review, with a finding explaining the reason.                      |
@@ -1120,8 +1120,15 @@ highest first. `near_misses` groups the postings whose only failing gate is
 `FIT/no_role_family` by title, cut at the first " - " (a hyphen or dash with
 spaces), ",", "(" or "|" and compared without regard to case. `title` is the
 group's most common spelling of that cut title, `count` the number of
-postings, and `sample_job_id` the lowest job ID in the group. Entries are
-sorted by `count`, highest first, then by `title`. Both are computed from
+postings, and `sample_job_id` the lowest job ID in the group. `relevance`
+lists the words the title shares with any role family title or synonym,
+compared in lowercase and singular form (as in role family matching), with
+a hyphenated compound kept as one word without its hyphens ("Front-end" and
+"Frontend" both give "frontend"), and with
+function words (such as "and", "of", "und", "van") and seniority words (such
+as "senior", "lead", "head") ignored. Entries are sorted by the number of
+`relevance` words, highest first, then by `count`, then by `title`, so titles
+sharing no word with a family come after every title that does. Both are computed from
 this run's findings, without extra calls. `--summary` omits the per-job
 `parked` and `flagged` arrays and keeps every other field.
 

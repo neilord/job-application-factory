@@ -4,7 +4,7 @@ import type { Job, ScreenDecision, ScreenFinding } from "../store/types.js";
 import { agentScreenInput, candidateFacts, screenBatch } from "./agent.js";
 import { screenJob } from "./index.js";
 import { confidentLanguage, detectLanguage } from "./language.js";
-import { summarizeParked } from "./summary.js";
+import { NEAR_MISS_LIMIT, summarizeParked } from "./summary.js";
 
 function withFindings(rules: ScreenFinding[], extra: ScreenFinding[]) {
   return extra.length
@@ -33,6 +33,7 @@ export async function screenPostings(
   store: Store,
   config: Config,
   noAgent: boolean,
+  nearMisses = NEAR_MISS_LIMIT,
 ) {
   const { screening, workers } = config.preferences;
   const facts = candidateFacts(config);
@@ -193,7 +194,10 @@ export async function screenPostings(
     screened,
     parked_count: parked.length,
     flagged_count: flagged.length,
-    ...summarizeParked(parked, titles),
+    ...summarizeParked(parked, titles, {
+      families: config.preferences.role_families,
+      limit: nearMisses,
+    }),
     parked,
     flagged,
     unscreened,

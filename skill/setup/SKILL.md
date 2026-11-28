@@ -248,7 +248,11 @@ Ask, grouped:
 3. **Level.** Seniority range (`seniority.min`/`max` from `intern`, `junior`,
    `mid`, `senior`, `staff`, `principal`, `lead`, `manager`, `director`,
    `executive`, or `null`) and the most years of required experience to
-   accept (`max_years_required`). Add terms for the target languages under
+   accept (`max_years_required`). Postings often ask for a little more
+   experience than they hire for, so suggest the candidate's years plus 2
+   (5 years of experience: `7`) unless the user wants a tighter cap.
+   Workers apply the same leniency to postings that pass screening; see
+   [eligibility](../references/eligibility.md). Add terms for the target languages under
    `screening.seniority_terms` when the built-in terms need supplementation.
 4. **Exclusions.** Titles, companies, and specialties to avoid. Favorite
    employers to rank higher. A title exclusion matches anywhere in a
@@ -371,16 +375,26 @@ screening and ranking flow. See the [manual posting commands](../../docs/CONTRAC
 
 Run `jaf screen --summary --json`. Its `gate_summary` counts parked postings
 by failing gate, and `near_misses` lists the titles parked only because no
-role family matched, most frequent first. Show the user the near misses,
-propose the relevant ones as role family synonyms, and add only those they
-approve. Run `jaf screen --summary --json` again, and repeat until
-`near_misses` holds no relevant titles. Then run `jaf rank` and walk the
+role family matched. Each entry's `relevance` lists the words it shares
+with a role family title or synonym, ignoring function and seniority words.
+Entries sort by the number of shared words, then by count, so a title
+sharing no word comes after every title that shares one. An empty
+`relevance` means no shared word, but such titles can still be relevant
+(another wording of the same role), so scan the whole list. Pass
+`--near-misses <n>` (up to 200) to see more when relevant titles may sit
+below the default 25. Show the user the near misses, propose the relevant
+ones as role family synonyms, and add only those they approve. Run
+`jaf screen --summary --json` again, and repeat until `near_misses` holds no
+relevant titles. Then run `jaf rank` and walk the
 user through
 `jaf queue --top 20 --json`. Each job includes the title, company, location,
 posting URL, score, and score breakdown. If it shows roles they would
 decline, ask why and use `jaf jobs dismiss <job_id> --reason <text>`. This
 removes every posting with the same normalized company and title from the
-queue. Tell the user about any other job IDs listed in `also_dismissed`.
+queue. Do not propose dismissing a role only because it asks for up to 2
+years more experience than the candidate has, unless the posting marks the
+minimum as strict or it is a licensing or legal requirement. Tell the user
+about any other job IDs listed in `also_dismissed`.
 Review these groups with `jaf queue --include-dismissed --json`.
 Use `jaf jobs restore <job_id>` for any posting in the group if they
 reconsider. Restored jobs keep their earlier status; run the returned
@@ -513,7 +527,8 @@ want to resume. Run `jaf resume` only when they explicitly ask, then check
 ## Day-to-day operation
 
 - **Refresh.** Run `jaf discover`, `jaf screen --summary --json`, `jaf rank`.
-  Offer new relevant `near_misses` titles as synonyms. Run `jaf scout`
+  Offer new relevant `near_misses` titles as synonyms; those sharing words
+  with a family (`relevance`) are listed first. Run `jaf scout`
   again when the user wants new employers.
 - **Report.** `jaf stats`, `jaf stats --by company`, and `jaf stats --by reason`
   for skip reasons.

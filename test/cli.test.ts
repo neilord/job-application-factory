@@ -848,8 +848,18 @@ describe("compiled jaf CLI", () => {
         seniority: { parked: 1, alone: 0 },
       },
       near_misses: [
-        { title: "Solution Engineer", count: 3, sample_job_id: ids.berlin },
-        { title: "Sales Engineer", count: 1, sample_job_id: ids.sales },
+        {
+          title: "Solution Engineer",
+          count: 3,
+          sample_job_id: ids.berlin,
+          relevance: ["engineer"],
+        },
+        {
+          title: "Sales Engineer",
+          count: 1,
+          sample_job_id: ids.sales,
+          relevance: ["engineer"],
+        },
       ],
     });
     expect(full.parked).toHaveLength(6);
@@ -864,6 +874,14 @@ describe("compiled jaf CLI", () => {
       near_misses: full.near_misses,
       warnings: [],
     });
+    expect(
+      run(["screen", "--no-agent", "--summary", "--near-misses", "1"])
+        .near_misses,
+    ).toEqual(full.near_misses.slice(0, 1));
+    for (const bad of ["0", "201", "abc", "1.5"])
+      expect(
+        run(["screen", "--no-agent", "--near-misses", bad], 2),
+      ).toMatchObject({ error: { code: "USAGE" } });
   });
 
   it("warns in doctor when a title exclusion matches a role family title", () => {
