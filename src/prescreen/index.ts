@@ -4,6 +4,8 @@ import {
   effectiveWorkMode,
   hasPhrase,
   leadingCountry,
+  locationCountries,
+  placeCountries,
   postingGeography,
   roleFamily,
   titleQualifiers,
@@ -328,6 +330,78 @@ function allowedCountries(value: string): string[] {
   return countries;
 }
 
+// Statements that list where eligible candidates live: "we are looking for
+// candidates in the UK, Ireland or Spain", "we would be interested in
+// applications from Germany and Sweden", "this role is open to residents of
+// Canada". Only the list right after the phrase counts, and only while each
+// item names a place, so "applications from everyone" or "customers in 40
+// countries" never restrict residence. The phrase must name candidates
+// (candidates, applicants, applications, residents): a company "hiring
+// engineers in Berlin" or helping customers "hire talent in Germany" says
+// where it has teams or customers, not where candidates must live.
+const residencyList =
+  /(?:^|\b(?:only|exclusively)\s+)(?:applications|applicants|candidates)\s+(?:are\s+)?(?:only\s+)?(?:(?:accepted|considered)\s+)?from\s+|\b(?:looking for|interested in|seeking|hiring|welcome|welcoming|accept|accepting|consider|considering|open to|recruiting|searching for)\s+(?:[\p{L}-]+\s+){0,2}?(?:candidates|applicants|applications|residents)\s+(?:who (?:are|live|reside)\s+)?(?:currently\s+)?(?:(?:based|located|residing|living)\s+)?(?:in|from|of)\s+/iu;
+const listNegation =
+  /\b(?:not|no|never|cannot|unable|nor|except|excluding|without)\b|n['’]t\b/iu;
+// The people a list names before its places, as in "applications from
+// candidates (based) in the UK and Switzerland".
+const residencyListPeople =
+  /^(?:the\s+)?(?:candidates|applicants|residents|people|individuals)\s+(?:who (?:are|live|reside)\s+)?(?:currently\s+)?(?:(?:based|located|residing|living)\s+)?(?:in|from|of)\s+/iu;
+const listSeparator = /^\s*(?:,\s*(?:(?:or|and)\s+)?|[/&]\s*|(?:or|and)\s+)/iu;
+const placeItem = /^.*?(?=\s*(?:[,/&;:.!?()]|\b(?:or|and)\b|$))/iu;
+// Bare two-letter codes other than these read as words ("candidates in IT").
+const codeAliases = new Set(["UK", "US", "EU"]);
+
+function placeName(value: string, aliases: Record<string, readonly string[]>) {
+  const name = value.trim();
+  if (!name || (/^[A-Z]{2}$/u.test(name) && !codeAliases.has(name)))
+    return undefined;
+  return placeCountries(name, aliases);
+}
+
+// The countries in a list of places, such as "the UK, Ireland, Spain and
+// Germany" or "the EU or Switzerland". Regions and cities resolve to their
+// countries. The list ends at the first item that is not a place.
+function residenceList(
+  value: string,
+  aliases: Record<string, readonly string[]>,
+): string[] {
+  const countries: string[] = [];
+  let rest = value;
+  while (true) {
+    rest = rest.trimStart().replace(/^the\s+/iu, "");
+    const item = placeItem.exec(rest)?.[0] ?? "";
+    const named = placeName(item, aliases);
+    let after: string;
+    if (named) {
+      countries.push(...named);
+      after = rest.slice(item.length);
+    } else {
+      // A country followed by more words, such as "Germany who can travel".
+      const next = leadingCountry(rest);
+      const token = next && rest.slice(0, rest.length - next.rest.length);
+      if (!next || !token || !placeName(token, aliases)) break;
+      countries.push(next.code);
+      after = next.rest;
+    }
+    const separator = listSeparator.exec(after);
+    if (!separator) break;
+    rest = after.slice(separator[0].length);
+  }
+  return [...new Set(countries)];
+}
+
+// The places a remote title is scoped to, such as "Germany" in
+// "Software Engineer | Germany | Remote".
+function titleRemoteScope(
+  title: string,
+  aliases: Record<string, readonly string[]>,
+): string[] {
+  const parts = title.split("|").map((part) => part.trim());
+  if (!parts.some((part) => /^remote$/iu.test(part))) return [];
+  return parts.flatMap((part) => placeName(part, aliases) ?? []);
+}
+
 // Title parts, split like role-family matching: "/", "|", ",", "(", ")" and a
 // spaced hyphen or dash.
 const titleSegment = /\s+[-–—]\s+|[/|,()]/u;
@@ -465,6 +539,10 @@ export function screenJob(
   const geography = postingGeography(
     { location: job.location, work_mode: workMode },
     preferences,
+    {
+      country: profile.location.country,
+      willing_to_relocate: profile.availability.willing_to_relocate,
+    },
   );
   const countriesAtLocation = geography.countries;
   const authorizationFor = (country: string) =>
@@ -505,6 +583,32 @@ export function screenJob(
   ) {
     block("residency", `Title requires relocation: ${job.title}`);
   }
+
+  // A remote role for people who live in listed places ("Engineer | Germany |
+  // Remote", "we are looking for candidates in the UK or Spain") is not open
+  // to a candidate who lives elsewhere and will not relocate.
+  const homeCountry = profile.location.country;
+  const outsideResidence = (places: string[]) =>
+    homeCountry !== "" &&
+    places.length > 0 &&
+    !places.includes(homeCountry) &&
+    !profile.availability.willing_to_relocate;
+  if (
+    outsideResidence(titleRemoteScope(job.title, preferences.geography_aliases))
+  )
+    block("residency", `Title limits the remote role to: ${job.title}`);
+  // Description lists of candidate locations restrict roles that may be
+  // remote. An explicitly onsite or hybrid role, or one whose location already
+  // names the home country, decides residence by its location, and company
+  // copy that names other places must not park it.
+  const remotePosting =
+    (workMode !== "onsite" && workMode !== "hybrid") ||
+    /\bremote\b/iu.test(location);
+  const namesHome = location.split(";").some((segment) => {
+    const countries = locationCountries(segment, preferences.geography_aliases);
+    return countries.length === 1 && countries[0] === homeCountry;
+  });
+  const listsResidence = remotePosting && !namesHome;
 
   const languages = [
     ...new Map(
@@ -575,12 +679,20 @@ export function screenJob(
       residence &&
       (!/\bresidency in\b/iu.test(residence[0]) || mandatory.test(clause))
     ) {
-      const countries = allowedCountries(
-        clause.slice(residence.index + residence[0].length),
-      );
+      const rest = clause.slice(residence.index + residence[0].length);
+      // Explicit wording also accepts bare country codes ("must reside in CA").
+      const listedPlaces = residenceList(rest, preferences.geography_aliases);
+      const countries = listedPlaces.length
+        ? listedPlaces
+        : allowedCountries(rest);
+      // "Must live in A" and "must be based in A" admit a candidate willing
+      // to move there; "currently" and "residency in A" do not, unless the
+      // clause itself offers relocation.
       const permitsRelocation =
         !/\bcurrently\b|\bcurrent residency\b/iu.test(clause) &&
-        (moving !== null || relocation.test(clause));
+        (moving !== null ||
+          relocation.test(clause) ||
+          /^must\b/iu.test(residence[0]));
       if (
         countries.length &&
         !countries.includes(profile.location.country) &&
@@ -588,6 +700,32 @@ export function screenJob(
       ) {
         block("residency", clause);
       }
+    }
+    // A list of places eligible candidates live in. A candidate willing to
+    // relocate may move into the list, unless it says "currently".
+    const listed = listsResidence ? residencyList.exec(clause) : null;
+    // "We can't consider candidates in Germany or the UK" excludes places
+    // rather than listing the only ones allowed.
+    const negated =
+      listed !== null &&
+      listNegation.test(
+        clause.slice(
+          Math.max(0, listed.index - 60),
+          listed.index + listed[0].length,
+        ),
+      );
+    if (listed && !negated) {
+      let rest = clause.slice(listed.index + listed[0].length);
+      const people = residencyListPeople.exec(rest)?.[0] ?? "";
+      rest = rest.slice(people.length);
+      const places = residenceList(rest, preferences.geography_aliases);
+      if (
+        outsideResidence(places) ||
+        (/\bcurrently\b/iu.test(listed[0] + people) &&
+          places.length > 0 &&
+          !places.includes(homeCountry))
+      )
+        block("residency", clause);
     }
 
     const clearanceText = clause.normalize("NFC");

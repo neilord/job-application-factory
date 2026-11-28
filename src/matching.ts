@@ -286,6 +286,7 @@ export {
 export {
   locationCountries,
   matchesGeography,
+  placeCountries,
   postingGeography,
   unrestrictedRemote,
 } from "./geography/index.js";

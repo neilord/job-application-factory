@@ -227,7 +227,11 @@ Ask, grouped:
    the posting's work mode is unknown or not remote. When the posting is
    remote, Berlin is checked as a remote location. A home city in
    `geographies` also matches postings labeled only with its country when no
-   work mode is known. Add
+   work mode is known. A remote role scoped to countries hires residents,
+   so unless the user will relocate, it matches only when their home country
+   (`profile.location.country`) is inside the posting's scope as well as on
+   the remote list. Confirm `willing_to_relocate` with them: `true` drops
+   that check. Add
    `geography_aliases` for user-specific places that need a
    country mapping. Confirm whether geography is a preference
    (`geography_mode: rank`) or a hard filter (`require`), and ask which

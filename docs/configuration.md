@@ -40,38 +40,38 @@ and must be nonempty unless noted.
 Store candidate facts and their supporting evidence. Use uppercase two-letter
 country codes such as `US`, and the work modes `remote`, `hybrid`, and `onsite`.
 
-| Field                                               | Value                                                                                       |
-| --------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `identity.name`                                     | Name to use on applications.                                                                |
-| `identity.email`                                    | Valid email address.                                                                        |
-| `identity.phone`                                    | Phone number as text, including the country prefix when appropriate.                        |
-| `location.city`                                     | Current city.                                                                               |
-| `location.country`                                  | Current country code.                                                                       |
-| `location.region`                                   | Optional region, state, or province.                                                        |
-| `links.<name>`                                      | URL by label, such as a portfolio. Use `{}` for an empty map.                               |
-| `work_authorization.<country>.authorized`           | Boolean for authorization to work in that country. Use `{}` for an empty authorization map. |
-| `work_authorization.<country>.requires_sponsorship` | Boolean for whether employer sponsorship is required.                                       |
-| `availability.notice_days`                          | Nonnegative integer or `null`.                                                              |
-| `availability.start_date`                           | ISO calendar date `YYYY-MM-DD` or `null`. Quote dates in YAML.                              |
-| `availability.willing_to_relocate`                  | Boolean. When false, titles requiring a move ("Relocation to Cyprus") fail screening.       |
-| `availability.work_modes`                           | List of work modes the candidate can accept.                                                |
-| `security_clearances`                               | List of current clearances. Defaults to `[]`.                                               |
-| `primary_language`                                  | Optional lowercase ISO 639-1 answer language, such as `en` or `de`.                         |
-| `languages[].language`                              | Language name or code.                                                                      |
-| `languages[].level`                                 | Proficiency string, such as `fluent`.                                                       |
-| `education[].institution`                           | School or institution.                                                                      |
-| `education[].qualification`                         | Qualification or degree.                                                                    |
-| `education[].field`                                 | Optional field of study.                                                                    |
-| `education[].graduation_year`                       | Optional positive integer.                                                                  |
-| `experience_claims[].claim`                         | Factual statement you can substantiate.                                                     |
-| `experience_claims[].evidence`                      | Supporting fact, record, or pointer to evidence.                                            |
-| `salary.expectations.<region>.currency`             | Three-letter uppercase currency code. Use `{}` for an empty expectations map.               |
-| `salary.expectations.<region>.min`                  | Nonnegative number.                                                                         |
-| `salary.expectations.<region>.max`                  | Optional number at least as large as `min`.                                                 |
-| `salary.expectations.<region>.period`               | `annual`, `monthly`, or `hourly`.                                                           |
-| `salary.current_salary_policy`                      | `decline` or `disclose`.                                                                    |
-| `canonical_cv_source`                               | Path to your canonical CV YAML. Relative paths resolve from the workspace.                  |
-| `about_me`                                          | Motivation and context in your own words. May be empty.                                     |
+| Field                                               | Value                                                                                                                                                                             |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `identity.name`                                     | Name to use on applications.                                                                                                                                                      |
+| `identity.email`                                    | Valid email address.                                                                                                                                                              |
+| `identity.phone`                                    | Phone number as text, including the country prefix when appropriate.                                                                                                              |
+| `location.city`                                     | Current city.                                                                                                                                                                     |
+| `location.country`                                  | Current country code.                                                                                                                                                             |
+| `location.region`                                   | Optional region, state, or province.                                                                                                                                              |
+| `links.<name>`                                      | URL by label, such as a portfolio. Use `{}` for an empty map.                                                                                                                     |
+| `work_authorization.<country>.authorized`           | Boolean for authorization to work in that country. Use `{}` for an empty authorization map.                                                                                       |
+| `work_authorization.<country>.requires_sponsorship` | Boolean for whether employer sponsorship is required.                                                                                                                             |
+| `availability.notice_days`                          | Nonnegative integer or `null`.                                                                                                                                                    |
+| `availability.start_date`                           | ISO calendar date `YYYY-MM-DD` or `null`. Quote dates in YAML.                                                                                                                    |
+| `availability.willing_to_relocate`                  | Boolean. When false, titles requiring a move ("Relocation to Cyprus"), scoped remote roles outside the home country, and residence clauses ("must be based in A") fail screening. |
+| `availability.work_modes`                           | List of work modes the candidate can accept.                                                                                                                                      |
+| `security_clearances`                               | List of current clearances. Defaults to `[]`.                                                                                                                                     |
+| `primary_language`                                  | Optional lowercase ISO 639-1 answer language, such as `en` or `de`.                                                                                                               |
+| `languages[].language`                              | Language name or code.                                                                                                                                                            |
+| `languages[].level`                                 | Proficiency string, such as `fluent`.                                                                                                                                             |
+| `education[].institution`                           | School or institution.                                                                                                                                                            |
+| `education[].qualification`                         | Qualification or degree.                                                                                                                                                          |
+| `education[].field`                                 | Optional field of study.                                                                                                                                                          |
+| `education[].graduation_year`                       | Optional positive integer.                                                                                                                                                        |
+| `experience_claims[].claim`                         | Factual statement you can substantiate.                                                                                                                                           |
+| `experience_claims[].evidence`                      | Supporting fact, record, or pointer to evidence.                                                                                                                                  |
+| `salary.expectations.<region>.currency`             | Three-letter uppercase currency code. Use `{}` for an empty expectations map.                                                                                                     |
+| `salary.expectations.<region>.min`                  | Nonnegative number.                                                                                                                                                               |
+| `salary.expectations.<region>.max`                  | Optional number at least as large as `min`.                                                                                                                                       |
+| `salary.expectations.<region>.period`               | `annual`, `monthly`, or `hourly`.                                                                                                                                                 |
+| `salary.current_salary_policy`                      | `decline` or `disclose`.                                                                                                                                                          |
+| `canonical_cv_source`                               | Path to your canonical CV YAML. Relative paths resolve from the workspace.                                                                                                        |
+| `about_me`                                          | Motivation and context in your own words. May be empty.                                                                                                                           |
 
 ## `answers.yaml`
 
@@ -287,6 +287,38 @@ the effective remote list includes `anywhere`. For a scoped remote posting,
 at least one posting country must occur in the effective list after expanding
 names and aliases. For example, `remote_geographies: [ES, anywhere]` matches a
 remote role listed in Madrid, Spain, and a worldwide role.
+
+A scoped remote role hires people who live inside its scope. When
+`availability.willing_to_relocate` is false, a scoped remote segment also
+requires the candidate's home country (`profile.location.country`) to be one
+of the segment's countries. A Lisbon resident with
+`remote_geographies: [EU]` therefore matches `Remote - Europe`,
+`Remote, EMEA`, and `Remote, Portugal; Remote, Spain`, but not
+`Remote, Poland` or `Germany (Remote)`, even though Poland and Germany are on
+the remote list. Authorization for such a segment is checked for the home
+country only, since the candidate works from there. Unrestricted remote
+segments and candidates willing to relocate keep the plain list check. Ranking
+applies the same rule when `profile.yaml` is valid, and reads geography
+without it otherwise. In `rank` mode a non-matching posting loses its
+geography points but is not parked for it; screening falls back to
+authorization for all the posting's countries.
+
+Screening also parks a remote role whose title names its place, such as
+`Software Engineer | Germany | Remote`, and descriptions that list where
+eligible candidates live, such as "we are looking for candidates in the UK,
+Ireland or Spain", "we would be interested in applications from Germany and
+Sweden", "this role is open to residents of Canada", or "candidates must
+reside in the EU". Countries, regions, and cities in the list are resolved
+like locations. The `residency` gate fails when the home country is not in
+the list. A candidate willing to relocate passes unless the clause says
+"currently". Phrases that name no place, such as "applications from
+everyone" or "customers in 40 countries", do not restrict residence. The
+phrase must name candidates, applicants, applications, or residents, so
+company copy such as "we are hiring engineers in Berlin" does not count.
+Description lists such as "looking for candidates in" apply only to postings
+that are not explicitly onsite or hybrid (or carry a `remote` location label)
+and whose location does not already name the home country; a hybrid role in
+`Lisbon, Portugal` is judged by its location.
 
 Onsite and hybrid segments use `geographies`. An empty `geographies` list
 imposes no onsite or hybrid geography requirement. A city preference such as

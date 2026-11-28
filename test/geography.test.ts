@@ -25,9 +25,15 @@ function example(name: string): Record<string, unknown> {
 
 const defaults = preferencesSchema.parse(example("preferences"));
 const authorized = { authorized: true, requires_sponsorship: false };
+// Willing to relocate, so these cases test preferences and authorization
+// without the residence rule for scoped remote roles (tested separately).
 const profile = profileSchema.parse({
   ...example("profile"),
   work_authorization: { PT: authorized, ES: authorized },
+  availability: {
+    ...(example("profile").availability as object),
+    willing_to_relocate: true,
+  },
 });
 
 const baseJob: Job = {

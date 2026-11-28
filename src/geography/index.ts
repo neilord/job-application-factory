@@ -269,6 +269,7 @@ function matchSegment(
   workMode: Job["work_mode"],
   preferences: GeographyPreferences,
   aliases: ResolvedAliases,
+  residence: string | undefined,
 ) {
   const unrestricted = unrestrictedRemote(location, workMode);
   const locations = segmentPlaces(location, aliases);
@@ -331,19 +332,44 @@ function matchSegment(
     }),
   );
 
+  // A remote role scoped to specific places hires people who live there, so
+  // the candidate's residence must be inside the scope. The candidate then
+  // works from home, so authorization is checked for that country only.
+  const scoped =
+    remote && !unrestricted && residence !== undefined && countries.length > 0;
+  const resident = scoped && countries.includes(residence);
   return {
     countries,
+    authorization: resident ? [residence] : countries,
     unrestricted,
-    matches,
+    matches: matches && (!scoped || resident),
     required: remote || places.length > 0,
   };
+}
+
+/**
+ * The candidate, for remote roles scoped to specific places. `country` is
+ * where the candidate lives (`profile.location.country`). The residence rule
+ * applies only when it is known and the candidate is not willing to relocate.
+ */
+export type Candidate = {
+  country?: string | undefined;
+  willing_to_relocate?: boolean | undefined;
+};
+
+function residenceCountry(candidate: Candidate | undefined) {
+  const country = candidate?.country?.trim();
+  if (!country || candidate?.willing_to_relocate) return undefined;
+  return countryCode(country) ?? country;
 }
 
 export function postingGeography(
   job: Pick<Job, "location" | "work_mode">,
   preferences: GeographyPreferences,
+  candidate?: Candidate,
 ) {
   const aliases = configuredAliases(preferences.geography_aliases);
+  const residence = residenceCountry(candidate);
   const locations = locationSegments(job.location ?? "");
   const mixed = locations.length > 1 && locations.some(taggedMode);
   // In a mixed list, a tagged segment keeps its own label and an untagged one
@@ -355,6 +381,7 @@ export function postingGeography(
       mixed && taggedMode(location) ? null : job.work_mode,
       preferences,
       aliases,
+      residence,
     ),
   );
   const matching = segments.filter(
@@ -367,11 +394,27 @@ export function postingGeography(
   return {
     countries: unrestricted
       ? []
-      : [...new Set(authorization.flatMap(({ countries }) => countries))],
+      : [
+          ...new Set(
+            authorization.flatMap(({ authorization }) => authorization),
+          ),
+        ],
     unrestricted,
     matches: segments.some((segment) => segment.matches),
     required: segments.every((segment) => segment.required),
   };
+}
+
+/**
+ * The countries a whole place name stands for: a country, a region alias such
+ * as "EU" or "EMEA", or a known city. Undefined when the name is not a place.
+ */
+export function placeCountries(
+  place: string,
+  aliases: Aliases = {},
+): string[] | undefined {
+  const exact = exactCountries(place.trim(), configuredAliases(aliases));
+  return exact ? [...exact] : undefined;
 }
 
 export function matchesGeography(

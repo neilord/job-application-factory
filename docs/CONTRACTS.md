@@ -820,7 +820,20 @@ Berlin)" or a bare "(Relocation)", fails the `residency` gate when
 `availability.willing_to_relocate` is false, unless the destination names
 the profile's own country or city. A title part that offers relocation
 ("Relocation Package", "Relocation support") or remote work as an alternative
-does not.
+does not. A remote title scoped to places, such as "Engineer | Germany |
+Remote", and a description list of eligible candidate locations ("looking for
+candidates in A, B or C", "applications from A and B", "open to residents of
+A", "must be based in A or B", "must reside in A") fail `residency` when the
+list resolves to places that exclude the profile's country. Lists may name
+countries, regions, or cities, and end at the first item that is not a place.
+A list phrase must name candidates, applicants, applications, or residents, so
+"we are hiring engineers in Berlin" or "companies hiring talent in Germany" is
+not a list. The phrase lists apply only to a posting that is not explicitly
+onsite or hybrid (or has a `remote` location label) and whose location does
+not name the home country, such as "Lisbon, Portugal". `willing_to_relocate: true` passes the
+lists and the "must be based in", "must live in", and "must reside in" clauses
+unless the clause says "currently". "Residency in A" passes it only when the
+clause offers relocation.
 Description checks look for explicit language, minimum experience,
 work-authorization, sponsorship, current security-clearance, country
 residency, and application AI-policy requirements. The checks recognize
@@ -846,7 +859,13 @@ segment. Remote segments use
 `remote_geographies` (`null` defaults to `geographies`). An empty effective
 remote list matches no remote segments. Unrestricted remote work, including a
 bare `Remote` segment, matches only `anywhere`. Scoped remote locations require
-an intersection of resolved countries. Onsite and hybrid segments use
+an intersection of resolved countries. When the candidate's home country
+(`profile.location.country`) is known and `availability.willing_to_relocate`
+is false, a scoped remote segment also requires the home country to be one of
+its countries, and its location authorization is checked for the home country
+only. `postingGeography` takes the home country and relocation flag as an
+optional third argument. Prescreen always passes them, and `jaf rank` passes
+them when `profile.yaml` is valid. Without them the rule does not apply. Onsite and hybrid segments use
 `geographies`. An empty list imposes no geography requirement on them.
 With no known work mode, a city preference also matches a segment that names
 only the city's country.
