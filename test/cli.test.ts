@@ -916,15 +916,43 @@ describe("compiled jaf CLI", () => {
     expect(
       run(["next", "--claim", "--job", "999", "--worker", "operator"], 3),
     ).toMatchObject({ ok: false, error: { code: "NOT_FOUND" } });
-    expect(
-      run(["next", "--claim", "--job", job, "--worker", "operator"]),
-    ).toMatchObject({
+    const claim = run([
+      "next",
+      "--claim",
+      "--job",
+      job,
+      "--worker",
+      "operator",
+    ]);
+    expect(claim).toMatchObject({
       ok: true,
       job: { id: chosen, status: "claimed" },
       claim_token: expect.any(String),
+      resumed: false,
     });
+    // The token leads the object so a truncated read still recovers it.
+    expect(Object.keys(claim).slice(0, 3)).toEqual([
+      "ok",
+      "attempt_id",
+      "claim_token",
+    ]);
+    expect(Object.keys(claim).at(-1)).toBe("snapshot");
+    // Claiming again recovers the same open attempt and token, with or
+    // without --job, and reserves nothing new.
+    for (const args of [["--job", job], []])
+      expect(
+        run(["next", "--claim", ...args, "--worker", "operator"]),
+      ).toMatchObject({
+        attempt_id: claim.attempt_id,
+        claim_token: claim.claim_token,
+        resumed: true,
+        job: { id: chosen, status: "claimed" },
+      });
+    expect(run(["stats"]).rows).toEqual([
+      { key: null, status: "claimed", count: 1 },
+    ]);
     expect(
-      run(["next", "--claim", "--job", job, "--worker", "operator"], 3),
+      run(["next", "--claim", "--job", job, "--worker", "other"], 3),
     ).toMatchObject({
       ok: false,
       error: {
@@ -1197,12 +1225,12 @@ describe("compiled jaf CLI", () => {
         suggested_cv_variant: variant,
       });
       expect(claim.language_guess).toBe(guess);
-      expect(run(["next", "--claim", "--worker", "fixture"])).toEqual({
+      expect(run(["next", "--claim", "--worker", "fixture-2"])).toEqual({
         ok: true,
-        job: null,
-        snapshot: null,
         attempt_id: null,
         claim_token: null,
+        job: null,
+        snapshot: null,
         language: null,
         answer_language: null,
         suggested_cv_variant: null,

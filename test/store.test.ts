@@ -39,8 +39,8 @@ describe("Store", () => {
     temp.cleanup();
   });
 
-  function claim() {
-    const result = store.claimNext({ worker, caps });
+  function claim(name = worker) {
+    const result = store.claimNext({ worker: name, caps });
     if (!result) throw new Error("Expected a claim");
     return result;
   }
@@ -387,8 +387,8 @@ describe("Store", () => {
     store.addJob(seed("three", { company: "Other Example Company", score: 3 }));
     const first = claim();
     expect(first.job.ats_job_id).toBe("one");
-    expect(claim().job.ats_job_id).toBe("three");
-    expect(store.claimNext({ worker, caps })).toBeNull();
+    expect(claim("worker-b").job.ats_job_id).toBe("three");
+    expect(store.claimNext({ worker: "worker-c", caps })).toBeNull();
 
     await store.record(first.attempt_id, submitted, { worker });
     expect(store.claimNext({ worker, caps })).toBeNull();
@@ -411,7 +411,7 @@ describe("Store", () => {
     const first = claim();
     expect(first.job.fingerprint).toBe(duplicate.job.fingerprint);
     const openCap = { per_company: 3 };
-    expect(store.claimNext({ worker, caps: openCap })).toBeNull();
+    expect(store.claimNext({ worker: "worker-b", caps: openCap })).toBeNull();
     await store.record(first.attempt_id, submitted, { worker });
     expect(store.claimNext({ worker, caps: openCap })).toBeNull();
   });
@@ -489,7 +489,9 @@ describe("Store", () => {
     ).job;
     expect(alias.company_norm).toBe(first.company_norm);
     claim();
-    expect(store.claimNext({ worker, caps: { per_company: 3 } })).toBeNull();
+    expect(
+      store.claimNext({ worker: "worker-b", caps: { per_company: 3 } }),
+    ).toBeNull();
   });
 
   it("rolls back the job state, reservation, and attempt if appending the claim event fails", () => {
@@ -678,7 +680,7 @@ describe("Store", () => {
       ),
     ).rejects.toMatchObject({ code: "INVALID_INPUT" });
     expect(store.getAnswers(attempt_id)).toEqual([]);
-    expect(store.claimNext({ worker, caps })).toBeNull();
+    expect(store.claimNext({ worker: "worker-b", caps })).toBeNull();
     expect(
       store.skip(
         attempt_id,
@@ -703,13 +705,13 @@ describe("Store", () => {
     store.addJob(seed("marked", { score: 10 }));
     store.addJob(seed("unmarked", { company: "Other Example Company" }));
     const marked = claim();
-    const unmarked = claim();
+    const unmarked = claim("worker-b");
     store.markClick(marked.attempt_id, undefined, undefined, { worker });
     vi.setSystemTime(new Date("2025-01-01T00:30:00Z"));
     store.addJob(
       seed("fresh", { company: "Third Example Company", title: "Fresh title" }),
     );
-    const fresh = claim();
+    const fresh = claim("worker-c");
     store.addJob(seed("duplicate", { ats: "lever", score: 8 }));
     expect(store.reclaimStale(30)).toEqual({ uncertain: [], requeued: [] });
     vi.setSystemTime(new Date("2025-01-01T00:31:00Z"));
@@ -726,11 +728,12 @@ describe("Store", () => {
       released_at: expect.any(String),
     });
     expect(store.getAttempt(fresh.attempt_id)?.released_at).toBeNull();
-    expect(claim()).toMatchObject({
+    expect(claim("worker-b")).toMatchObject({
       job: { id: unmarked.job.id },
       attempt_id: expect.any(Number),
+      resumed: false,
     });
-    expect(store.claimNext({ worker, caps })).toBeNull();
+    expect(store.claimNext({ worker: "worker-d", caps })).toBeNull();
     expect(store.stats()).toEqual([
       { key: null, status: "SUBMIT_UNCERTAIN", count: 1 },
       { key: null, status: "claimed", count: 2 },
@@ -746,7 +749,7 @@ describe("Store", () => {
     const first = store.claimNext(capped);
     if (!first) throw new Error("Expected a claim");
     vi.setSystemTime(new Date("2025-01-02T00:01:00Z"));
-    expect(store.claimNext(capped)).toBeNull();
+    expect(store.claimNext({ ...capped, worker: "worker-b" })).toBeNull();
     await store.record(first.attempt_id, submitted, { worker });
     expect(store.claimNext(capped)).toBeNull();
     vi.setSystemTime(new Date("2025-01-03T00:01:00Z"));
@@ -755,6 +758,89 @@ describe("Store", () => {
       { key: "2025-01-02", status: "SUBMITTED", count: 1 },
       { key: "2025-01-03", status: "claimed", count: 1 },
     ]);
+  });
+
+  describe("recovering a lost claim token", () => {
+    const open = { per_company: 3, daily: null };
+
+    it("returns the same worker's open, unmarked attempt without reserving again", () => {
+      const first = store.addJob(seed("first", { score: 9 })).job;
+      store.addJob(seed("second", { company: "Other Example" }));
+      const original = claim();
+      const usage = () =>
+        inspect((db) =>
+          db
+            .prepare("SELECT sum(reserved) AS reserved FROM company_caps")
+            .get(),
+        );
+      const before = usage();
+      for (const job_id of [undefined, first.id])
+        expect(store.claimNext({ worker, caps: open, job_id })).toEqual({
+          ...original,
+          resumed: true,
+        });
+      expect(usage()).toEqual(before);
+      expect(
+        inspect((db) =>
+          db
+            .prepare(
+              "SELECT count(*) AS count FROM events WHERE kind = 'attempt.claim_resumed'",
+            )
+            .get(),
+        ),
+      ).toEqual({ count: 2 });
+      expect(() =>
+        store.claimNext({ worker: "worker-b", caps: open, job_id: first.id }),
+      ).toThrow(expect.objectContaining({ code: "CONFLICT" }));
+    });
+
+    it("claims a different chosen job normally while holding another", () => {
+      store.addJob(seed("first", { score: 9 }));
+      const second = store.addJob(
+        seed("second", { company: "Other Example" }),
+      ).job;
+      const held = claim();
+      const chosen = store.claimNext({
+        worker,
+        caps: open,
+        job_id: second.id,
+      });
+      expect(chosen).toMatchObject({ resumed: false, job: { id: second.id } });
+      expect(chosen?.attempt_id).not.toBe(held.attempt_id);
+    });
+
+    it("never resumes a click-marked attempt or another session's attempt", () => {
+      store.addJob(seed("first", { score: 9 }));
+      store.addJob(seed("second", { company: "Other Example", score: 5 }));
+      store.addJob(seed("third", { company: "Third Example" }));
+      const marked = claim();
+      store.markClick(marked.attempt_id, undefined, undefined, { worker });
+      const next = store.claimNext({ worker, caps: open });
+      expect(next).toMatchObject({
+        resumed: false,
+        job: { ats_job_id: "second" },
+      });
+      inspect((db) =>
+        db
+          .prepare("UPDATE attempts SET worker_session = 'old' WHERE id = ?")
+          .run(next?.attempt_id ?? 0),
+      );
+      expect(store.claimNext({ worker, caps: open })).toMatchObject({
+        resumed: false,
+        job: { ats_job_id: "third" },
+      });
+    });
+
+    it("reclaims a stale attempt instead of resuming it", () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
+      store.addJob(seed("first"));
+      const original = claim();
+      vi.setSystemTime(new Date("2026-01-01T01:01:00Z"));
+      const again = claim();
+      expect(again).toMatchObject({ resumed: false, job: original.job });
+      expect(again.claim_token).not.toBe(original.claim_token);
+    });
   });
 
   describe("claiming a chosen job", () => {
@@ -792,7 +878,9 @@ describe("Store", () => {
       ).toEqual({
         payload: JSON.stringify({ job_id: chosen.id, chosen: true }),
       });
-      expect(store.claimNext({ worker, caps: open })?.job.id).toBe(top.id);
+      expect(store.claimNext({ worker: "worker-b", caps: open })?.job.id).toBe(
+        top.id,
+      );
     });
 
     it("returns NOT_FOUND for an unknown job", () => {
@@ -818,7 +906,7 @@ describe("Store", () => {
 
     it("refuses a job that is already claimed", () => {
       const { job } = store.addJob(seed("taken"));
-      store.claimNext({ worker, caps: open, job_id: job.id });
+      store.claimNext({ worker: "worker-b", caps: open, job_id: job.id });
       expect(refusal(job.id)).toMatchObject({
         code: "CONFLICT",
         details: { job_id: job.id, reason: "not_ready", status: "claimed" },

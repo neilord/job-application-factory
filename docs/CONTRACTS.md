@@ -310,17 +310,19 @@ interface ClaimOptions {
   worker: string;
   caps: { per_company: number; daily?: number | null };
   worker_session?: string;
+  job_id?: number;
 }
 interface ClaimOwner {
   claim_token?: string;
   worker?: string;
 }
 interface Claim {
-  job: Job;
-  snapshot: JobSnapshot | null;
   attempt_id: number;
   claim_token: string;
   rehearsal: boolean;
+  resumed: boolean;
+  job: Job;
+  snapshot: JobSnapshot | null;
 }
 interface ManualJob {
   company: string;
@@ -417,6 +419,16 @@ interface StatsSummary {
   Unlike the default claim, a reached daily cap is a refusal rather than a
   null result. The `attempt.claimed` event payload adds `chosen: true`. `claimableSlots` is a dry run that counts
   distinct eligible jobs up to the remaining company and daily caps.
+- Claiming is idempotent for a lost token. After STOP, drain, and stale
+  reclaim, if the same `worker` with the same `worker_session` (both unset
+  for an interactive claim) holds an open attempt with no click marker,
+  `claimNext` returns that attempt, its original `claim_token`, snapshot, and
+  `rehearsal` flag with `resumed: true`. With `job_id`, only an attempt on
+  that job counts; otherwise the newest held attempt is returned. Nothing is
+  reserved and no attempt is created; an `attempt.claim_resumed` event is
+  logged. A different worker or session still gets `CONFLICT` (`not_ready`,
+  status `claimed`) for that job, and a click-marked attempt is never
+  resumed. New claims return `resumed: false`.
 - `markClick`, `record`, and `skip` verify ownership. Pass the claim token
   returned by `next --claim` with `--claim-token` or `JAF_CLAIM_TOKEN`.
   Alternatively, pass the matching worker name with `--worker` or
@@ -668,9 +680,12 @@ Success includes `"ok": true` plus the command's fields. `next --claim`
 accepts `--worker` or `JAF_WORKER`, and `--job <id>` to claim one chosen job
 instead of the top of the queue (refusals are described under the store
 claim contract). `--job` requires `--claim` and a positive integer ID, or
-returns `USAGE`. A claim includes `job`, `snapshot`,
-`attempt_id`, `claim_token`, `language`, `answer_language`, and
-`suggested_cv_variant`. `language` copies the pinned snapshot's ISO 639-1
+returns `USAGE`. A claim includes `attempt_id`, `claim_token`, `rehearsal`,
+`resumed`, `job`, `language`, `answer_language`, `suggested_cv_variant`, and
+`snapshot`, in that key order: the token comes first and the long description
+last, so a truncated read (for example through `head`) still recovers the
+token. If the response is lost anyway, run the same `next --claim` again with
+the same worker to get the open attempt back (see the store claim contract). `language` copies the pinned snapshot's ISO 639-1
 code when its confidence meets the screening threshold (0.2). Below the
 threshold, `language` is null and an available detected code is reported as
 `language_guess`. `answer_language` uses `language` in `posting` mode when
@@ -686,7 +701,9 @@ configuration order breaks ties. When no family matches, the three passes
 run again with simple English plurals folded on both sides, so "Solution
 Engineer" matches "Solutions Engineer". Screening and ranking use the same
 matcher. An empty queue
-returns all seven fields as null and exits zero. A claim also includes
+returns these seven fields as null and exits zero: `attempt_id`,
+`claim_token`, `job`, `snapshot`, `language`, `answer_language`, and
+`suggested_cv_variant`. A claim also includes
 `rehearsal: boolean`; when true, the worker must not submit. `record` reads a JSON
 array of `AnswerInput` and returns the finalized `attempt`. Use `[]` when
 no questions were answered.

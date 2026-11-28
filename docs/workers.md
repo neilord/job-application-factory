@@ -121,6 +121,13 @@ run `jaf workers start` from a normal terminal.
   orphan recovery. An interactive claim also reclaims claims stale for 60
   minutes. Unmarked jobs can become eligible again. Check any
   `SUBMIT_UNCERTAIN` attempt before deciding what to do next.
+- **Lost claim token.** If a `next --claim` response is cut off or lost, run
+  the same `jaf next --claim --worker <name>` (with or without `--job`) again.
+  While that worker and session hold an open attempt with no click marker,
+  the claim returns it with the original `claim_token` and `resumed: true`
+  instead of claiming another job. Other workers still get `CONFLICT`.
+  `attempt_id` and `claim_token` lead the JSON, so prefer reading the whole
+  response over piping it through `head`.
 - **Browser down or too many tabs.** The supervisor first tries to close
   idle workers' tagged tabs when the page count is high. It drains workers
   before restarting Chrome or using a changed DevTools endpoint. If a Chrome

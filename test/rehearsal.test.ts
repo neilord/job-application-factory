@@ -40,8 +40,8 @@ describe("rehearsal mode", () => {
     temp.cleanup();
   });
 
-  function claim() {
-    const result = store.claimNext({ worker, caps });
+  function claim(name = worker) {
+    const result = store.claimNext({ worker: name, caps });
     if (!result) throw new Error("Expected a claim");
     return result;
   }
@@ -197,8 +197,10 @@ describe("rehearsal mode", () => {
     store.addJob(seed("unmarked"));
     store.addJob(seed("marked", { company: "Marked Example" }));
     const unmarked = claim();
-    const marked = claim();
-    store.markClick(marked.attempt_id, undefined, undefined, { worker });
+    const marked = claim("worker-b");
+    store.markClick(marked.attempt_id, undefined, undefined, {
+      worker: "worker-b",
+    });
     store.setRehearsal(true);
     expect(() =>
       store.markClick(unmarked.attempt_id, undefined, undefined, { worker }),
@@ -217,7 +219,7 @@ describe("rehearsal mode", () => {
       await store.record(
         marked.attempt_id,
         { ...drafted, status: "SUBMITTED", evidence: "Example confirmation" },
-        { worker },
+        { worker: "worker-b" },
       ),
     ).toMatchObject({ status: "SUBMITTED", rehearsal: false });
   });

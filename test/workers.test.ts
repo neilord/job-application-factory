@@ -16,8 +16,8 @@ let temp: ReturnType<typeof temporaryWorkspace>;
 let store: Store;
 let abort: AbortController;
 const caps = { per_company: 3 };
-const claim = () => {
-  const result = store.claimNext({ worker: "test-worker", caps });
+const claim = (worker = "test-worker") => {
+  const result = store.claimNext({ worker, caps });
   if (!result) throw new Error("Expected an eligible claim");
   return result.attempt_id;
 };
@@ -78,7 +78,7 @@ it("applies a rate-limit hold only to the affected ATS and expires it from the o
   expect(store.getAttempt(claim())?.job_id).toBe(eligible.id);
 
   vi.setSystemTime(new Date("2026-01-01T00:30Z"));
-  expect(store.getAttempt(claim())?.job_id).toBe(held.id);
+  expect(store.getAttempt(claim("other-worker"))?.job_id).toBe(held.id);
   expect(store.refreshAtsHolds(30)).toEqual([]);
 });
 

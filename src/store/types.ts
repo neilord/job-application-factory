@@ -256,11 +256,13 @@ export interface ClaimOptions {
 }
 
 export interface Claim {
-  job: Job;
-  snapshot: JobSnapshot | null;
   attempt_id: number;
   claim_token: string;
   rehearsal: boolean;
+  /** True when the worker already held this open, unmarked attempt. */
+  resumed: boolean;
+  job: Job;
+  snapshot: JobSnapshot | null;
 }
 
 export interface ReclaimResult {

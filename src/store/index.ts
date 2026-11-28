@@ -1191,6 +1191,8 @@ export class Store {
       const time = new Date();
       this.reclaimStaleWithinTransaction(staleClaimMinutes, time);
       const now = time.toISOString();
+      const held = this.heldClaim(worker, worker_session ?? null, job_id, now);
+      if (held) return held;
       const row =
         job_id === undefined
           ? this.eligibleJobs(caps, 1, now)[0]
@@ -1232,13 +1234,57 @@ export class Store {
       });
 
       return {
-        job: unwrapJob({ ...row, status: "claimed" }),
-        snapshot,
         attempt_id: attemptId,
         claim_token: token,
         rehearsal,
+        resumed: false,
+        job: unwrapJob({ ...row, status: "claimed" }),
+        snapshot,
       };
     });
+  }
+
+  /**
+   * The worker's own open attempt that has no click marker, so a lost claim
+   * token can be recovered by claiming again. With `jobId`, only an attempt on
+   * that job counts. The session must match so supervised workers that share
+   * a name never receive each other's tokens.
+   */
+  private heldClaim(
+    worker: string,
+    session: string | null,
+    jobId: number | undefined,
+    now: string,
+  ): Claim | null {
+    const attempt = this.db
+      .prepare(`
+      SELECT * FROM attempts
+      WHERE worker = ? AND worker_session IS ? AND released_at IS NULL
+        AND click_marker_at IS NULL AND status IS NULL
+        AND (? IS NULL OR job_id = ?)
+      ORDER BY claimed_at DESC, id DESC LIMIT 1
+    `)
+      .get(worker, session, jobId ?? null, jobId ?? null) as
+      | AttemptState
+      | undefined;
+    if (!attempt) return null;
+    const row = this.db
+      .prepare("SELECT * FROM jobs WHERE id = ?")
+      .get(attempt.job_id) as unknown as JobRow;
+    this.event(now, worker, "attempt.claim_resumed", attempt.id, {
+      job_id: attempt.job_id,
+    });
+    return {
+      attempt_id: attempt.id,
+      claim_token: attempt.claim_token,
+      rehearsal: Boolean(attempt.rehearsal),
+      resumed: true,
+      job: unwrapJob(row),
+      snapshot:
+        attempt.snapshot_id === null
+          ? null
+          : this.getSnapshot(attempt.snapshot_id),
+    };
   }
 
   /**
