@@ -816,6 +816,78 @@ describe("role-family title matching", () => {
     expect(roleFamily(title, [backend])).toBeUndefined();
   });
 
+  it.each([
+    "Senior Full Stack Backend Engineer",
+    "Senior Full-Stack Backend Engineer",
+    "Senior Backend Payments Engineer",
+    "Senior Platform Backend Developer",
+    "Staff Cloud Platform Engineer",
+    "Senior Backend Development Engineer",
+  ])("matches %s with non-role inserted words", (title) => {
+    expect(roleFamily(title, [backend])?.name).toBe("backend");
+  });
+
+  describe("role-changing inserted words", () => {
+    const family = (name: string, title: string) => ({
+      name,
+      titles: [title],
+      synonyms: [],
+      cv_variant: name,
+    });
+    const software = family("software", "Software Engineer");
+    const product = family("product", "Product Manager");
+    const data = family("data", "Data Engineer");
+    const backendOnly = family("backend", "Backend Engineer");
+    const account = family("account", "Account Executive");
+
+    it.each([
+      ["Software Quality Assurance Engineer", software],
+      ["Software Test Engineer", software],
+      ["Software Sales Engineer", software],
+      ["Software Pre-Sales Engineer", software],
+      ["Software Support Engineer", software],
+      ["Software Implementation Engineer", software],
+      ["Software License Compliance Engineer", software],
+      ["Senior Software QA Engineer", software],
+      ["Software Data Engineer", software],
+      ["Software Security Engineer", software],
+      ["Product Marketing Manager", product],
+      ["Product Operations Manager", product],
+      ["Product Support Manager", product],
+      ["Product Design Manager", product],
+      ["Data Center Engineer", data],
+      ["Data Entry Engineer", data],
+      ["Data Quality Engineer", data],
+      ["Backend Support Engineer", backendOnly],
+      ["Backend QA Engineer", backendOnly],
+      ["Account Management Executive", account],
+    ])("does not match %s", (title, target) => {
+      expect(roleFamily(title, [target])).toBeUndefined();
+    });
+
+    it.each([
+      ["Senior Software Engineer", software],
+      ["Software Python Engineer", software],
+      ["Software Golang Engineer", software],
+      ["Senior Product Manager", product],
+      ["Product Payments Manager", product],
+      ["Senior Data Platform Engineer", data],
+      ["Backend Java Engineer", backendOnly],
+      ["Backend API Engineer", backendOnly],
+      ["Account Executive", account],
+    ])("still matches %s", (title, target) => {
+      expect(roleFamily(title, [target])?.name).toBe(target.name);
+    });
+
+    it("leaves exact and contiguous matches alone", () => {
+      expect(roleFamily("Data Engineer", [data])?.name).toBe("data");
+      expect(roleFamily("Senior QA Data Engineer", [data])?.name).toBe("data");
+      expect(roleFamily("Sales Account Executive", [account])?.name).toBe(
+        "account",
+      );
+    });
+  });
+
   it("prefers a contiguous match in a later family over a spaced one", () => {
     const python = {
       name: "python",

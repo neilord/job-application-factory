@@ -17,12 +17,104 @@ export function hasPhrase(value: string, phrase: string): boolean {
 // "Backend Lead / Data Engineer". A bare hyphen ("Front-end") is not one.
 const TITLE_SEGMENT = /\s+[-\u2013\u2014]\s+|[/|,()]/u;
 
+// Words that may not be inserted into a spaced match, because they change the
+// role rather than qualify it: "Software Test Engineer" is not a "Software
+// Engineer", "Product Marketing Manager" is not a "Product Manager", and
+// "Account Management Executive" is not an "Account Executive". Seniority,
+// languages, stacks and product areas ("Senior", "Python", "Full Stack",
+// "Payments", "Platform", "Development") stay insertable. Deliberately left
+// out because they are usually still the same role: "automation",
+// "integration", "systems", "ml", "growth", "technical". The list is lowercase
+// and matched against whole tokens after normalization, so "Pre-Sales" is
+// caught by "sales" and "Help Desk" by "help".
+export const ROLE_CHANGING_WORDS: ReadonlySet<string> = new Set([
+  // Testing and quality
+  "qa",
+  "qc",
+  "quality",
+  "assurance",
+  "test",
+  "testing",
+  "tester",
+  "sdet",
+  // Sales, accounts and customer-facing
+  "sales",
+  "presales",
+  "solution",
+  "solutions",
+  "customer",
+  "success",
+  "account",
+  "accounts",
+  "partner",
+  "partners",
+  "partnerships",
+  "business",
+  "consulting",
+  // Support and delivery
+  "support",
+  "help",
+  "helpdesk",
+  "desk",
+  "service",
+  "services",
+  "field",
+  "implementation",
+  "operations",
+  "ops",
+  // Facilities and other engineering disciplines
+  "center",
+  "centre",
+  "entry",
+  "network",
+  "networking",
+  "hardware",
+  "electrical",
+  "mechanical",
+  "manufacturing",
+  "it",
+  "security",
+  // Compliance, legal and finance
+  "compliance",
+  "license",
+  "licensing",
+  "legal",
+  "risk",
+  "audit",
+  "finance",
+  "financial",
+  "accounting",
+  // Management
+  "management",
+  "manager",
+  "director",
+  "program",
+  "project",
+  // Other functions
+  "data",
+  "analytics",
+  "analyst",
+  "research",
+  "design",
+  "ux",
+  "marketing",
+  "content",
+  "recruiting",
+  "recruitment",
+  "recruiter",
+  "talent",
+  "hr",
+  "people",
+]);
+
 // Like hasPhrase, but the phrase's words may be spread out, in order, with at
 // most `maxInserted` extra words between them in total, within one title
-// segment. Words must match whole: "Senior Backend Python Developer" contains
-// "Senior Backend Developer", but "Senior Data Engineer" does not contain
-// "Senior Backend Engineer", and "Backend Lead / Data Engineer" does not
-// contain "Backend Engineer".
+// segment, and no inserted word may be in ROLE_CHANGING_WORDS. Words must
+// match whole: "Senior Backend Python Developer" contains "Senior Backend
+// Developer", but "Senior Data Engineer" does not contain "Senior Backend
+// Engineer", "Backend Lead / Data Engineer" does not contain "Backend
+// Engineer", and "Software Test Engineer" does not contain "Software
+// Engineer".
 export function hasSpacedPhrase(
   value: string,
   phrase: string,
@@ -40,6 +132,7 @@ export function hasSpacedPhrase(
       const limit = Math.min(tokens.length, start + span);
       for (let i = start + 1; i < limit && next < target.length; i++) {
         if (tokens[i] === target[next]) next++;
+        else if (ROLE_CHANGING_WORDS.has(tokens[i] as string)) return false;
       }
       return next === target.length;
     });
