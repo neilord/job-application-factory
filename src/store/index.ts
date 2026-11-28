@@ -1277,7 +1277,11 @@ export class Store {
         for (const { key, status, count } of reasons) {
           if (status === "SUBMITTED") summary.submitted += count;
           if (status === "SUBMIT_UNCERTAIN") summary.uncertain += count;
-          if (status === "SUBMIT_UNCERTAIN" || status === "NEEDS_USER")
+          if (
+            status === "SUBMIT_UNCERTAIN" ||
+            status === "NEEDS_USER" ||
+            status === "MANUAL"
+          )
             summary.needs_user_review += count;
           if (status === "SKIPPED")
             summary.skipped_by_reason[key ?? "UNKNOWN"] = count;

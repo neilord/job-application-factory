@@ -998,14 +998,18 @@ describe("compiled jaf CLI", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(`${day}T12:00Z`));
     try {
-      for (const [index, status] of [
-        "SUBMITTED",
-        "SUBMIT_UNCERTAIN",
-        "BLOCKED",
-        "FIT",
-        "FIT",
-        "LANGUAGE",
-      ].entries()) {
+      for (const [index, status] of (
+        [
+          "SUBMITTED",
+          "SUBMIT_UNCERTAIN",
+          "BLOCKED",
+          "FIT",
+          "FIT",
+          "LANGUAGE",
+          "MANUAL",
+          "NEEDS_USER",
+        ] as const
+      ).entries()) {
         const ats = index % 2 === 0 ? "ashby" : "lever";
         const company =
           index % 2 === 0 ? "Example Company LLC" : "Example Company, Inc.";
@@ -1027,11 +1031,7 @@ describe("compiled jaf CLI", () => {
             },
             { claim_token: claim.claim_token },
           );
-        else if (
-          status === "SUBMITTED" ||
-          status === "SUBMIT_UNCERTAIN" ||
-          status === "BLOCKED"
-        )
+        else
           await store.record(
             claim.attempt_id,
             {
@@ -1054,7 +1054,7 @@ describe("compiled jaf CLI", () => {
     const summary = {
       submitted: 1,
       uncertain: 1,
-      needs_user_review: 1,
+      needs_user_review: 3,
       skipped_by_reason: { FIT: 2, LANGUAGE: 1 },
       blocked: 1,
     };

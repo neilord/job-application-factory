@@ -399,7 +399,7 @@ interface StatsSummary {
   `null` for rows without a reason. Company grouping uses the normalized
   company name. Reclaimed unmarked attempts are omitted. `statsReport`
   reads the grouped counts and workspace-wide summary under one snapshot.
-  `needs_user_review` counts `NEEDS_USER` and `SUBMIT_UNCERTAIN` outcomes.
+  `needs_user_review` counts `NEEDS_USER`, `SUBMIT_UNCERTAIN`, and `MANUAL` outcomes.
 
 ### Developer seeding
 
