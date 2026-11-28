@@ -352,6 +352,15 @@ describe("residency lists in descriptions", () => {
     },
   );
 
+  it("reads a list on a posting with no known work mode", () => {
+    expect(
+      gates(
+        { location: "EMEA" },
+        "We are looking for candidates in the UK or Germany.",
+      ),
+    ).toContain("residency");
+  });
+
   it.each([
     "You must be based in Germany or Austria.",
     "You must be based in Germany.",

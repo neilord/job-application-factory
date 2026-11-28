@@ -595,11 +595,13 @@ export function screenJob(
     outsideResidence(titleRemoteScope(job.title, preferences.geography_aliases))
   )
     block("residency", `Title limits the remote role to: ${job.title}`);
-  // Description lists of candidate locations restrict remote roles. An onsite
-  // or hybrid role, or one whose location already names the home country,
-  // decides residence by its location, and company copy that names other
-  // places must not park it.
-  const remotePosting = workMode === "remote" || /\bremote\b/iu.test(location);
+  // Description lists of candidate locations restrict roles that may be
+  // remote. An explicitly onsite or hybrid role, or one whose location already
+  // names the home country, decides residence by its location, and company
+  // copy that names other places must not park it.
+  const remotePosting =
+    (workMode !== "onsite" && workMode !== "hybrid") ||
+    /\bremote\b/iu.test(location);
   const namesHome = location.split(";").some((segment) => {
     const countries = locationCountries(segment, preferences.geography_aliases);
     return countries.length === 1 && countries[0] === homeCountry;

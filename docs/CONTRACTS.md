@@ -828,9 +828,9 @@ list resolves to places that exclude the profile's country. Lists may name
 countries, regions, or cities, and end at the first item that is not a place.
 A list phrase must name candidates, applicants, applications, or residents, so
 "we are hiring engineers in Berlin" or "companies hiring talent in Germany" is
-not a list. The phrase lists apply only to a posting that is remote (by work
-mode or a `remote` location label) and whose location does not name the home
-country, such as "Lisbon, Portugal". `willing_to_relocate: true` passes the
+not a list. The phrase lists apply only to a posting that is not explicitly
+onsite or hybrid (or has a `remote` location label) and whose location does
+not name the home country, such as "Lisbon, Portugal". `willing_to_relocate: true` passes the
 lists and the "must be based in", "must live in", and "must reside in" clauses
 unless the clause says "currently". "Residency in A" passes it only when the
 clause offers relocation.
