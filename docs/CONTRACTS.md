@@ -826,11 +826,15 @@ on the latest snapshot. Both fields start as `null` on a new or migrated
 snapshot. No posting is re-fetched for language detection.
 
 All rule gates still run. Rule gates skip clauses under preferred
-qualification or benefit headings, such as "What we offer" or "The perks of
-being a …", unless the clause itself says it is required. The next
-recognized heading ends the section. A benefit section also ends at a
-Markdown heading or a short line that is not a list item and has no sentence
-punctuation, as a converted HTML heading reads. An offer of language
+qualification headings unless the clause itself says it is required. The
+next recognized heading ends the section. Under a benefit heading, such as
+"What we offer" or "The perks of being a …", only the list items directly
+below it (lines starting with a bullet or a number) skip the language gate,
+unless the item says it is required; every other gate still runs on them.
+Any other line ends the benefit section, and so does a list item that reads
+as a heading: one that ends with a colon, is a recognized heading (with or
+without a bullet or number such as "2. Requirements"), or opens with a
+requirement heading phrase such as "What you need to succeed". An offer of language
 classes, lessons or courses is not a language requirement unless the same
 part of the clause states a proficiency level. English and low-confidence
 descriptions use the rule result. For confidently non-English descriptions with no rule failure,

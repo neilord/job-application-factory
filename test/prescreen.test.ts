@@ -120,12 +120,9 @@ describe("prescreen gates", () => {
 
   it.each([
     payablPerks,
-    "What we offer:\n* Mentoring from engineers with 10 years of experience.",
-    "Perks & benefits\n- Fluent Greek colleagues and 10 years of experience to learn from.",
-    "What's in it for you?\nCoaching from leads with 10 years of experience.",
-    "Why join us?\n- Work with mentors who have 10 years of experience.",
-    "Was wir dir bieten:\n- Mentoring von Kollegen mit 10 years of experience.",
-    "The perks of being a payabl.er:\n* Mentoring from engineers with 10 years of experience.",
+    `\n${payablPerks.replaceAll("\n", "\n\n")}\n`,
+    "Perks & benefits\n- Fluent Greek colleagues to learn from.",
+    "Why join us?\n1. Native Greek speakers on every team.",
     "Fluent English required, free Greek classes provided.",
     "Join free Greek language classes, twice a week.",
     "Weekly lessons in Greek help you speak like a local.",
@@ -170,6 +167,94 @@ describe("prescreen gates", () => {
     expect(
       screenJob(job, description, { profile: profiles, preferences }),
     ).toEqual([{ gate, result: "fail", evidence: expect.any(String) }]);
+  });
+
+  // A benefit heading relaxes only the language gate, and only for the list
+  // items directly under it; any other line ends the benefit section.
+  const needsSponsorship = {
+    ...profiles,
+    work_authorization: {
+      US: { authorized: true, requires_sponsorship: true },
+    },
+  };
+  it.each([
+    [
+      "Requirements:\n- 3 years of experience\nBenefits:\n- Gym\n- Health insurance\nAcme is an equal opportunity employer. We are unable to sponsor or take over sponsorship of an employment visa at this time.",
+      "sponsorship",
+    ],
+    [
+      "What we offer:\nHealth insurance, 401k.\nWe are unable to sponsor visas for this position.",
+      "sponsorship",
+    ],
+    [
+      "Requirements:\n- 3 years of experience\nWhat we offer:\nHealth insurance, 401k.\nWe are unable to sponsor visas for this position.",
+      "sponsorship",
+    ],
+    ["Benefits:\n- Visa sponsorship is not available.", "sponsorship"],
+  ])("screens sponsorship near benefits in %s", (description, gate) => {
+    expect(
+      screenJob(job, description, {
+        profile: needsSponsorship,
+        preferences,
+      }),
+    ).toMatchObject([{ gate, result: "fail" }]);
+  });
+
+  it.each([
+    [
+      "Benefits:\n- Gym\nThis position requires an active TS/SCI clearance.",
+      ["clearance"],
+    ],
+    ["Benefits:\n- Gym\n- Active TS/SCI clearance required.", ["clearance"]],
+    [
+      "Why join Acme?\nWe are a fast-growing startup. Candidates will need fluent German and 8+ years of experience.",
+      ["years"],
+    ],
+    [
+      "Perks: Free lunch.\nYou will have 8+ years of experience building APIs.\nFluent German (C1).",
+      ["years", "language"],
+    ],
+    ["Perks:\n* 10 years of experience", ["years"]],
+    ["Benefits:\n- Gym\n2. Requirements\n- Fluent German", ["language"]],
+    ["Benefits:\n- Gym\n1) Requirements\n- Fluent German (C1)", ["language"]],
+    [
+      "Benefits:\n- Gym\n3. Qualifications\n- Native German speaker",
+      ["language"],
+    ],
+    [
+      "What we offer:\n* Mentoring from engineers with 10 years of experience.",
+      ["years"],
+    ],
+    ...[
+      "Requirements (must-have):",
+      "Your profile – what you bring:",
+      "Requisitos (imprescindibles):",
+      "Skills & experience (essential):",
+      "2. Requirements:",
+      "2. Requirements",
+      "1) Requirements",
+      "3. Qualifications",
+      "- Requirements:",
+      "- What you need to succeed",
+      "* Requirements (must-have)",
+      "Requirements",
+    ].map(
+      (heading) =>
+        [
+          `Benefits:\n- Gym\n- Free lunch\n${heading}\n- Fluent German\n- 8+ years of experience in Java`,
+          ["language", "years"],
+        ] as [string, string[]],
+    ),
+  ])("screens every other gate near benefits in %s", (description, gates) => {
+    expect(
+      screenJob(job, description, { profile: profiles, preferences }),
+    ).toEqual(
+      gates.map((gate) => ({
+        gate,
+        result: "fail",
+        evidence: expect.any(String),
+      })),
+    );
   });
 
   it.each(["Paris, France", "Remote - UK", "Remote - European Union"])(

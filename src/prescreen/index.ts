@@ -173,25 +173,29 @@ const organizationSubject =
 const newQualification =
   /^(?:an? |the )?(?:(?:ability|eligibility) to obtain|(?:must|you (?:must|need|have|bring|possess)|we require)\b)/iu;
 
+// A list item: a bullet glyph or a number ("1." / "2)") followed by a space.
+const listItem = /^\s*(?:[-*•◦▪]|\d{1,2}[.)])\s+/u;
+// A list item that opens with a requirement heading phrase, such as
+// "- What you need to succeed" or "2. Requirements (must-have)", reads as a
+// heading and ends a benefit section even though it is not an exact match.
+const requirementHeadingStart = new RegExp(
+  `${standardHeading.source.replace(/\$$/u, "")}(?![\\p{L}])`,
+  "iu",
+);
+
 function postingClauses(description: string) {
   let section = "";
   const clauses: {
     text: string;
     optional: boolean;
     applicationSection: boolean;
+    benefitItem: boolean;
   }[] = [];
   for (const line of description.split(/\r?\n/u)) {
-    const value = line.trim().replace(/^(?:[-*•]\s+|#+\s+)/u, "");
-    // Benefit headings are free-form, so a benefit section also ends at the
-    // next heading-like line: a Markdown heading or a short line that is not a
-    // list item and has no sentence punctuation, as htmlToText makes of <h3>.
-    // The line is still screened, so a lone requirement is not hidden.
-    if (
-      isBenefitHeading(section) &&
-      (/^\s*#+\s/u.test(line) ||
-        (!/^\s*[-*•]\s/u.test(line) && /^[\p{L}][^.!;,:]{0,79}$/u.test(value)))
-    )
-      section = "";
+    if (!line.trim()) continue;
+    const value = line
+      .trim()
+      .replace(/^(?:[-*•◦▪]\s+|\d{1,2}[.)]\s+|#+\s+)/u, "");
     const colon = value.indexOf(":");
     const heading = (colon < 0 ? value : value.slice(0, colon)).trim();
     const recognized =
@@ -199,6 +203,16 @@ function postingClauses(description: string) {
       optionalHeading.test(heading) ||
       standardHeading.test(heading) ||
       isBenefitHeading(heading);
+    // A benefit heading only covers the list items directly under it. Any
+    // other line, including a list item that reads as a heading, ends the
+    // section, so a requirement after the perks is screened normally.
+    const benefitItem =
+      isBenefitHeading(section) &&
+      listItem.test(line) &&
+      !recognized &&
+      !requirementHeadingStart.test(heading) &&
+      !value.endsWith(":");
+    if (isBenefitHeading(section) && !benefitItem) section = "";
     if (
       recognized ||
       (colon === value.length - 1 &&
@@ -220,9 +234,11 @@ function postingClauses(description: string) {
             text,
             optional:
               optional.test(text) ||
-              ((optionalHeading.test(section) || isBenefitHeading(section)) &&
-                !mandatory.test(text)),
+              (optionalHeading.test(section) && !mandatory.test(text)),
             applicationSection: applicationHeading.test(section),
+            // Perks such as "Free Greek classes" mention a language without
+            // requiring it; only the language gate is relaxed for them.
+            benefitItem: benefitItem && !mandatory.test(text),
           });
       };
       for (let i = 1; i < parts.length; i += 2) {
@@ -448,13 +464,16 @@ export function screenJob(
   const clearanceRules = clearancePatterns(
     preferences.screening.clearance_terms,
   );
-  for (const { text: clause, optional, applicationSection } of postingClauses(
-    description,
-  )) {
+  for (const {
+    text: clause,
+    optional,
+    applicationSection,
+    benefitItem,
+  } of postingClauses(description)) {
     if (hasApplicationAiPolicy(clause, applicationSection))
       block("ai_policy", clause);
     if (optional) continue;
-    if (languageRequirement(clause, profile, languages))
+    if (!benefitItem && languageRequirement(clause, profile, languages))
       block("language", clause);
     const maxYears = preferences.max_years_required;
     if (maxYears !== null && yearsRequired(clause) > maxYears)
