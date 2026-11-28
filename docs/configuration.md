@@ -149,11 +149,29 @@ Ranking recognizes `role_family`, `geography`, `work_mode`, `stack`, `domain`,
 matches, then whole phrases, then the term's words in order with at most two
 extra words inserted in total, using configuration order for ties. An
 inserted-words match must lie within one part of the title, where `/`, `|`,
-`,`, `(`, `)` and a hyphen or dash with spaces on both sides separate parts. For
-example, "Senior Backend Python Developer" matches the synonym "Senior Backend
+`,`, `(`, `)` and a hyphen or dash with spaces on both sides separate parts.
+An inserted-words match also fails when the title contains, anywhere and
+outside the term's own words, a word that changes the role, such as "QA",
+"Test", "Sales", "Support", "Implementation", "Verification", "Marketing",
+"Operations", "Center", "Entry", "Compliance", "Management", "Engineering",
+"Data" or "Security"; the full list is `ROLE_CHANGING_WORDS` in
+`src/matching.ts`, and dotted forms such as "Q.A." count. Seniority, languages,
+stacks and product areas ("Python", "Full Stack", "Payments", "Platform",
+"Development") may be inserted. For example, "Senior Backend Python Developer"
+and "Senior Python Backend Developer" match the synonym "Senior Backend
 Developer", but "Senior Data Engineer" does not match "Senior Backend
-Engineer", and "Backend Lead / Data Engineer" does not match "Backend
-Engineer". Title exclusions still apply to every match.
+Engineer", "Backend Lead / Data Engineer" does not match "Backend Engineer",
+"Software Test Engineer" and "Software Development Engineer in Test" do not
+match "Software Engineer", and "Product Marketing Manager" does not match
+"Product Manager". The list errs toward rejecting: "Backend Services Engineer"
+and "Software Design Engineer" do not match "Backend Engineer" or "Software
+Engineer", and "Senior Backend Python Engineer, Customer Platform" does not
+match "Backend Engineer"; add such titles as synonyms if you want them.
+"Account Development Executive" still matches "Account Executive", because
+"Development" stays insertable for "Software Development Engineer". The word
+list only applies to inserted-words matches: an exact or whole-phrase match,
+such as "Senior QA Data Engineer" for "Data Engineer", still counts.
+Title exclusions still apply to every match.
 Unknown ranking weights are configuration errors.
 `freshness` falls to zero over 30 UTC days. See the
 [scoring contract](CONTRACTS.md#m3-prescreen-and-rank). A cap of zero blocks
