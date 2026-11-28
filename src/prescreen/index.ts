@@ -4,6 +4,7 @@ import {
   effectiveWorkMode,
   hasPhrase,
   leadingCountry,
+  locationCountries,
   placeCountries,
   postingGeography,
   roleFamily,
@@ -334,9 +335,16 @@ function allowedCountries(value: string): string[] {
 // applications from Germany and Sweden", "this role is open to residents of
 // Canada". Only the list right after the phrase counts, and only while each
 // item names a place, so "applications from everyone" or "customers in 40
-// countries" never restrict residence.
+// countries" never restrict residence. The phrase must name candidates
+// (candidates, applicants, applications, residents): a company "hiring
+// engineers in Berlin" or helping customers "hire talent in Germany" says
+// where it has teams or customers, not where candidates must live.
 const residencyList =
-  /(?:^|\b(?:only|exclusively)\s+)(?:applications|applicants|candidates)\s+(?:are\s+)?(?:only\s+)?(?:(?:accepted|considered)\s+)?from\s+|\b(?:looking for|interested in|seeking|hiring|welcome|welcoming|accept|accepting|consider|considering|open to|recruiting|searching for)\s+(?:[\p{L}-]+\s+){0,2}?(?:candidates|applicants|applications|talent|people|individuals|residents|engineers|professionals)\s+(?:who (?:are|live|reside)\s+)?(?:currently\s+)?(?:(?:based|located|residing|living)\s+)?(?:in|from|of)\s+/iu;
+  /(?:^|\b(?:only|exclusively)\s+)(?:applications|applicants|candidates)\s+(?:are\s+)?(?:only\s+)?(?:(?:accepted|considered)\s+)?from\s+|\b(?:looking for|interested in|seeking|hiring|welcome|welcoming|accept|accepting|consider|considering|open to|recruiting|searching for)\s+(?:[\p{L}-]+\s+){0,2}?(?:candidates|applicants|applications|residents)\s+(?:who (?:are|live|reside)\s+)?(?:currently\s+)?(?:(?:based|located|residing|living)\s+)?(?:in|from|of)\s+/iu;
+// The people a list names before its places, as in "applications from
+// candidates (based) in the UK and Switzerland".
+const residencyListPeople =
+  /^(?:the\s+)?(?:candidates|applicants|residents|people|individuals)\s+(?:who (?:are|live|reside)\s+)?(?:currently\s+)?(?:(?:based|located|residing|living)\s+)?(?:in|from|of)\s+/iu;
 const listSeparator = /^\s*(?:,\s*(?:(?:or|and)\s+)?|[/&]\s*|(?:or|and)\s+)/iu;
 const placeItem = /^.*?(?=\s*(?:[,/&;:.!?()]|\b(?:or|and)\b|$))/iu;
 // Bare two-letter codes other than these read as words ("candidates in IT").
@@ -587,6 +595,16 @@ export function screenJob(
     outsideResidence(titleRemoteScope(job.title, preferences.geography_aliases))
   )
     block("residency", `Title limits the remote role to: ${job.title}`);
+  // Description lists of candidate locations restrict remote roles. An onsite
+  // or hybrid role, or one whose location already names the home country,
+  // decides residence by its location, and company copy that names other
+  // places must not park it.
+  const remotePosting = workMode === "remote" || /\bremote\b/iu.test(location);
+  const namesHome = location.split(";").some((segment) => {
+    const countries = locationCountries(segment, preferences.geography_aliases);
+    return countries.length === 1 && countries[0] === homeCountry;
+  });
+  const listsResidence = remotePosting && !namesHome;
 
   const languages = [
     ...new Map(
@@ -663,9 +681,14 @@ export function screenJob(
       const countries = listedPlaces.length
         ? listedPlaces
         : allowedCountries(rest);
+      // "Must live in A" and "must be based in A" admit a candidate willing
+      // to move there; "currently" and "residency in A" do not, unless the
+      // clause itself offers relocation.
       const permitsRelocation =
         !/\bcurrently\b|\bcurrent residency\b/iu.test(clause) &&
-        (moving !== null || relocation.test(clause));
+        (moving !== null ||
+          relocation.test(clause) ||
+          /^must\b/iu.test(residence[0]));
       if (
         countries.length &&
         !countries.includes(profile.location.country) &&
@@ -676,15 +699,15 @@ export function screenJob(
     }
     // A list of places eligible candidates live in. A candidate willing to
     // relocate may move into the list, unless it says "currently".
-    const listed = residencyList.exec(clause);
+    const listed = listsResidence ? residencyList.exec(clause) : null;
     if (listed) {
-      const places = residenceList(
-        clause.slice(listed.index + listed[0].length),
-        preferences.geography_aliases,
-      );
+      let rest = clause.slice(listed.index + listed[0].length);
+      const people = residencyListPeople.exec(rest)?.[0] ?? "";
+      rest = rest.slice(people.length);
+      const places = residenceList(rest, preferences.geography_aliases);
       if (
         outsideResidence(places) ||
-        (/\bcurrently\b/iu.test(listed[0]) &&
+        (/\bcurrently\b/iu.test(listed[0] + people) &&
           places.length > 0 &&
           !places.includes(homeCountry))
       )

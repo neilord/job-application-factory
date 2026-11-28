@@ -295,6 +295,84 @@ describe("residency lists in descriptions", () => {
     ).toEqual([]);
   });
 
+  it.each([
+    "We accept applications from candidates in the UK and Switzerland.",
+    "We welcome applications from applicants based in Germany or Austria.",
+  ])("reads the places after the people in %s", (text) => {
+    expect(gates({ location: "Remote - Europe" }, text)).toEqual(["residency"]);
+  });
+
+  it.each([
+    "We accept applications from candidates based in Portugal or Spain.",
+    "We accept applications from candidates of all backgrounds.",
+  ])("passes %s", (text) => {
+    expect(gates({ location: "Remote - Europe" }, text)).toEqual([]);
+  });
+
+  it("applies a currently after the people to a relocating candidate", () => {
+    expect(
+      gates(
+        { location: "Remote - Europe" },
+        "We accept applications from candidates currently based in Germany.",
+        relocating,
+      ),
+    ).toEqual(["residency"]);
+  });
+
+  it.each([
+    [
+      "Lisbon, Portugal",
+      "hybrid",
+      "We are hiring engineers in Berlin and Munich for other teams too.",
+    ],
+    [
+      "Lisbon, Portugal",
+      "hybrid",
+      "We are looking for candidates in Berlin and Munich for other teams.",
+    ],
+    [
+      "Remote - Europe",
+      null,
+      "We help companies hiring talent in Germany and the UK.",
+    ],
+    [
+      "Remote - Europe",
+      null,
+      "We are hiring engineers in Berlin and London to join our distributed team across Europe.",
+    ],
+    [
+      "Remote, Portugal; Remote, Spain",
+      null,
+      "We are looking for candidates in Spain.",
+    ],
+  ] as const)(
+    "ignores company copy for %s (%s): %s",
+    (location, work_mode, text) => {
+      expect(gates({ location, work_mode }, text)).toEqual([]);
+    },
+  );
+
+  it.each([
+    "You must be based in Germany or Austria.",
+    "You must be based in Germany.",
+    "Candidates must reside in Germany.",
+    "This role is open to residents of the Netherlands.",
+  ])("allows %s for a candidate willing to relocate", (text) => {
+    expect(gates({ location: "Remote - Europe" }, text, relocating)).toEqual(
+      [],
+    );
+  });
+
+  it("keeps a currently residence for a candidate willing to relocate", () => {
+    expect(
+      gates(
+        { location: "Remote - Europe" },
+        "You must currently be based in Germany.",
+        relocating,
+      ),
+    ).toEqual(["residency"]);
+  });
+
   it("keeps bare country codes after explicit residency wording", () => {
     expect(
       gates({ location: "Remote - Europe" }, "Applicants must reside in CA."),

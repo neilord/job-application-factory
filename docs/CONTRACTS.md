@@ -826,7 +826,14 @@ candidates in A, B or C", "applications from A and B", "open to residents of
 A", "must be based in A or B", "must reside in A") fail `residency` when the
 list resolves to places that exclude the profile's country. Lists may name
 countries, regions, or cities, and end at the first item that is not a place.
-`willing_to_relocate: true` passes them unless the clause says "currently".
+A list phrase must name candidates, applicants, applications, or residents, so
+"we are hiring engineers in Berlin" or "companies hiring talent in Germany" is
+not a list. The phrase lists apply only to a posting that is remote (by work
+mode or a `remote` location label) and whose location does not name the home
+country, such as "Lisbon, Portugal". `willing_to_relocate: true` passes the
+lists and the "must be based in", "must live in", and "must reside in" clauses
+unless the clause says "currently". "Residency in A" passes it only when the
+clause offers relocation.
 Description checks look for explicit language, minimum experience,
 work-authorization, sponsorship, current security-clearance, country
 residency, and application AI-policy requirements. The checks recognize

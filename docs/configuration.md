@@ -312,7 +312,12 @@ reside in the EU". Countries, regions, and cities in the list are resolved
 like locations. The `residency` gate fails when the home country is not in
 the list. A candidate willing to relocate passes unless the clause says
 "currently". Phrases that name no place, such as "applications from
-everyone" or "customers in 40 countries", do not restrict residence.
+everyone" or "customers in 40 countries", do not restrict residence. The
+phrase must name candidates, applicants, applications, or residents, so
+company copy such as "we are hiring engineers in Berlin" does not count.
+Description lists such as "looking for candidates in" apply only to remote
+postings whose location does not already name the home country; an onsite or
+hybrid role in `Lisbon, Portugal` is judged by its location.
 
 Onsite and hybrid segments use `geographies`. An empty `geographies` list
 imposes no onsite or hybrid geography requirement. A city preference such as
