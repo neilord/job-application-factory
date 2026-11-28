@@ -796,6 +796,11 @@ describe("role-family title matching", () => {
     "Frontend Engineer",
     "Senior Data Engineer",
     "Backend Engineering Manager",
+    "Backend Lead / Data Engineer",
+    "Backend Lead | Data Engineer",
+    "Backend (Sales) Engineer",
+    "Backend Lead - Data Engineer",
+    "Backend Lead \u2014 Data Engineer",
   ])("does not match %s", (title) => {
     expect(roleFamily(title, [backend])).toBeUndefined();
   });

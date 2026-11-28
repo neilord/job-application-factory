@@ -147,9 +147,12 @@ are `intern`, `junior`, `mid`, `senior`, `staff`, `principal`, `lead`, `manager`
 Ranking recognizes `role_family`, `geography`, `work_mode`, `stack`, `domain`,
 `favorite`, and `freshness`. Role families prefer exact title or synonym
 matches, then whole phrases, then the term's words in order with at most two
-extra words inserted in total, using configuration order for ties. For
+extra words inserted in total, using configuration order for ties. An
+inserted-words match must lie within one part of the title, where `/`, `|`,
+`,`, `(`, `)` and a hyphen or dash with spaces on both sides separate parts. For
 example, "Senior Backend Python Developer" matches the synonym "Senior Backend
 Developer", but "Senior Data Engineer" does not match "Senior Backend
+Engineer", and "Backend Lead / Data Engineer" does not match "Backend
 Engineer". Title exclusions still apply to every match.
 Unknown ranking weights are configuration errors.
 `freshness` falls to zero over 30 UTC days. See the
