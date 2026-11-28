@@ -126,7 +126,7 @@ are `intern`, `junior`, `mid`, `senior`, `staff`, `principal`, `lead`, `manager`
 | `ranking_weights.freshness`           | Weight for posting recency. Omit for zero.                                                                                                |
 | `ranking_terms.stack`                 | List of tools or technologies to match against descriptions. Defaults to `[]`.                                                            |
 | `ranking_terms.domain`                | List of domain terms to match against titles and descriptions. Defaults to `[]`.                                                          |
-| `favorites`                           | List of preferred employers.                                                                                                              |
+| `favorites`                           | List of preferred employers. Scout also treats them as examples and looks for similar employers.                                          |
 | `caps.per_company`                    | Nonnegative cap on submissions plus active reservations per normalized company. Defaults to `3`.                                          |
 | `caps.daily`                          | Nonnegative cap on today's UTC submissions plus active reservations or `null` for no daily cap. Defaults to `null`.                       |
 | `workers.agent`                       | `codex` (default) or `claude`. Also selects the scout agent.                                                                              |

@@ -270,12 +270,17 @@ Run `jaf doctor` after editing `profile.yaml`, `answers.yaml`, and
 
 Run `jaf scout --count <n>`. The agent researches employers that match this
 user's roles, places, and preferences. The CLI registers each board it can
-verify and lists failed registrations with their reasons. Scout proposes up
-to 100 boards by default. Suggest `--count 10` to `20` for a first run.
+verify and lists failed registrations with their reasons. `--count` is the
+target number of new boards and defaults to 100. Scout asks the agent again,
+up to 3 rounds, excluding boards already registered and boards that failed,
+and stops early when a round adds nothing new. It can register fewer boards
+than the target. Suggest `--count 10` to `20` for a first run.
 It takes several minutes and uses agent usage. Read the whole output, not a
-`tail` of it: the failure summary groups failed boards by reason, and boards
-flagged `postings: 0` registered but have no open jobs. With `--json`, read
-`failure_summary` and `empty_boards`. Review the results with
+`tail` of it: each round's line shows how many boards were proposed,
+registered, failed, and skipped as already known; the failure summary groups
+failed boards by reason; and boards flagged `postings: 0` registered but have
+no open jobs. With `--json`, read `rounds`, `failure_summary`, and
+`empty_boards`. Running scout again only adds employers not yet registered. Review the results with
 `jaf boards list` and confirm any proposed preference changes before scouting
 again.
 
