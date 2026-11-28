@@ -1103,7 +1103,13 @@ discarded, so English eligibility stays with the rule gates. `skills` fails a
 requirement the posting states as mandatory that names a core technology,
 domain, or credential the candidate facts give no evidence for, and flags a
 mandatory requirement that is only partly evidenced or ambiguous; optional,
-preferred, bonus, and "or equivalent" items never fail. `role` fails when the
+preferred, bonus, and "or equivalent" items never fail. A specialist
+discipline or industry domain the posting makes central fails when the
+candidate facts show no direct experience in it, whatever its wording, and
+general software, integration, API, or consulting work is not partial
+evidence for it. General engineering qualities never fail, and prior
+experience with one named tool or product, including the employer's own, only
+flags when the facts evidence comparable tools in the same category. `role` fails when the
 duties belong to a job family other than the candidate's role families
 despite the title, and flags mixed duties or a level clearly outside the
 target seniority. `years` uses `max_years_required`. The prompt tells the

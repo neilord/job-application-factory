@@ -514,7 +514,13 @@ evidence notes), and `profile.yaml` `skills`. It reports:
 - `skills`: fails when a stated must-have names a core technology, domain or
   credential your facts give no evidence for; flags a must-have that is only
   partly evidenced or ambiguous. Nice-to-have, preferred, bonus and "or
-  equivalent" items never fail.
+  equivalent" items never fail. A specialist discipline or industry domain
+  the posting makes central (such as data platform engineering, ML model
+  training, a scientific or regulated domain, or hardware engineering) fails
+  when your facts show no direct experience in it, however it is worded;
+  general software or integration work does not count as evidence for it.
+  General engineering qualities never fail, and prior experience with one
+  named tool or product only flags when you have used comparable tools.
 - `role`: fails when the duties belong to a different job family despite the
   title (such as a business analyst, a quota-carrying account executive, a
   people manager, or a pure data scientist); flags mixed roles.
