@@ -297,6 +297,85 @@ describe("agent fit review scheduling", () => {
     });
   });
 
+  it("keeps an agent clearance fail whose quote also states a requirement", async () => {
+    // Wording the clearance rule does not recognize.
+    const vetting = "UK security vetting at SC level is required, DV ideally.";
+    const id = add(`${english}\n${vetting}`, "vetting");
+    findings([{ gate: "clearance", result: "fail", evidence: vetting }]);
+    expect(await run()).toMatchObject({
+      parked: [
+        {
+          job_id: id,
+          findings: [{ gate: "clearance", result: "fail", source: "agent" }],
+        },
+      ],
+    });
+  });
+
+  it("flags an agent language or years fail that quotes an advantage", async () => {
+    const german = "German C1 is an advantage.";
+    const years = "8+ years in solutions architecture would be beneficial.";
+    const id = add(`${english}\n${german}\n${years}`, "advantage");
+    findings([
+      { gate: "language", result: "fail", evidence: german },
+      { gate: "years", result: "fail", evidence: years },
+    ]);
+    expect(await run()).toMatchObject({
+      parked: [],
+      flagged: [
+        {
+          job_id: id,
+          findings: [
+            { gate: "language", result: "flag", source: "agent" },
+            { gate: "years", result: "flag", source: "agent" },
+          ],
+        },
+      ],
+    });
+  });
+
+  it("parks a no verdict only on a quote of at least three words or the title", async () => {
+    const word = add(english, "word");
+    findings([]);
+    verdict({ fit: "no", reason: "skills", quotes: ["Golang"] });
+    expect(await run()).toMatchObject({
+      parked: [],
+      flagged: [
+        {
+          job_id: word,
+          findings: [
+            {
+              gate: "fit",
+              result: "flag",
+              evidence: expect.stringContaining("borderline (skills)"),
+            },
+            {
+              gate: "screening/unverified_agent_finding",
+              evidence: expect.stringContaining('"Golang"'),
+            },
+          ],
+        },
+      ],
+    });
+
+    const title = add(english, "title");
+    verdict({ fit: "no", reason: "seniority", quotes: ["Software Engineer"] });
+    expect(await run()).toMatchObject({
+      parked: [
+        {
+          job_id: title,
+          findings: [
+            {
+              gate: "fit",
+              result: "fail",
+              evidence: 'no (seniority): "Software Engineer"',
+            },
+          ],
+        },
+      ],
+    });
+  });
+
   it("keeps an apply verdict clean", async () => {
     const id = add(english, "apply");
     findings([]);

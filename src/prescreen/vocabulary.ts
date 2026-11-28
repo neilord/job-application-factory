@@ -13,7 +13,7 @@ const seniorityTerms: Record<Seniority, string[]> = {
   mid: ["mid", "mid-level", "mid level", "intermediate"],
   senior: ["senior", "sr", "sênior", "sénior"],
   staff: ["staff"],
-  principal: ["principal", "distinguished"],
+  principal: ["principal"],
   lead: ["lead"],
   manager: ["manager"],
   director: ["director", "head of"],

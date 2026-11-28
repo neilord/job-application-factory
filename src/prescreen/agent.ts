@@ -340,9 +340,16 @@ ${JSON.stringify(batch.map(({ posting }) => posting))}`,
         continue;
       }
       // The profile has no citizenship, so nothing shows the candidate
-      // cannot obtain a clearance the posting only prefers: it is reviewed.
+      // cannot obtain a clearance the posting only prefers, and a language or
+      // years level the posting calls an advantage is not a requirement:
+      // either is reviewed. A quote that also states a requirement ("must
+      // hold SC; DV ideally") keeps the agent's fail.
       const result =
-        fit && gate === "clearance" && preferredOnly.test(evidence)
+        fit &&
+        claimed === "fail" &&
+        softenedGates.has(gate) &&
+        preferredOnly.test(evidence) &&
+        !requiredWording.test(evidence)
           ? "flag"
           : claimed;
       if (!verified.has(gate) || verified.get(gate)?.result === "flag")
@@ -355,7 +362,10 @@ ${JSON.stringify(batch.map(({ posting }) => posting))}`,
     }
     const review = [...verified.values()];
     if (fit) {
-      const verdict = fitFinding(row, verifiedQuote);
+      const verdict = fitFinding(
+        row,
+        (quote) => verifiedQuote(quote) && decisiveQuote(quote, posting.title),
+      );
       if (verdict.finding) review.push(verdict.finding);
       unverified.push(...verdict.unverified);
     }
@@ -386,7 +396,24 @@ type AgentResult =
   | (z.output<typeof agentScreenSchema>["jobs"][number] & { fit?: undefined });
 
 const preferredOnly =
-  /\b(?:preferred|preferably|ideally|desirable|nice to have|a plus|bonus|advantage(?:ous)?)\b/iu;
+  /\b(?:preferred|preferably|ideally|desirable|nice to have|a plus|bonus|advantage(?:ous)?|beneficial|an asset|would be (?:great|nice|good|ideal))\b/iu;
+const requiredWording =
+  /\b(?:must|required|requires?|mandatory|essential|minimum|at least|need(?:ed)? to)\b/iu;
+const softenedGates = new Set(["clearance", "language", "years"]);
+
+/**
+ * Whether a verified quote can carry a fit `no`. A role or seniority verdict
+ * may quote the title ("Staff Engineer"); any other quote needs at least three
+ * words, so a single word that happens to appear in the posting cannot park
+ * it.
+ */
+function decisiveQuote(quote: string, title: string): boolean {
+  const normalized = normalizedEvidence(quote);
+  return (
+    normalized === normalizedEvidence(title) ||
+    normalized.split(" ").filter(Boolean).length >= 3
+  );
+}
 
 /**
  * The finding for a fit verdict. `no` parks under the `fit` gate, but only on

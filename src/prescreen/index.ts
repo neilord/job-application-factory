@@ -110,9 +110,23 @@ function offersLearning(clause: string, language: string): boolean {
 const escapeRegex = (value: string) =>
   value.replace(/[.*+?^$\x7b\x7d()|[\]\\]/gu, "\\$&");
 
+// Softer optional wording than `optional`. The rules added for the fit review
+// (CEFR levels, "fluent in", years without the word "experience") skip a
+// clause that uses it, so "German C1 is an advantage" or "ideally 6+ years in
+// X" is never decisive. The older rules keep their behaviour.
+const softOptional =
+  /\b(?:ideally|preferably|advantage(?:ous)?|beneficial|an asset|would be (?:great|nice|good|ideal)|is a bonus)\b/iu;
+// Wording that offers a language rather than requiring it ("we support you to
+// reach German B2").
+const languageOffer =
+  /\b(?:reach|achieve|attain|improve|work towards?|learn(?:ing)?|courses?|classes|lessons|support (?:you|your))\b/iu;
+
 // A CEFR level written next to a language name, as in "German (C1+)",
-// "German C2" or "C1 German", states a required level on its own.
+// "German C2" or "C1 German", states a required level on its own unless the
+// clause offers the language or speaks about the company.
 function cefrNextTo(normalized: string, name: string): boolean {
+  if (/^(?:we|our)\b/u.test(normalized) || languageOffer.test(normalized))
+    return false;
   const language = escapeRegex(name);
   return new RegExp(
     `(?<![\\p{L}\\p{N}])(?:${language}\\s*\\(?\\s*[abc][12]\\+?(?![\\p{L}\\p{N}])|[abc][12]\\+?\\)?\\s+${language}(?![\\p{L}\\p{N}]))`,
@@ -120,10 +134,46 @@ function cefrNextTo(normalized: string, name: string): boolean {
   ).test(normalized);
 }
 
+// Soft optional wording counts for a language in the same list item ("German
+// C1 would be beneficial") or before it ("Ideally fluent in German"). "Fluent
+// in German (C1), English is an advantage" still requires German.
+function softlyOptional(normalized: string, name: string): boolean {
+  const piece = clausePieces(normalized).find((part) => hasPhrase(part, name));
+  const soft = softOptional.exec(normalized);
+  return (
+    (piece !== undefined && softOptional.test(piece)) ||
+    (soft !== null && soft.index < normalized.indexOf(name))
+  );
+}
+
+// "Fluent in <language>" or "fluency in <language>" is a requirement when the
+// candidate is its subject: the clause opens with it ("Fluency in German"),
+// addresses the candidate ("You are fluent in German"), or uses requirement
+// wording. "The team is fluent in German" or "clients who are fluent in
+// German" describes other people.
+function fluentIn(normalized: string, name: string): boolean {
+  const match = new RegExp(
+    `\\bfluen(?:t|cy) in (?:both |the )?${escapeRegex(name)}(?![\\p{L}\\p{N}])`,
+    "u",
+  ).exec(normalized);
+  if (!match) return false;
+  const before = normalized.slice(0, match.index).trim();
+  return (
+    /^(?:(?:full|professional|business|native|complete|strong|excellent|proven|high|very|highly|truly) ){0,2}$/u.test(
+      before,
+    ) ||
+    /^(?:you(?:'re|’re| are| have| should be| must be| will be)|candidates? (?:must|should|will) be|applicants? (?:must|should|will) be|(?:must|should|need to) be|being)\b/u.test(
+      before,
+    ) ||
+    (mandatory.test(normalized) && !/\b(?:who|that) (?:is|are)\b/u.test(before))
+  );
+}
+
 function languageRequirement(
   clause: string,
   profile: Config["profile"],
   languages: string[],
+  extended: boolean,
 ): boolean {
   if (technical.test(clause)) return false;
   const mentioned = languages.filter(
@@ -150,13 +200,9 @@ function languageRequirement(
             normalized.includes(`${name} is required`) ||
             normalized.includes(`${name} required`))) ||
         (level > 0 && normalized.startsWith(`${name} (`)) ||
-        cefrNextTo(normalized, name) ||
-        (/\bfluen(?:t|cy) in\b/u.test(normalized) &&
-          !/^(?:we|our)\b/u.test(normalized) &&
-          new RegExp(
-            `\\bfluen(?:t|cy) in (?:both |the )?${escapeRegex(name)}(?![\\p{L}\\p{N}])`,
-            "u",
-          ).test(normalized)) ||
+        (extended &&
+          !softlyOptional(normalized, name) &&
+          (cefrNextTo(normalized, name) || fluentIn(normalized, name))) ||
         (afterLevel.startsWith(name) &&
           !/^[\p{L}\p{N}]/u.test(afterLevel.slice(name.length)))
       );
@@ -288,7 +334,7 @@ function postingClauses(description: string) {
   return clauses;
 }
 
-function yearsRequired(clause: string): number {
+function yearsRequired(clause: string, extended: boolean): number {
   if (
     organizationSubject.test(clause) &&
     !/\b(?:requires?|expects?|(?:looking|searching) for|seeks?)\b/iu.test(
@@ -299,30 +345,36 @@ function yearsRequired(clause: string): number {
   const yearsPattern =
     /\b(\d{1,2})(?:\s*(?:[-–—]|to)\s*\d{1,2})?\s*(?:\+\s*)?years?(?:['’])?\s+(?:of\s+)?(?:[\p{L}-]+\s+){0,3}experience\b/giu;
   const bareYearsPattern =
-    /(?:\b(minimum|at least|ideally)\s+(?:of\s+)?)?\b(\d{1,2})(?:\s*(?:[-–—]|to)\s*\d{1,2})?\s*(\+\s*)?years?\s+(?:of\s+)?(?:in|as|on|across|building|developing|designing|leading|working|managing|hands-on)\b/giu;
+    /(?:\b(minimum|at least)\s+(?:of\s+)?)?\b(\d{1,2})(?:\s*(?:[-–—]|to)\s*\d{1,2})?\s*(\+\s*)?years?\s+(?:of\s+)?(?:in|as|on|across|building|developing|designing|leading|working|managing|hands-on)\b/giu;
   const equivalent =
     /\b(?:equivalent|comparable|degree|diploma|certification|bachelor(?:['’]s)?|master(?:['’]s)?|ph\.?d\.?)\b/iu;
   // Without the word "experience" ("8+ years in solutions architecture", "a
-  // minimum of 8 years in software"), a number of years counts only with a
-  // "+", a minimum cue or requirement wording, and never in company copy
-  // ("with 20+ years in the market, we ...").
+  // minimum of 8 years in software"), a number of years counts only with the
+  // fit review on, with a "+", a minimum cue or requirement wording, and only
+  // when the candidate is its subject: it opens the clause or follows
+  // candidate or requirement wording. "A leader with 12+ years in product",
+  // "engineers who have 10+ years" and company copy ("with 20+ years in the
+  // market, we ...") describe someone else, and soft optional wording
+  // ("ideally", "is an advantage") is never decisive.
   const requirementWording =
     mandatory.test(clause) ||
     /\byou(?:['’]ve| have| bring| will have)\b/iu.test(clause);
-  const addressesCandidate = /\b(?:you|your|candidates?|applicants?)\b/iu.test(
-    clause,
-  );
-  const companyCopy =
-    !addressesCandidate &&
-    (/\b(?:we|our)\b/iu.test(clause) || /^with\b/iu.test(clause.trim()));
+  const candidateLead =
+    /^(?:(?:you(?:['’]ve| have| bring| will have| should have| need| must have)|candidates? with|applicants? with|(?:must|should) (?:have|bring)|requires?|requiring|need(?:s|ed)?|having)\s+)?(?:(?:a|an)\s+)?(?:(?:proven|solid|strong|demonstrated|relevant)\s+)?$/iu;
+  const leadsCandidate = (before: string) => {
+    const lead = before.replace(/^[\s(,:-]+/u, "").trimEnd();
+    return lead === "" || candidateLead.test(`${lead} `);
+  };
+  const bareCounts = extended && !softOptional.test(clause);
   const alternatives = clause.split(/\bor\b/iu).map((part) => {
     const years = Array.from(part.matchAll(yearsPattern), (match) =>
       Number(match[1]),
     );
-    if (!companyCopy)
+    if (bareCounts)
       for (const match of part.matchAll(bareYearsPattern))
         if (
           (match[1] || match[3] || requirementWording) &&
+          leadsCandidate(part.slice(0, match.index ?? 0)) &&
           !/^\s*(?:the\s+)?(?:business|market)\b/iu.test(
             part.slice((match.index ?? 0) + match[0].length),
           )
@@ -340,7 +392,13 @@ const forbidSponsorship =
 const sponsorshipPaperwork =
   /\b(?:sponsorship|visa) (?:documents?|paperwork|forms?|fees?|letters?)\b/iu;
 const authorization =
-  /\b(?:must (?:already )?(?:be |have |hold )(?:legally )?(?:authori[sz](?:ed|ation)|(?:the )?right to work)|must (?:already )?(?:have|hold|possess) (?:a |an )?(?:valid |current )?(?:work|residence)(?: and residence)? (?:permit|visa)s?|must (?:already )?(?:have|hold|possess) (?:valid |current )?work authori[sz]ation|must (?:already )?be (?:legally )?eligible to work|(?:work autho(?:ri[sz]ation|risation)|right to work) (?:is )?required|(?:work autho(?:ri[sz]ation|risation)|right to work)(?= in [^.;!?]{1,60}? (?:is )?(?:required|mandatory|essential)\b))\b/iu;
+  /\b(?:must (?:already )?(?:be |have |hold )(?:legally )?(?:authori[sz](?:ed|ation)|(?:the )?right to work)|must (?:already )?(?:have|hold|possess) (?:a |an )?(?:valid |current )?(?:work|residence)(?: and residence)? (?:permit|visa)s?|must (?:already )?(?:have|hold|possess) (?:valid |current )?work authori[sz]ation|must (?:already )?be (?:legally )?eligible to work|(?:work autho(?:ri[sz]ation|risation)|right to work) (?:is )?required)\b/iu;
+// With the fit review on, "right to work in <place> is required" also counts.
+// The span before "required" holds no verb of its own, so "candidates with the
+// right to work in the UK are required to bring ID" or "... is essential to
+// our mission" is not a requirement.
+const authorizationExtended =
+  /\b(?:must (?:already )?(?:be |have |hold )(?:legally )?(?:authori[sz](?:ed|ation)|(?:the )?right to work)|must (?:already )?(?:have|hold|possess) (?:a |an )?(?:valid |current )?(?:work|residence)(?: and residence)? (?:permit|visa)s?|must (?:already )?(?:have|hold|possess) (?:valid |current )?work authori[sz]ation|must (?:already )?be (?:legally )?eligible to work|(?:work autho(?:ri[sz]ation|risation)|right to work) (?:is )?required|(?:work autho(?:ri[sz]ation|risation)|right to work)(?= in (?:(?!\b(?:are|were|will|must|should|can)\b)[^.;!?]){1,60}? (?:is )?(?:required|mandatory|essential)\b(?!\s+to\s+(?:our|the|its|their|your|this|a|an)\b)))\b/iu;
 const obtainClearance =
   /\b(?:(?:ability|able|eligible|willing) to|must) (?:obtain|acquire|pass|qualify for)\b/iu;
 const residency =
@@ -552,9 +610,18 @@ export function screenJob(
   ) {
     block("work_mode", `Posting lists ${job.work_mode}.`);
   }
+  // Rule coverage added with the fit review runs only when it is on, so
+  // `fit_review: off` screens exactly as before.
+  const extended = preferences.screening.fit_review !== "off";
+  const seniorityTerms = preferences.screening.seniority_terms;
   const level = titleSeniority(
     job.title,
-    preferences.screening.seniority_terms,
+    extended
+      ? {
+          ...seniorityTerms,
+          principal: [...(seniorityTerms.principal ?? []), "distinguished"],
+        }
+      : seniorityTerms,
   );
   const { min, max } = preferences.seniority;
   const levelIndex = level === undefined ? -1 : seniorityLevels.indexOf(level);
@@ -691,10 +758,13 @@ export function screenJob(
     if (hasApplicationAiPolicy(clause, applicationSection))
       block("ai_policy", clause);
     if (optional) continue;
-    if (!benefitItem && languageRequirement(clause, profile, languages))
+    if (
+      !benefitItem &&
+      languageRequirement(clause, profile, languages, extended)
+    )
       block("language", clause);
     const maxYears = preferences.max_years_required;
-    if (maxYears !== null && yearsRequired(clause) > maxYears)
+    if (maxYears !== null && yearsRequired(clause, extended) > maxYears)
       block("years", clause);
 
     const sponsorshipRule = forbidSponsorship.exec(clause);
@@ -704,7 +774,9 @@ export function screenJob(
         mandatory.test(clause))
         ? sponsorshipRule
         : null;
-    const authorizationMatch = authorization.exec(clause);
+    const authorizationMatch = (
+      extended ? authorizationExtended : authorization
+    ).exec(clause);
     // "Right to work in <span> is required" restricts only when the span
     // names a place or the country of application, not "the right to work in
     // a team where ownership is essential".
@@ -820,7 +892,7 @@ export function screenJob(
       ) {
         // "Ideally you hold an active clearance" prefers one; it is
         // reviewed rather than parked.
-        if (/\b(?:ideally|preferably)\b/iu.test(clearanceText))
+        if (extended && /\b(?:ideally|preferably)\b/iu.test(clearanceText))
           add("clearance", clause, "flag");
         else block("clearance", clause);
       }

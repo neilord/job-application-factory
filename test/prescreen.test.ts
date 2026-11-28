@@ -1094,6 +1094,114 @@ describe("adversarial eligibility calibration", () => {
         "seniority:fail",
       ]);
     });
+
+    it.each([
+      "Requirements:\n- Fluent in English; German C1 is an advantage",
+      "Requirements:\n- German C1 would be beneficial",
+      "Ideally fluent in German.",
+      "Requirements:\n- Ideally German (C1)",
+      "The team is fluent in German and English.",
+      "You will work with clients who are fluent in German.",
+      "We support you to reach German B2 within your first year.",
+      "Bonus points:\n- Fluent in German (C1)",
+      "German (B2+) would be a plus",
+    ])(
+      "passes optional, offered or third-party language wording: %s",
+      (text) => {
+        expect(gates(text)).toEqual(["eligibility:pass"]);
+      },
+    );
+
+    it("keeps a required language next to an optional one", () => {
+      expect(gates("Fluent in German (C1), English is an advantage.")).toEqual([
+        "language:fail",
+      ]);
+      expect(gates("Fluent German required, French is an advantage")).toEqual([
+        "language:fail",
+      ]);
+    });
+
+    it.each([
+      "Join a team with 30+ years in healthcare.",
+      "The role reports to a leader with 12+ years in product.",
+      "You will join engineers who have 10+ years in distributed systems.",
+      "Requirements:\n- 4+ years in software engineering\n- Experience at a company with 10+ years in SaaS",
+      "Requirements:\n- 8+ years in software engineering is an advantage",
+      "Experience:\n- 10+ years in tech would be great",
+      "Requirements:\n- Ideally 6+ years in solutions architecture; we welcome candidates with less",
+      "Preferably 8+ years in solutions architecture",
+      "8+ years in backend engineering, or equivalent practical experience",
+    ])("passes years that describe others or are optional: %s", (text) => {
+      expect(gates(text)).toEqual(["eligibility:pass"]);
+    });
+
+    it("fails years the candidate is the subject of", () => {
+      expect(gates("Candidates with 8+ years in backend engineering.")).toEqual(
+        ["years:fail"],
+      );
+      expect(
+        gates("Requirements:\n- Proven 8+ years in backend engineering"),
+      ).toEqual(["years:fail"]);
+    });
+
+    it("needs the requirement word to end the right-to-work clause", () => {
+      const london = { location: "London, United Kingdom" };
+      expect(gates("Right to work in the UK is required.", london)).toEqual([
+        "authorization:fail",
+      ]);
+      expect(
+        gates(
+          "Candidates with the right to work in the UK are required to bring ID on day one.",
+          london,
+        ),
+      ).toEqual(gates("Maintain the catalog.", london));
+      expect(
+        gates(
+          "The right to work in the EU is essential to our mission of free movement.",
+          { location: "Berlin, Germany" },
+        ),
+      ).toEqual(
+        gates("Maintain the catalog.", { location: "Berlin, Germany" }),
+      );
+    });
+
+    it("screens exactly as before the fit review when it is off", () => {
+      const off = {
+        ...config,
+        preferences: {
+          ...config.preferences,
+          screening: { ...config.preferences.screening, fit_review: "off" },
+        },
+      } as typeof config;
+      const offGates = (description: string, posting: Partial<Job> = {}) =>
+        screenJob({ ...job, ...posting }, description, off).map(
+          ({ gate, result }) => `${gate}:${result}`,
+        );
+      expect(
+        offGates("Right to work in the UK is required.", {
+          location: "London, United Kingdom",
+        }),
+      ).toEqual(["screening/unknown_sponsorship:flag"]);
+      expect(offGates("Ideally you hold an active SC clearance.")).toEqual([
+        "clearance:fail",
+      ]);
+      for (const text of [
+        "Requirements:\n- You are fluent in German (C1+) and English",
+        "Requirements:\n- German C2",
+        "Requirements:\n- 8+ years in solutions architecture, consulting or engineering",
+        "A minimum of 8 years in software engineering.",
+      ])
+        expect(offGates(text)).toEqual(["eligibility:pass"]);
+      expect(
+        offGates("Maintain the catalog.", {
+          title: "Distinguished Software Engineer",
+        }),
+      ).toEqual(["eligibility:pass"]);
+      // Rules that predate the fit review still apply.
+      expect(offGates("Ideally 8 to 11 years of related experience")).toEqual([
+        "years:fail",
+      ]);
+    });
   });
 
   it("matches San Francisco, CA to the United States in screening and ranking", () => {

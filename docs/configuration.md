@@ -539,7 +539,10 @@ leniency (your years plus about two), so a minimum at or below it never
 counts against a posting and one above it is a `years` finding. The agent may also report eligibility findings (language,
 sponsorship or authorization, years, clearance, residency) for English
 postings that state an explicit requirement the rules missed; they park or
-flag like rule findings. A clearance the posting only prefers is a flag. A
+flag like rule findings. A clearance the posting only prefers is a flag, and
+so is an agent language or years fail whose quote calls the level an
+advantage, beneficial, a plus or preferred. A `no` verdict parks only on a
+quote of at least three words, or one equal to the posting title. A
 confidently non-English posting under `non_english: agent` gets one combined
 review that also covers relocation and application AI policy. Under `queue`
 it keeps its language flag.
@@ -561,6 +564,16 @@ single-posting failures in a row end the run, as does an agent that cannot
 run at all. With `--no-agent` or an unavailable agent, postings without a
 cached review stay out of the queue until reviewed. Set `fit_review: off` to
 rank rule-passing postings directly, as before.
+
+With the fit review on, the rule gates also recognize some requirement
+wording seen in reviewed postings: CEFR levels next to a language ("German
+(C1+)") and "fluent in German" when it addresses the candidate; "right to work
+in <place> is required"; "8+ years in …" or "a minimum of 8 years in …"
+without the word "experience" when it describes the candidate rather than the
+team or company; and "Distinguished" titles as `principal`. "Ideally",
+"preferably", "is an advantage", "beneficial" or "would be great" keeps that
+wording from parking a posting. With `fit_review: off` the rules screen
+exactly as before.
 
 **After upgrading (including to fit review version 2), or after editing any fit fact**, expect the queue to
 shrink before it refills. No posting has a cached fit review yet (or the

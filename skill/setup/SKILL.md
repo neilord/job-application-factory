@@ -308,7 +308,10 @@ The agent may also add eligibility findings the local rules missed. It costs one
 agent call per `screening.agent_batch_size` postings, at most
 `screening.agent_limit` postings per run, and reviews are cached, so later
 runs only review new or changed postings. Until a posting is reviewed it
-stays out of the queue. `off` ranks rule-passing postings directly. Make sure
+stays out of the queue. `agent` also turns on extra local rule coverage
+(CEFR language levels, "right to work in <place> is required", years without
+the word "experience", "Distinguished" titles). `off` ranks rule-passing
+postings directly and screens with the local rules exactly as before. Make sure
 `skills` in `profile.yaml` is filled before the first screen.
 
 Before writing `preferences.yaml`, show the user the exact field names and

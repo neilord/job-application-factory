@@ -1005,20 +1005,37 @@ clause offers relocation.
 Description checks look for explicit language, minimum experience,
 work-authorization, sponsorship, current security-clearance, country
 residency, and application AI-policy requirements. The checks recognize
-English-language wording and common language names. A CEFR level next to a
-language name ("German (C1+)", "German C2", "C1 German") or "fluent in" /
-"fluency in" a language states a required level unless it is optional or
-company copy ("our team is fluent in …"). Authorization also covers "right
-to work in <place> is required" ("full right to work in the country of
-application is required"); a place that names no country falls back to the
-posting location. Years count "N years of … experience" and, without the
-word "experience", "N+ years in/as/building …" or "a minimum of / at least /
-ideally N years in …" (or the same with requirement wording such as "must"
-or "you have"), but not company copy ("with 20+ years in business", "we have
-… years in the market"). Clauses under preferred headings or marked
-preferred, a plus, or nice to have are skipped as for every gate. A current
-clearance the clause says is wanted "ideally" or "preferably" is flagged
-rather than parked. Title seniority maps "Distinguished" to `principal`. Add current security
+English-language wording and common language names. With
+`screening.fit_review: agent` (the default) the rules also cover the wording
+below; with `fit_review: off` they screen exactly as before it. A CEFR level
+next to a language name ("German (C1+)", "German C2", "C1 German") states a
+required level unless the clause offers the language ("we support you to
+reach German B2") or is company copy. "Fluent in" / "fluency in" a language
+counts only when the candidate is its subject: the clause opens with it,
+addresses the candidate ("you are fluent in …"), or uses requirement wording,
+so "the team is fluent in …" or "clients who are fluent in …" passes. Soft
+optional wording ("ideally", "preferably", "is an advantage", "beneficial",
+"an asset", "would be great") in the same list item or before the language
+makes either form optional; "Fluent in German (C1), English is an advantage"
+still requires German. Authorization also covers "right to work in <place>
+is required" ("full right to work in the country of application is
+required") when "required", "mandatory" or "essential" belongs to that
+clause: "candidates with the right to work in the UK are required to bring
+ID" and "… is essential to our mission" do not count. A place that names no
+country falls back to the posting location. Years always count "N years of …
+experience" (including "ideally N to M years of … experience"). Without the
+word "experience", "N+ years in/as/building …" or "a minimum of / at least N
+years in …" (or the same with requirement wording such as "must" or "you
+have") counts only when the candidate is the subject: the number opens the
+clause or follows candidate or requirement wording ("you have", "candidates
+with", "requires"). Years held by a team, a leader, other engineers or the
+company ("join a team with 30+ years in …", "a company with 10+ years in
+SaaS", "with 20+ years in business") do not count, and neither does a clause
+with soft optional wording ("ideally 6+ years in …", "8+ years in … is an
+advantage"). Clauses under preferred headings or marked preferred, a plus, or
+nice to have are skipped as for every gate. A current clearance the clause
+says is wanted "ideally" or "preferably" is flagged rather than parked. Title
+seniority maps "Distinguished" to `principal`. Add current security
 clearances to `profile.yaml` as `security_clearances`, for example
 `[Top Secret]`. Missing authorization entries and ambiguous country
 references leave authorization for later review. A missing description
@@ -1147,7 +1164,14 @@ prefers ("preferred", "highly preferred", "ideally", "desirable") a flag
 unless the facts show the candidate cannot obtain it, and the ability to
 obtain one is never a current requirement. The profile has no citizenship
 field, so an agent `clearance` fail whose quote uses such preference wording
-is recorded as a flag.
+is recorded as a flag. The same applies to an agent `language` or `years`
+fail whose quote calls the level an advantage, beneficial, a plus or
+preferred. A quote that also states a requirement ("must", "required",
+"minimum") keeps the fail. A fit `no` parks only on a verified quote of at
+least three words or one equal to the posting title (a role or seniority
+verdict may quote "Staff Engineer"); a shorter quote is reported in
+`screening/unverified_agent_finding` and the verdict is kept as
+`borderline`.
 
 The fit review's candidate facts add, to the eligibility facts (which already
 include `work_authorization`), the role families (`name`, `titles`,
@@ -1163,8 +1187,9 @@ scope and `FIT_PROMPT_VERSION`, so a change to any fact, the CV headline, the
 scope, or the prompt version re-reviews the posting; cached v1 reviews (which
 reported `skills` and `role` gates) are never reused.
 With `fit_review: off` the prompt, schema, facts, excerpt, and cache keys are
-exactly those of the eligibility-only review, and English postings that pass
-the rules are not sent to the agent. When a batch fails because the agent's
+exactly those of the eligibility-only review, English postings that pass
+the rules are not sent to the agent, and the rule gates skip the wording
+added with the fit review, so screening matches the release before it. When a batch fails because the agent's
 output is unusable (not JSON, the wrong shape, or not exactly one result per
 posting), its postings are retried one per call; a posting whose own call
 fails stays pending and counts in `agent_failed`, and two such failures in a
@@ -1188,7 +1213,7 @@ requires_sponsorship: false` adds the flag `authorization`. Description
 clauses that rule out sponsorship ("unable to sponsor", "not eligible for
 visa sponsorship") or require existing work authorization ("must already have
 the right to work", "must hold a valid work permit", "right to work in the
-country of application is required") block under `sponsorship` or `authorization` in both modes, treating an
+country of application is required", the last with the fit review on) block under `sponsorship` or `authorization` in both modes, treating an
 unlisted country in a populated map as unauthorized and needing sponsorship;
 such a block drops the `screening/unknown_sponsorship` flag.
 The worker rechecks the live posting. The cache key covers the full snapshot
