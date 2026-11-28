@@ -257,13 +257,32 @@ When a posting has a matching location segment, screening checks for work
 authorization in at least one country from the matching segments. A scoped
 segment can offer several countries. In `rank` mode, if none of the locations
 match, screening still checks authorization across the posting's locations.
-Declare each country where you are authorized to work.
-With a populated authorization map, an unlisted country is treated as requiring
-sponsorship. A missing authorization history or an unclear sponsorship status
-for a known country is flagged for review. This applies to country-restricted
-remote postings too. Unrestricted remote postings skip location-based
-authorization. Work authorization and sponsorship requirements stated in the
-posting are evaluated separately.
+List every country you would work in, home and relocation targets, with
+`authorized` and `requires_sponsorship`. With a populated authorization map,
+an unlisted country is treated as `{ authorized: false, requires_sponsorship:
+true }`. When you need sponsorship in every country of the posting location,
+`screening.unknown_sponsorship` decides: `queue` (default) keeps the posting
+with a `screening/unknown_sponsorship` flag, and `park` parks it under
+`authorization`. An empty map, or a listed country with `authorized: false`
+and `requires_sponsorship: false`, is flagged for review. This applies to
+country-restricted remote postings too. Unrestricted remote postings skip
+location-based authorization.
+
+Work authorization and sponsorship requirements stated in the posting are
+evaluated separately, in both modes. A clause such as "we are unable to offer
+visa sponsorship" or "this role is not eligible for visa sponsorship" parks
+under `sponsorship` unless you are authorized without
+sponsorship in the clause's country or the posting location. A clause such as
+"you must already have the right to work in the UK" or "you must hold a valid
+work permit" parks under `authorization` unless
+you are authorized there. An unlisted country counts as unauthorized; with an
+empty map, or a clause that names no country and a posting location with
+none, the clause is flagged for review instead.
+
+`jaf doctor` and `jaf setup status` warn when `unknown_sponsorship` is `park`
+and you are authorized in no listed country, or in none of the countries your
+geographies name, because screening would then park every posting located
+there.
 
 Screening parks titles without a role-family match under `FIT/no_role_family`
 unless `allow_unmatched_roles` is enabled. It uses the highest recognizable
@@ -435,13 +454,14 @@ country.
 
 All fields in `screening` are optional.
 
-| Field                               | Value                                                                                                                              |
-| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `screening.non_english`             | `agent` (default) reviews non-English text after rule screening. `queue` flags the job for review by the worker. `park` blocks it. |
-| `screening.agent_batch_size`        | Integer from 1 to 25. Defaults to 10 jobs per agent call.                                                                          |
-| `screening.agent_limit`             | Nonnegative integer or `null` for no limit. Defaults to 50 jobs sent to the agent per screen run.                                  |
-| `screening.seniority_terms.<level>` | Extra whole title terms by seniority level. Defaults to `{}`.                                                                      |
-| `screening.clearance_terms`         | Extra security-clearance names. Defaults to `[]`.                                                                                  |
+| Field                               | Value                                                                                                                               |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `screening.non_english`             | `agent` (default) reviews non-English text after rule screening. `queue` flags the job for review by the worker. `park` blocks it.  |
+| `screening.unknown_sponsorship`     | `queue` (default) keeps postings in countries where you need sponsorship when the posting does not rule it out. `park` blocks them. |
+| `screening.agent_batch_size`        | Integer from 1 to 25. Defaults to 10 jobs per agent call.                                                                           |
+| `screening.agent_limit`             | Nonnegative integer or `null` for no limit. Defaults to 50 jobs sent to the agent per screen run.                                   |
+| `screening.seniority_terms.<level>` | Extra whole title terms by seniority level. Defaults to `{}`.                                                                       |
+| `screening.clearance_terms`         | Extra security-clearance names. Defaults to `[]`.                                                                                   |
 
 List target titles and synonyms in the languages used in your target
 markets. Set additional seniority terms for those markets, such as

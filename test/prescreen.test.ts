@@ -57,6 +57,7 @@ it("defaults and validates the optional screening preferences", () => {
     preferencesSchema.parse({ ...preferences, screening: undefined }).screening,
   ).toEqual({
     non_english: "agent",
+    unknown_sponsorship: "queue",
     agent_batch_size: 10,
     agent_limit: 50,
     seniority_terms: {},
@@ -64,6 +65,7 @@ it("defaults and validates the optional screening preferences", () => {
   });
   for (const screening of [
     { non_english: "unknown" },
+    { unknown_sponsorship: "agent" },
     { agent_batch_size: 0 },
     { agent_batch_size: 26 },
     { agent_limit: -1 },
@@ -261,12 +263,20 @@ describe("prescreen gates", () => {
   it.each(["Paris, France", "Remote - UK", "Remote - European Union"])(
     "parks jobs scoped to countries where the candidate needs sponsorship (%s)",
     (location) => {
-      expect(
+      const screen = (unknown_sponsorship: "queue" | "park") =>
         screenJob({ ...job, location }, "Maintain the catalog.", {
           profile: profiles,
-          preferences,
-        }),
-      ).toMatchObject([{ gate: "authorization", result: "fail" }]);
+          preferences: {
+            ...preferences,
+            screening: { ...preferences.screening, unknown_sponsorship },
+          },
+        });
+      expect(screen("park")).toMatchObject([
+        { gate: "authorization", result: "fail" },
+      ]);
+      expect(screen("queue")).toMatchObject([
+        { gate: "screening/unknown_sponsorship", result: "flag" },
+      ]);
     },
   );
 
@@ -879,9 +889,18 @@ describe("adversarial eligibility calibration", () => {
     );
   });
 
-  it("flags missing authorization for a named jurisdiction", () => {
+  it("blocks a named jurisdiction missing from a populated authorization map", () => {
     expect(
       screenJob(job, "Must have the right to work in France.", config),
+    ).toMatchObject([{ gate: "authorization", result: "fail" }]);
+  });
+
+  it("flags a named jurisdiction when the authorization map is empty", () => {
+    expect(
+      screenJob(job, "Must have the right to work in France.", {
+        ...config,
+        profile: { ...profile, work_authorization: {} },
+      }),
     ).toMatchObject([{ gate: "authorization", result: "flag" }]);
   });
 

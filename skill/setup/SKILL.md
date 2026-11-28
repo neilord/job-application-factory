@@ -119,11 +119,12 @@ Collect the gaps in a few grouped questions rather than one at a time. Assume
 nothing about country, profession, or language; the user may be a nurse in
 Spain or an accountant in Brazil.
 
-1. **Authorization.** For each country they would work in: are they
-   authorized, and do they need employer sponsorship? Write
-   `work_authorization.<CC>.authorized` and `.requires_sponsorship`. List
-   every country where they are authorized; with a populated map, unlisted
-   countries are treated as needing sponsorship.
+1. **Authorization.** For every country they would work in, home and every
+   relocation target: are they authorized, and do they need employer
+   sponsorship? Write `work_authorization.<CC>.authorized` and
+   `.requires_sponsorship` for each. With a populated map, unlisted countries
+   are treated as needing sponsorship. A student or dependent permit that
+   does not cover the job is `authorized: false`.
 2. **Languages.** Each language and level, such as `native`, `fluent`, `B2`.
    Ask which is their primary application language and record its lowercase
    ISO 639-1 code in `primary_language` when confirmed.
@@ -258,6 +259,15 @@ Ask, grouped:
    `posting` or `profile`. Map the language variants approved in the
    [cv](#cv) step under `cv_language_variants`.
    See [application language and CVs](../../docs/configuration.md#application-language-and-cvs).
+
+If the user needs sponsorship in any target country, explain
+`screening.unknown_sponsorship`. The default `queue` keeps postings that do
+not mention sponsorship, with a flag for the worker to check on the live
+posting. `park` keeps them out of the queue. In both modes, a posting that
+rules out sponsorship or requires an existing right to work in a country
+where the user is not authorized is parked. If they choose `park` and are
+authorized nowhere, or in none of their geographies, `jaf doctor` and
+`setup status` warn that screening will park every posting there.
 
 Explain `screening.non_english`. The default `agent` reviews confidently
 non-English postings that pass the local rules and uses the configured agent's
