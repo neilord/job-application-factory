@@ -1,9 +1,11 @@
 # Configuration
 
-Run `jaf doctor` to check for Node.js 24 or newer, Chrome or Chromium, and at
-least one of Codex and Claude Code on `PATH`. Before initialization, doctor
-also reports `not_initialized` and points to `jaf init`. Use `--json` to read
-the full report programmatically, including when doctor exits with code 5.
+Run `jaf doctor` to check for Node.js 24 or newer, Chrome or Chromium, and an
+agent CLI on `PATH`. With valid workspace preferences, doctor requires the
+CLI selected by `workers.agent`. Otherwise either Codex or Claude Code
+passes the agent check. Before initialization, doctor reports
+`not_initialized` and points to `jaf init`. Use `--json` to read the full
+report programmatically, including when doctor exits with code 5.
 
 Run `jaf init` to create the YAML templates in `JAF_HOME`. The default workspace
 is `~/.jaf`. Relative `JAF_HOME` paths resolve from the invoking directory.
@@ -14,12 +16,12 @@ validation errors with the affected file and field path. It also validates the
 canonical CV at `canonical_cv_source` and every role family's CV variant.
 
 Run `jaf setup status` for the next setup step. With `--json`, the report
-includes all step states and the next command when one is available. It checks
-that the profile has been personalized, the standing answers are valid, at
-least one role family is customized, and a usable CV is available. It also
-checks board registration, discovery, the claimable queue, and a recorded
-application outcome. The dedicated browser profile, email integration, and
-worker supervisor are optional for setup completion.
+includes the step states and the next command when one is available. Setup
+requires a personalized profile, valid standing answers that differ from the
+shipped template, usable PDFs for the required variants, and a customized
+role family. It also checks board registration, discovery, queue history,
+the dedicated browser profile, and a submit outcome. Email and workers
+are optional. See the [setup status contract](CONTRACTS.md#setup-status).
 
 The [workspace schemas](../src/config/schema.ts) and
 [canonical CV schema](../src/cv/schema.ts) define accepted keys and defaults.
@@ -181,13 +183,17 @@ previously screened postings are reevaluated.
 Entry IDs and variant names use lowercase letters and digits separated by
 single hyphens and are at most 48 characters. The `variants` map defaults to
 `{}`. Generated variants keep the source order of sections and entries. With
-sections, the implicit `default` includes the full CV. To supply the default
-PDF explicitly, set `variants.default.file`. For a file-only CV, omit `sections`
-or set it to `[]`. Define a named PDF variant and use its name for the role
-family's `cv_variant`.
+sections, the implicit `default` includes the full CV. To use your own
+default PDF unchanged, set `variants.default.file`. A supplied default
+replaces the generated default, and named generated variants can still
+select entries from sections. For a file-only CV, omit `sections` or set it
+to `[]`. Point each role family's `cv_variant` at the variant you want to
+use. Enabling `allow_unmatched_roles` also requires a usable `default`.
 
 ```yaml
 variants:
+  default:
+    file: resumes/fictional-default.pdf
   engineering:
     file: resumes/fictional-engineering.pdf
 ```

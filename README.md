@@ -27,8 +27,9 @@ apply on your authorization. Agents read
 
 - Git, Node.js 24 or newer, and pnpm 11.14.0.
 - Chrome or Chromium.
-- Codex CLI or Claude Code, signed in, with web search for scouting. One is
-  enough.
+- Codex CLI or Claude Code, signed in, with web search for scouting.
+  Before init, either CLI passes the prerequisite check. After init, jaf
+  requires the CLI selected in `workers.agent` (Codex in the template).
 - Optional: a Gmail account you sign in to yourself in the dedicated Chrome,
   so workers can read security codes.
 

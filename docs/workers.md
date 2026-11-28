@@ -2,7 +2,9 @@
 
 Workers are background agents that each follow the
 [application skill](../skill/SKILL.md). Finish setup first, including one
-supervised application: `jaf setup status` shows `first_application` as done.
+supervised application claimed with `jaf next --claim --worker operator`.
+`jaf setup status` shows `first_application` as done after a `SUBMITTED`,
+`SUBMIT_UNCERTAIN`, or `ALREADY` outcome.
 The [setup skill](../skill/setup/SKILL.md) and the
 [operating manual](operating.md) cover that flow. Install `jaf` and the
 selected agent CLI on PATH and use `jaf doctor` to check the setup. Start
@@ -50,8 +52,10 @@ session records. Keep the workspace private.
 
 ## Permissions
 
-Set the mode in `preferences.yaml` under `workers.permission`. The
-`workers start` flags do not change it.
+Set the mode in `preferences.yaml` under `workers.permission`. When the
+operator is already running inside a sandboxed agent, nested workers need
+network and process permissions. Ask the user to grant those permissions or
+run `jaf workers start` from a normal terminal.
 
 - **`scoped` (default)** gives Codex a workspace-write sandbox with network
   access and approvals set to `never`. The network access enables the
@@ -61,9 +65,7 @@ Set the mode in `preferences.yaml` under `workers.permission`. The
 - For **Claude in `scoped` mode**, `dontAsk` denies actions that would prompt.
   The worker pre-approves `jaf` Bash commands and workspace file writes so the
   built-in browser and form commands can run and the agent can save answer
-  JSON. No browser MCP server is needed. If you choose to add your own
-  browser MCP server for the dedicated endpoint, pre-approve its specific
-  tools in Claude settings. Existing user and managed rules can affect access.
+  JSON. Existing user and managed rules can affect access.
   [Claude Code permissions](https://code.claude.com/docs/en/permissions)
 - **`safe`** uses the agent CLI's configured permissions. Run interactively
   or configure approvals in the selected agent before relying on it in the

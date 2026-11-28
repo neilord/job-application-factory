@@ -23,11 +23,14 @@ workspace.
 3. Finish that step with the user, then run `jaf setup status --json` again.
 
 Steps run in this order: `prerequisites`, `workspace`, `profile`, `answers`,
-`preferences`, `cv`, `browser`, `email`, `boards`, `postings`, `queue`,
-`first_application`, `workers`. Each has the status `done`, `todo`, or
-`optional`. Offer optional steps; skip them if the user declines. In a new
-session, run `jaf setup status` first and continue from `next.step`. Never
-redo a `done` step unless the user asks.
+`cv`, `preferences`, `boards`, `postings`, `queue`, `browser`,
+`first_application`, `email`, `workers`. Each has the status `done`, `todo`,
+or `optional`. Review any profile and preferences warnings with the user.
+The warnings flag fields that still match the shipped template. Record open
+questions and change the user's settings only with their consent. Offer
+optional steps and skip them if the user declines. In a new session, run
+`jaf setup status` first and continue from `next.step`. Revisit a `done`
+step only when the user asks.
 
 If `jaf` is not available yet, start with [Build the CLI](#build-the-cli).
 
@@ -67,11 +70,15 @@ Tell the user what is missing and why each item is required:
   DevTools protocol to fill applications. No browser plugin, extension, MCP
   server, or browser-use tool is needed; you only need a shell.
 - **Codex CLI or Claude Code**, signed in, is the agent that scouts employers
-  (it needs web search) and runs as a worker. One is enough.
+  (it needs web search) and runs as a worker. Before init, either CLI
+  passes the check. After init, valid preferences select the required CLI
+  through `workers.agent`. The template selects `codex`.
 
 Install only after the user agrees, using their platform's usual installer.
 Leave sign-ins to the agent CLIs to the user. Ask which agent the user wants
-workers and scout to use; you will set `workers.agent` in `preferences`.
+workers and scout to use. Set `workers.agent` with their consent. If they
+choose Claude Code, set it after init so the next prerequisites check uses
+their selected CLI.
 
 ## workspace
 
@@ -142,7 +149,38 @@ when the user says so, and set `sensitive_category` on those answers.
 Otherwise keep `opt_in: []` and set `decline_answer` to the wording they
 prefer. Give each answer a `source` and `grounding` that explain why it is
 true. Use `scope.country` or `scope.company` for answers that differ by
-country or employer.
+country or employer. Replace the shipped example even if the user has no
+standing answers yet. Use `answers: []` when none have been confirmed.
+
+## cv
+
+Offer two options, and allow both:
+
+- **Use their PDF unchanged.** Copy it into the workspace and set
+  `variants.default.file` to the path, absolute or relative to the workspace:
+
+  ```yaml
+  variants:
+    default:
+      file: resumes/alex-example-cv.pdf
+  ```
+
+  Sections are optional when keeping a supplied PDF. Named file variants and
+  generated variants can coexist with a supplied default.
+- **Generate tailored variants.** Draft `cv.yaml` sections and entries from
+  their CV, then define variants that `include` the entries relevant to each
+  role family. Show the user the drafted content and get approval.
+
+Run `jaf cv build --json`. It renders generated variants and validates and
+hashes file variants. Open each returned PDF with the user and fix anything
+they flag. If the build reports characters the font cannot render, use their
+own PDF for that text. Keep the variant names for the preferences step.
+Use `jaf cv list` to check which PDFs are current and usable.
+
+Setup checks the variants referenced by `preferences.yaml`. If the template
+references a variant the user will replace, confirm the intended mapping and
+update it in [preferences](#preferences), then run setup status again.
+See the [configuration reference](../../docs/configuration.md#canonical-cv-cvyaml-in-the-template).
 
 ## preferences
 
@@ -150,8 +188,9 @@ Ask, grouped:
 
 1. **Target roles.** Role families, each with titles and synonyms, in the
    user's languages and the job market's language. A "Pflegefachkraft" and a
-   "Registered Nurse" can be one family. Set `role_families[].cv_variant` for
-   each (see [cv](#cv)).
+   "Registered Nurse" can be one family. Use the variant names from the [cv](#cv)
+   step for `role_families[].cv_variant`. If they allow unmatched roles, make
+   sure the CV step has a usable `default`.
 2. **Places.** Countries and cities (`geographies`), whether those are a
    preference (`geography_mode: rank`) or a hard filter (`require`), and
    preferred `work_modes`.
@@ -165,102 +204,71 @@ Ask, grouped:
    better fit (`ranking_terms.stack`, `ranking_terms.domain`) with matching
    `ranking_weights`.
 
-Set `workers.agent` to the agent the user chose. Keep `caps.per_company` at 3
-unless the user wants otherwise, and offer a `caps.daily` limit. Leave
-`workers.permission: scoped` for now; you will discuss it at
-[workers](#workers).
+Confirm all changes to preferences with the user. Set `workers.agent` to
+the agent they chose, confirm the company cap (template value 3), and offer a
+`caps.daily` limit. Discuss `workers.permission` at [workers](#workers).
 
 Run `jaf doctor` after editing `profile.yaml`, `answers.yaml`, and
 `preferences.yaml`. Fix every reported file and field path before moving on.
 
-## cv
-
-Offer two options, and allow both:
-
-- **Use their PDF unchanged.** Copy it into the workspace and add a file
-  variant to `cv.yaml` that points at it with an absolute path:
-
-  ```yaml
-  variants:
-    own-cv:
-      file: /Users/alex/.jaf/alex-example-cv.pdf
-  ```
-
-  `default` is reserved for the generated full CV, so give the file variant
-  its own name and use that name in `role_families[].cv_variant`.
-- **Generate tailored variants.** Draft `cv.yaml` sections and entries from
-  their CV, then define variants that `include` the entries relevant to each
-  role family. Show the user the drafted content and get approval.
-
-Either way, draft the `cv.yaml` sections from their CV so the canonical source
-validates. See the [configuration reference](../../docs/configuration.md#canonical-cv-cvyaml-in-the-template)
-for the format.
-
-Run `jaf cv build --json`. It renders generated variants and validates and
-hashes file variants. Open each returned PDF with the user and fix anything
-they flag. If the build reports characters the font cannot render, use their
-own PDF for that text.
-
-## browser
-
-Optional, but applying needs it. Run `jaf browser start`. It launches a
-dedicated Chrome profile inside the workspace, separate from the user's
-normal browser. Ask the user to bring the window to the front if it is
-minimized. On Linux without a display, use `jaf browser start --headless`.
-Check with `jaf browser status`.
-
-## email
-
-Optional. With email on, workers can read security codes and verification
-links from the same ATS or company during an application. Explain that, and
-that nothing else in the inbox is read. If the user wants it:
-
-1. Set `email.enabled: true` and `email.provider: gmail` in
-   `preferences.yaml`.
-2. Ask the user to sign in to Gmail themselves in the dedicated Chrome window.
-   Never type their password.
-
-See [email and verification](../references/email.md).
-
 ## boards
 
-Run `jaf scout --count <n>`. Scout is required: the agent researches
-employers that match **this** user's roles, places, and preferences, and the
-CLI registers each public ATS board it can verify. It proposes up to 100
-boards by default. Suggest `--count 10` to `20` for a first run; it takes
-several minutes and uses agent usage. Review the result with
-`jaf boards list` and ask whether the employers look right. If not, adjust
-`preferences.yaml` and scout again.
+Run `jaf scout --count <n>`. The agent researches employers that match this
+user's roles, places, and preferences. The CLI registers each board it can
+verify and lists failed registrations with their reasons. Scout proposes up
+to 100 boards by default. Suggest `--count 10` to `20` for a first run.
+It takes several minutes and uses agent usage. Review the results with
+`jaf boards list` and confirm any proposed preference changes before scouting
+again.
+
+If scout fails, show the user the actual error. When the operator is itself
+running inside a sandboxed agent, such as Codex with workspace-write,
+nested agent runs for scout and workers need network and process permissions.
+Ask the user to grant those permissions or run the command from a normal
+terminal.
+
+With the user's agreement, use
+`jaf boards add <ats> <slug> --company <name>` for employers that match the
+user's field and locations. Add only relevant employers. Say when you find
+few matches. Supported ATSs are Ashby, Greenhouse, Lever, Recruitee, and
+Workable.
 
 ## postings
 
-Fetch and filter:
-
-```sh
-jaf discover
-jaf screen
-jaf rank
-```
-
-`jaf discover --limit <n>` limits the number of boards fetched, not postings;
-one board can list hundreds of jobs. Rerun `jaf screen` and `jaf rank` after
-any preference change.
+Run `jaf discover` to fetch postings from registered boards. Use
+`jaf discover --limit <n>` to cap the number of boards fetched. A single
+board can return hundreds of postings.
 
 ## queue
 
-Run `jaf queue --top 20` and walk the user through it. If it shows roles they
-would decline, ask why and adjust role families, synonyms, exclusions,
-seniority, geography mode, or `max_years_required`. Then rerun `jaf screen`
-and `jaf rank`. If the queue is empty, read `jaf screen --json`: it lists the
-parked job IDs with the evidence for each.
+Run `jaf screen` and `jaf rank`, then walk the user through
+`jaf queue --top 20`. If it shows roles they would decline, ask why,
+confirm any preference changes, and rerun screening and ranking. Setup
+keeps the queue step done once a job has been ranked or claimed. If the
+daily cap is reached, wait for it to reset. If the queue is empty, run
+`jaf discover`, `jaf screen`, and `jaf rank`. Use `jaf screen --json` to see
+parked jobs and their evidence.
+
+## browser
+
+Run `jaf browser start`. It launches the dedicated Chrome profile inside the
+workspace. Ask the user to bring the window to the front if it is minimized.
+On Linux without a display, use `jaf browser start --headless`. Check with
+`jaf browser status`.
+
+Offer [optional email setup](#email) while Chrome is open. It lets the agent
+retrieve security codes and verification links from the same ATS or company
+during an application. If the user opts in, ask them to sign in to Gmail
+themselves in the dedicated Chrome window.
 
 ## first_application
 
 Do one supervised application yourself, following
 [the application skill](../SKILL.md) step by step.
 
-1. Ask the user's permission to claim a job. Set a unique `JAF_WORKER`, such
-   as `operator`, then run `jaf next --claim --worker operator --json`.
+1. Ask the user's permission to claim a job. Set `JAF_WORKER=operator` for
+   the session, then run `jaf next --claim --worker operator --json`. If it
+   returns no job, check the [queue](#queue) detail in setup status.
 2. Prepare the application in the dedicated browser. Use only confirmed
    facts and standing answers. Ask the user when a required answer is
    missing.
@@ -268,12 +276,27 @@ Do one supervised application yourself, following
    and the CV you attached. Submit only after they say yes to this specific
    application.
 4. Record the outcome as the skill describes and show it to the user with
-   `jaf stats`.
+   `jaf stats`. Setup completes this step on `SUBMITTED`, `SUBMIT_UNCERTAIN`,
+   or `ALREADY`. If a claim ends in a skip, `MANUAL`, or `NEEDS_USER`, review
+   the result with the user and claim another job with their permission.
+
+## email
+
+Optional. If the user wants the agent to retrieve verification messages
+from the same ATS or company during an application, enable email with their
+consent:
+
+1. Set `email.enabled: true` and `email.provider: gmail` in
+   `preferences.yaml`.
+2. Ask the user to sign in to Gmail themselves in the dedicated Chrome window.
+
+See [email and verification](../references/email.md).
 
 ## workers
 
-Optional. Workers are background agents started by `jaf workers` that each
-follow [the application skill](../SKILL.md). Explain the permission modes in
+Optional. Workers are background agents started by `jaf workers start` that
+each follow [the application skill](../SKILL.md). If the operator is running
+inside a sandboxed agent, use the permission guidance in [boards](#boards). Explain the permission modes in
 `preferences.yaml` → `workers.permission`:
 
 - **`scoped`** (default): Codex runs in a workspace-write sandbox with
@@ -298,17 +321,23 @@ Review the first outcomes with the user before raising `-n` or
 `workers.count`. `jaf workers stop` drains workers and is fine to run when
 the user asks. See [worker setup, permissions, and recovery](../../docs/workers.md).
 
+## stopped
+
+Tell the user setup is paused because they ran `jaf stop`. Ask whether they
+want to resume. Run `jaf resume` only when they explicitly ask, then check
+`jaf setup status --json` again.
+
 ## Day-to-day operation
 
 - **Refresh.** Run `jaf discover`, `jaf screen`, `jaf rank`. Run `jaf scout`
   again when the user wants new employers.
 - **Report.** `jaf stats`, `jaf stats --by company`, and `jaf stats --by reason`
   for skip reasons.
-- **Items for the user.** `jaf stats` reports `needs_user_review`. A
-  `SUBMIT_UNCERTAIN` attempt was clicked but not confirmed; ask the user to
-  check their email or the ATS, and never retry it. `NEEDS_USER` and
-  `MANUAL` need the user to act on the site themselves. `AWAITING_CODE`
-  waits on a verification code.
+- **Items for the user.** The `needs_user_review` count from `jaf stats`
+  includes `NEEDS_USER`, `SUBMIT_UNCERTAIN`, and `MANUAL`. For
+  `SUBMIT_UNCERTAIN`, ask the user to check their email or the ATS and
+  prevent automatic retries. For `NEEDS_USER` and `MANUAL`, the user acts
+  on the site themselves. `AWAITING_CODE` waits on a verification code.
 - **Interview prep.** `jaf export attempt:<id>`, `jaf export job:<id>`, or
   `jaf export "<Company>"`, optionally with `--out <dir>`. Packs contain the
   recorded answers, the pinned job description, and the hash-checked CV.

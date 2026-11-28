@@ -183,24 +183,26 @@ is stopped, `complete` is false and `next` is
 `{ step: "stopped", detail: "The user stopped this workspace with jaf stop. Ask the user before running jaf resume." }`.
 Interactive setup decisions are handled by the caller.
 
-| Step in order       | Condition for `done` |
-| ------------------- | -------------------- |
-| `prerequisites`     | Doctor's Node, Chrome, and agent checks pass. |
-| `workspace`         | The initialized workspace database is readable. |
-| `profile`           | The profile is valid and passes the same placeholder check as claims. |
-| `answers`           | Standing answers are valid and differ from the parsed template. |
-| `cv`                | Every variant referenced by role families is current and usable. Also checks `default` when unmatched roles are allowed, or all variants when preferences cannot load. |
-| `preferences`       | Preferences and the CV source load, the variant references exist, and at least one role family differs from the shipped template. |
-| `boards`            | At least one public ATS board is registered. |
-| `postings`          | At least one posting has been discovered. |
-| `queue`             | At least one job has been ranked or claimed, or the first application is done. |
-| `browser`           | The dedicated browser profile directory exists. |
-| `first_application` | An attempt reached `SUBMITTED`, `SUBMIT_UNCERTAIN`, or `ALREADY`. |
-| `email`             | Email is enabled with a provider. Otherwise `optional`. |
-| `workers`           | A worker supervisor has run. Otherwise `optional`. |
+| Step in order       | Condition for `done`                                                                  |
+| ------------------- | ------------------------------------------------------------------------------------- |
+| `prerequisites`     | Doctor's Node, Chrome, and agent checks pass.                                         |
+| `workspace`         | The initialized workspace database is readable.                                       |
+| `profile`           | The profile is valid and passes the same placeholder check as claims.                 |
+| `answers`           | Standing answers are valid and differ from the parsed template.                       |
+| `cv`                | Every required variant is current and usable.                                         |
+| `preferences`       | Valid preferences reference defined CV variants and include a customized role family. |
+| `boards`            | At least one public ATS board is registered.                                          |
+| `postings`          | At least one posting has been discovered.                                             |
+| `queue`             | At least one job has been ranked or claimed, or the first application is done.        |
+| `browser`           | The dedicated browser profile directory exists.                                       |
+| `first_application` | An attempt reached `SUBMITTED`, `SUBMIT_UNCERTAIN`, or `ALREADY`.                     |
+| `email`             | Email is enabled with a provider. Otherwise `optional`.                               |
+| `workers`           | A worker supervisor has run. Otherwise `optional`.                                    |
 
-The CV step reports source errors and the cause of each unusable required
-variant. It suggests `jaf cv build` when that command can resolve the
+Required CV variants come from the role families, plus `default` when
+unmatched roles are allowed. If preferences cannot load, setup checks all
+variants. The CV step reports source errors and the cause of each unusable
+required variant. It suggests `jaf cv build` when that command can resolve the
 failures. The queue step reports the live claimable count and whether to wait
 for the daily cap to reset or refresh an empty queue. When the first
 application is pending, the detail shows the last finished supervised claim
@@ -495,7 +497,8 @@ named variants. A variant either selects entries by ID with `include` and an
 optional `headline`, or supplies a PDF with `file`. File paths resolve from the
 workspace root. Generated variants preserve canonical section and entry order.
 The implicit `default` includes every canonical entry when sections exist. A
-`variants.default.file` entry supplies the default explicitly. File-only YAML
+`variants.default.file` entry uses the supplied PDF in place of the generated
+default. Named generated variants can still use the sections. File-only YAML
 can omit `sections` or set it to `[]` and has a default only if explicitly
 defined. Role-family mappings may name any configured or implicit variant.
 
