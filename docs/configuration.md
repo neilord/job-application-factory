@@ -123,7 +123,7 @@ are `intern`, `junior`, `mid`, `senior`, `staff`, `principal`, `lead`, `manager`
 | `work_modes`                          | List of preferred `remote`, `hybrid`, or `onsite` modes.                                                                                  |
 | `seniority.min`                       | Minimum title seniority or `null`.                                                                                                        |
 | `seniority.max`                       | Maximum title seniority or `null`.                                                                                                        |
-| `max_years_required`                  | Maximum required years of experience as a nonnegative integer, or `null` for no limit.                                                    |
+| `max_years_required`                  | Maximum required years of experience as a nonnegative integer, or `null` for no limit. Usually the candidate's years plus 2.              |
 | `ranking_weights.role_family`         | Weight for a matching role family. Omit for zero.                                                                                         |
 | `ranking_weights.geography`           | Weight for a matching preferred geography. Omit for zero.                                                                                 |
 | `ranking_weights.work_mode`           | Weight for a matching preferred work mode. Omit for zero.                                                                                 |

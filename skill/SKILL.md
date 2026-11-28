@@ -35,7 +35,10 @@ building.
    live requirements, including anything a partial agent review may have
    missed, and verify any screening evidence against this posting. Use
    `jaf skip <attempt> --claim-token <token> --reason <code> --note <evidence>`
-   when the posting supports a skip reason.
+   when the posting supports a skip reason. A required-years minimum up to 2
+   years above the candidate's experience is not a `FIT` skip unless the
+   posting marks it strict or it is a licensing or legal requirement (see
+   [eligibility](references/eligibility.md)).
 3. Open the claim's `apply_url`, or its `url` when no application link was
    recorded, with `jaf browser open <url> --worker "$JAF_WORKER"`. Use
    `jaf browser tabs --worker "$JAF_WORKER" --json` to get the tab ID and
