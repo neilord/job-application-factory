@@ -328,6 +328,33 @@ function allowedCountries(value: string): string[] {
   return countries;
 }
 
+// Title parts, split like role-family matching: "/", "|", ",", "(", ")" and a
+// spaced hyphen or dash.
+const titleSegment = /\s+[-–—]\s+|[/|,()]/u;
+const titleMove = /\brelocat(?:ion|e|ing) to\s+(\S.*)$/iu;
+const titleRelocationOnly =
+  /^(?:relocation|relocate)(?: (?:required|mandatory|needed))?$/iu;
+// Relocation offered as a benefit, or remote as an alternative, does not
+// require a move: "(Relocation Package)", "Relocation support to Cyprus",
+// "Remote or Relocation to Berlin".
+const titleRelocationOptional =
+  /\b(?:support|package|assistance|assisted|bonus|allowance|budget|stipend|help|offered|available|provided|paid|covered|included|optional|possible|remote)\b/iu;
+
+// The destination a title requires the candidate to move to, such as
+// "Cyprus" in "Backend Engineer - Relocation to Cyprus", "" for a bare
+// "(Relocation)", or undefined when the title requires no move.
+function titleRelocation(title: string): string | undefined {
+  for (const part of title.split(titleSegment)) {
+    const segment = part.trim().replace(/\s+/gu, " ");
+    if (!/\brelocat/iu.test(segment) || titleRelocationOptional.test(segment))
+      continue;
+    const move = titleMove.exec(segment);
+    if (move) return move[1] ?? "";
+    if (titleRelocationOnly.test(segment)) return "";
+  }
+  return undefined;
+}
+
 function authorizationCountries(
   clause: string,
   restriction: RegExpExecArray,
@@ -464,6 +491,19 @@ export function screenJob(
       "geography",
       `Posting location does not match a required geography: ${location || "unspecified"}.${inferred ? ` Work mode inferred from the description: ${inferred}.` : ""}`,
     );
+  }
+
+  // A title that requires a move, such as "- Relocation to Cyprus", fails
+  // residency for a candidate who will not relocate, unless the destination is
+  // the candidate's own country or city.
+  const destination = titleRelocation(job.title);
+  if (
+    destination !== undefined &&
+    !profile.availability.willing_to_relocate &&
+    !allowedCountries(destination).includes(profile.location.country) &&
+    !hasPhrase(destination, profile.location.city)
+  ) {
+    block("residency", `Title requires relocation: ${job.title}`);
   }
 
   const languages = [

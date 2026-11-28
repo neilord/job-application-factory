@@ -764,6 +764,121 @@ describe("adversarial eligibility calibration", () => {
     ).toMatchObject([{ gate: "residency", result: "fail" }]);
   });
 
+  describe("relocation in the title", () => {
+    const local = {
+      ...profile,
+      location: { city: "Lisbon", country: "PT" },
+    };
+    const screenTitle = (title: string, candidate = local) =>
+      screenJob({ ...job, title }, "Maintain the catalog.", {
+        profile: candidate,
+        preferences,
+      });
+
+    it.each([
+      "Software Engineer - Relocation to Cyprus",
+      "Software Engineer (Core Gateway) - Relocation to Cyprus",
+      "Software Engineer (Relocate to Berlin, Germany)",
+      "Software Engineer (Relocation)",
+      "Software Engineer - Relocation Required",
+      "Software Engineer | Relocation to Porto",
+    ])("fails residency for %s when not willing to relocate", (title) => {
+      expect(screenTitle(title)).toEqual([
+        {
+          gate: "residency",
+          result: "fail",
+          evidence: `Title requires relocation: ${title}`,
+        },
+      ]);
+    });
+
+    it.each([
+      "Software Engineer - Relocation to Portugal",
+      "Software Engineer - Relocation to Lisbon",
+      "Software Engineer (Relocation Package)",
+      "Software Engineer (Relocation Support)",
+      "Software Engineer - Relocation support to Cyprus",
+      "Software Engineer (Remote or Relocation to Berlin)",
+      "Relocation Software Engineer",
+    ])("passes %s", (title) => {
+      expect(screenTitle(title)).toMatchObject([
+        { gate: "eligibility", result: "pass" },
+      ]);
+    });
+
+    it("passes a required move for a candidate willing to relocate", () => {
+      const willing = {
+        ...local,
+        availability: { ...local.availability, willing_to_relocate: true },
+      };
+      expect(
+        screenTitle("Software Engineer - Relocation to Cyprus", willing),
+      ).toMatchObject([{ gate: "eligibility", result: "pass" }]);
+    });
+
+    it("parks an off-stack, relocating title for a backend persona", () => {
+      const findings = screenJob(
+        {
+          ...job,
+          title:
+            "Senior Backend Python Engineer (APM Gateway) - Relocation to Cyprus",
+        },
+        "Maintain the catalog.",
+        {
+          profile: local,
+          preferences: {
+            ...preferences,
+            ranking_terms: {
+              stack: ["TypeScript", "Go", "PostgreSQL"],
+              domain: [],
+            },
+            role_families: [
+              {
+                name: "backend",
+                titles: ["Senior Backend Engineer"],
+                synonyms: ["Backend Engineer"],
+                cv_variant: "engineering",
+              },
+            ],
+          },
+        },
+      );
+      expect(findings.map((finding) => finding.gate).sort()).toEqual([
+        "FIT/no_role_family",
+        "residency",
+      ]);
+    });
+  });
+
+  describe("mid-level and numbered titles", () => {
+    const band = {
+      profile,
+      preferences: {
+        ...preferences,
+        seniority: { min: "senior" as const, max: "staff" as const },
+      },
+    };
+    const gates = (title: string) =>
+      screenJob({ ...job, title }, "Maintain the catalog.", band).map(
+        (finding) => finding.gate,
+      );
+
+    it.each([
+      "Intermediate Software Engineer",
+      "Software Engineer (Intermediate)",
+      "Mid-Level Software Engineer",
+    ])("treats %s as mid and below a senior band", (title) => {
+      expect(gates(title)).toEqual(["seniority"]);
+    });
+
+    it.each(["Senior Software Engineer", "Software Engineer II"])(
+      "passes %s, since numbered levels carry no seniority",
+      (title) => {
+        expect(gates(title)).toEqual(["eligibility"]);
+      },
+    );
+  });
+
   it("flags missing authorization for a named jurisdiction", () => {
     expect(
       screenJob(job, "Must have the right to work in France.", config),
@@ -883,9 +998,43 @@ describe("role-family title matching", () => {
     "Senior Backend Python Developer",
     "Senior Backend Python Engineer (APM Gateway)",
     "Senior Python Backend Developer",
-    "Senior Software Engineer (GOlang, Engine)",
   ])("matches %s with up to two inserted words", (title) => {
-    expect(roleFamily(title, [backend])?.name).toBe("backend");
+    expect(roleFamily(title, [backend], ["Python"])?.name).toBe("backend");
+  });
+
+  it("matches a language in another title part contiguously", () => {
+    expect(
+      roleFamily("Senior Software Engineer (GOlang, Engine)", [backend])?.name,
+    ).toBe("backend");
+  });
+
+  it.each([
+    "Senior Backend Python Engineer (APM Gateway)",
+    "Senior Backend Python Engineer (APM Gateway) - Relocation to Cyprus",
+    "Senior Backend Python Developer",
+    "Senior Python Backend Developer",
+    "Senior Backend Ruby Engineer",
+    "Senior Backend Java Engineer, Customer Platform",
+    "Staff Backend Kotlin Engineer",
+  ])("does not insert a language outside the user's stack in %s", (title) => {
+    const qualifiers = titleQualifiers({
+      ranking_terms: { stack: ["TypeScript", "Go", "PostgreSQL"], domain: [] },
+    });
+    expect(roleFamily(title, [backend])).toBeUndefined();
+    expect(roleFamily(title, [backend], qualifiers)).toBeUndefined();
+  });
+
+  it.each([
+    ["Senior Backend Golang Engineer", "Go"],
+    ["Senior Backend Go Engineer", "golang"],
+    ["Senior Backend NodeJS Engineer", "Node.js"],
+    ["Senior Backend Node Engineer", "nodejs"],
+    ["Senior Backend TS Engineer", "TypeScript"],
+    ["Senior Backend TypeScript Engineer", "ts"],
+    ["Senior Backend Python Engineer", "python"],
+  ])("matches %s with stack %s and its spellings", (title, term) => {
+    expect(roleFamily(title, [backend])).toBeUndefined();
+    expect(roleFamily(title, [backend], [term])?.name).toBe("backend");
   });
 
   it.each([
@@ -905,7 +1054,8 @@ describe("role-family title matching", () => {
   it.each([
     "Staff Cloud Platform Engineer",
     "Senior Backend Development Engineer",
-    "Senior Backend Java Engineer, Customer Platform",
+    "Senior AWS Platform Engineer",
+    "Senior Intermediate Platform Engineer",
   ])("matches %s with built-in qualifiers", (title) => {
     expect(roleFamily(title, [backend])?.name).toBe("backend");
   });
@@ -915,8 +1065,9 @@ describe("role-family title matching", () => {
     "Senior Backend Full-Stack Developer",
     "Senior Backend Payments Engineer",
     "Senior Platform Backend Developer",
+    "Senior Backend Java Engineer, Customer Platform",
   ])("matches %s only with the user's ranking terms", (title) => {
-    const qualifiers = ["Full Stack", "payments", "Platform"];
+    const qualifiers = ["Full Stack", "payments", "Platform", "Java"];
     expect(roleFamily(title, [backend])).toBeUndefined();
     expect(roleFamily(title, [backend], qualifiers)?.name).toBe("backend");
   });
@@ -1028,22 +1179,35 @@ describe("role-family title matching", () => {
     });
 
     it.each([
+      ["Software Python Engineer", software, "Python"],
+      ["Software Golang Engineer", software, "Go"],
+      ["Backend Java Engineer", backendOnly, "java"],
+      ["Software .NET Engineer", software, "dotnet"],
+      ["Software C++ Engineer", software, "C++"],
+      ["Software Objective-C Engineer", software, "Objective-C"],
+      ["Backend Node.js Engineer", backendOnly, "Node"],
+      [
+        "Frontend React Engineer",
+        family("frontend", "Frontend Engineer"),
+        "React",
+      ],
+    ])(
+      "matches %s only with the language in the stack",
+      (title, target, term) => {
+        expect(roleFamily(title, [target])).toBeUndefined();
+        expect(roleFamily(title, [target], [term])?.name).toBe(target.name);
+      },
+    );
+
+    it.each([
       ["Senior Software Engineer", software],
-      ["Software Python Engineer", software],
-      ["Software Golang Engineer", software],
       ["Senior Product Manager", product],
-      ["Backend Java Engineer", backendOnly],
       ["Account Executive", account],
       ["Software Development Engineer", software],
       ["Senior Software Development Engineer (Payments)", software],
       ["Software Development Engineer II", software],
-      ["Software .NET Engineer", software],
-      ["Software C++ Engineer", software],
-      ["Software Objective-C Engineer", software],
-      ["Backend Node.js Engineer", backendOnly],
       ["Backend Software Engineer", backendOnly],
       ["Senior Backend Software Engineer, Payments", backendOnly],
-      ["Frontend React Engineer", family("frontend", "Frontend Engineer")],
       ["Platform Senior Engineer", platform],
       ["Platform Software Engineer", platform],
       ["Data Software Engineer", data],
@@ -1123,6 +1287,7 @@ describe("role-family title matching", () => {
       profile: profiles,
       preferences: {
         ...preferences,
+        ranking_terms: { stack: ["Python"], domain: [] },
         role_families: [backend],
         exclusions: {
           ...preferences.exclusions,
