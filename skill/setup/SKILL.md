@@ -183,8 +183,10 @@ Offer two options, and allow both:
   their CV, then define variants that `include` the entries relevant to each
   role family. Show the user the drafted content and get approval.
 
+Replace the shipped example in `cv.yaml` before the first build; setup keeps
+this step open while any example entry or the example summary remains.
 Run `jaf cv build --json`. It renders generated variants and validates and
-hashes file variants. Open each returned PDF with the user and fix anything
+hashes file variants, and removes superseded renders that no attempt used. Open each returned PDF with the user and fix anything
 they flag. If the build reports characters the font cannot render, use their
 own PDF for that text. Keep the variant names for the preferences step.
 Use `jaf cv list` to check which PDFs are current and usable.

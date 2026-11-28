@@ -208,7 +208,7 @@ Interactive setup decisions are handled by the caller.
 | `workspace`         | The initialized workspace database is readable.                                       |
 | `profile`           | The profile is valid and passes the same placeholder check as claims.                 |
 | `answers`           | Standing answers are valid and differ from the parsed template.                       |
-| `cv`                | Every required variant is current and usable.                                         |
+| `cv`                | The template example is replaced and every required variant is current and usable.    |
 | `preferences`       | Valid preferences reference defined CV variants and include a customized role family. |
 | `boards`            | A public ATS board is registered or a posting was added manually.                     |
 | `postings`          | At least one posting has been discovered or added manually.                           |
@@ -222,7 +222,9 @@ Required CV variants come from the role families and language mappings, plus
 `default` when unmatched roles are allowed. The operator collects and approves
 language-specific CVs in `cv` and maps approved variants in `preferences`.
 If preferences cannot load,
-setup checks all variants. The CV step reports source errors and the cause of
+setup checks all variants. The CV step stays `todo`, without a command, while
+`cv.yaml` keeps the template summary or any entry titled like a template entry.
+It then reports source errors and the cause of
 each unusable required variant. It suggests `jaf cv build` when that command can resolve the
 failures. The queue step reports the live claimable count and suggests
 discovery, screening, and ranking until the step is done. It reports the
@@ -598,8 +600,15 @@ default. Named generated variants can still use the sections. File-only YAML
 can omit `sections` or set it to `[]` and has a default only if explicitly
 defined. Role-family mappings may name any configured or implicit variant.
 
-A build returns `builds: Array<{ variant: string; path: string; sha256: string }>`.
-Generated PDFs are saved under `cv/` with their SHA-256 in the filename. Supplied
+A build returns `builds: Array<{ variant: string; path: string; sha256: string }>`
+and `removed: string[]`.
+Generated PDFs are saved under `cv/` with their SHA-256 in the filename. After a
+build, `removed` lists the generated renders it deleted from `cv/`: older
+renders of the variants it built, and renders of variants the CV source no
+longer generates. A render stays when an attempt records its path or SHA-256.
+Nothing is removed while any attempt is unreleased, because an in-flight
+application may still upload or record an older render, or when the workspace
+database is missing. Supplied
 PDFs must be readable regular files, start with `%PDF-`, and be at most 5 MiB.
 Build reports the supplied file's absolute path and SHA-256. `jaf cv list`
 returns `variants` with the same item shape and lists valid supplied PDFs and

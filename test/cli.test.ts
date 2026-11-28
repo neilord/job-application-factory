@@ -16,7 +16,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -1568,19 +1568,60 @@ describe("compiled jaf CLI", () => {
     });
   }, 20_000);
 
-  it("preserves previous CVs across revisions and validates variant selections", () => {
+  it("removes superseded CV renders unless an attempt records or may still use them", async () => {
     run(["init"]);
-    const [original] = run(["cv", "build", "--variant", "engineering"]).builds;
-    const pdf = readFileSync(original.path);
     const source = join(temp.workspace.root, "cv.yaml");
     const yaml = readFileSync(source, "utf8");
-    writeFileSync(
-      source,
-      yaml.replace("Software Engineer", "Application Developer"),
-    );
-    const [revised] = run(["cv", "build", "--variant", "engineering"]).builds;
-    expect(revised.path).not.toBe(original.path);
-    expect(readFileSync(original.path)).toEqual(pdf);
+    const revise = (headline: string) =>
+      writeFileSync(source, yaml.replace("Software Engineer", headline));
+    const files = () => readdirSync(temp.workspace.cv).sort();
+    const names = (builds: { path: string }[]) =>
+      builds.map(({ path }) => basename(path)).sort();
+    const [original] = run(["cv", "build", "--variant", "engineering"]).builds;
+    const pdf = readFileSync(original.path);
+    const [fallback] = run(["cv", "build", "--variant", "default"]).builds;
+
+    const store = Store.open(temp.workspace);
+    try {
+      store.addJob(seed("fictional-cv", { score: 10 }));
+      const owner = { worker: "fixture" };
+      const claim = store.claimNext({ ...owner, caps: { per_company: 3 } });
+      if (!claim) throw new Error("Expected a fixture claim.");
+      revise("Application Developer");
+      const inFlight = run(["cv", "build", "--variant", "engineering"]);
+      const [revised] = inFlight.builds;
+      expect(revised.path).not.toBe(original.path);
+      expect(inFlight.removed).toEqual([]);
+      expect(readFileSync(original.path)).toEqual(pdf);
+
+      await store.record(
+        claim.attempt_id,
+        {
+          status: "SUBMITTED",
+          answers: [],
+          evidence: "Fictional confirmation",
+          cv_variant: "engineering",
+          cv_path: original.path,
+        },
+        owner,
+      );
+      revise("Catalog Developer");
+      const rebuilt = run(["cv", "build", "--variant", "engineering"]);
+      expect(rebuilt.removed).toEqual([revised.path]);
+      expect(readFileSync(original.path)).toEqual(pdf);
+      expect(files()).toEqual(names([original, fallback, ...rebuilt.builds]));
+    } finally {
+      store.close();
+    }
+
+    writeFileSync(source, yaml.replace(/variants:[\s\S]*/, "variants: {}\n"));
+    const { builds, removed } = run(["cv", "build", "--variant", "default"]);
+    expect(builds).toEqual([fallback]);
+    expect(removed).toEqual([expect.stringMatching(/cv-engineering-/)]);
+    expect(files()).toEqual(names([original, fallback]));
+    expect(run(["cv", "list"]).variants).toEqual([fallback]);
+
+    writeFileSync(source, yaml);
     expect(run(["cv", "build", "--variant", "../missing"], 3)).toMatchObject({
       ok: false,
       error: { code: "NOT_FOUND" },

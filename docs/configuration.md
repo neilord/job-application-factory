@@ -345,7 +345,8 @@ variants:
 
 Run `jaf cv build` for all variants or `jaf cv build --variant engineering` for
 one. Supplied PDFs must be regular files with a `%PDF-` header and a maximum
-size of 5 MiB. Build returns the path and SHA-256 for each PDF. Run `jaf cv list`
+size of 5 MiB. Build returns the path and SHA-256 for each PDF and removes
+superseded generated PDFs that no recorded attempt used. Run `jaf cv list`
 to see usable supplied PDFs and current generated builds.
 
 ## Installing the CLI from source
