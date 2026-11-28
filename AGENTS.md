@@ -65,9 +65,15 @@ gave when the operator started them.
 - **Change the user's configuration only with their consent.** This includes
   preferences, `workers.agent`, caps, exclusions, and geographies. Record
   assumptions as open questions so the user controls the scope of the search.
-- **Use only `jaf browser …` commands with the dedicated Chrome.** Keep other
-  browser tools, browser agents, and the user's personal browser out of the
-  workflow to protect their sessions.
+- **Use only jaf's own browser and form commands (`jaf browser …`,
+  `jaf form …`) with the dedicated Chrome.** Keep other browser tools,
+  browser agents, and the user's personal browser out of the workflow to
+  protect their sessions.
+- **Inspect workspace data through jaf's CLI.** Use `jaf queue --json`,
+  `jaf screen --json`, `jaf stats --json`, `jaf export … --json`, and
+  `jaf setup status --json`. Never read the workspace database or import CLI
+  internals directly. The internal schema changes. Tell the user if the CLI
+  cannot provide information you need.
 - **Run commands that print account identities, tokens, or secrets only
   when the user asks.** Agent authentication status and similar commands
   can expose private accounts or credentials.

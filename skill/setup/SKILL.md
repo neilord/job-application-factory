@@ -15,6 +15,12 @@ substitute `node dist/cli/index.js`. Add `--json` where you need to parse the
 output. Use the same `JAF_HOME` for every command if the user chose a custom
 workspace.
 
+Inspect workspace data through jaf commands such as `jaf queue --json`,
+`jaf screen --json`, `jaf stats --json`, `jaf export … --json`, and
+`jaf setup status --json`. Never read the workspace database or import CLI
+internals directly. The internal schema changes. Tell the user if the CLI
+cannot provide information you need.
+
 ## The loop
 
 1. Run `jaf setup status --json`. It is read-only.
@@ -71,8 +77,8 @@ Tell the user what is missing and why each item is required:
   server, or browser-use tool is needed; you only need a shell.
 - **Codex CLI or Claude Code**, signed in, is the agent that scouts employers
   (it needs web search) and runs as a worker. Before init, either CLI
-  passes the check. After init, valid preferences select the required CLI
-  through `workers.agent`. The template selects `codex`.
+  passes the check. After init, `workers.agent` selects the required CLI even
+  when other preference fields are invalid. The template selects `codex`.
 
 Install only after the user agrees, using their platform's usual installer.
 Leave sign-ins to the agent CLIs to the user. Ask which agent the user wants
@@ -204,9 +210,16 @@ Ask, grouped:
    better fit (`ranking_terms.stack`, `ranking_terms.domain`) with matching
    `ranking_weights`.
 
-Confirm all changes to preferences with the user. Set `workers.agent` to
-the agent they chose, confirm the company cap (template value 3), and offer a
-`caps.daily` limit. Discuss `workers.permission` at [workers](#workers).
+Before writing `preferences.yaml`, show the user the exact field names and
+values you plan to set. Mark each value as **from you** or **my suggestion**.
+Write only values the user supplied and suggestions they explicitly approve.
+If the user is unavailable, keep the template defaults for fields they
+haven't specified and list each suggestion as an open question. Keep existing
+approved values when editing preferences again.
+
+Include the user's choice of `workers.agent` in the review, confirm the
+company cap (template value 3), and offer a `caps.daily` limit. Discuss
+`workers.permission` at [workers](#workers).
 
 Run `jaf doctor` after editing `profile.yaml`, `answers.yaml`, and
 `preferences.yaml`. Fix every reported file and field path before moving on.
@@ -242,12 +255,14 @@ board can return hundreds of postings.
 ## queue
 
 Run `jaf screen` and `jaf rank`, then walk the user through
-`jaf queue --top 20`. If it shows roles they would decline, ask why,
-confirm any preference changes, and rerun screening and ranking. Setup
-keeps the queue step done once a job has been ranked or claimed. If the
-daily cap is reached, wait for it to reset. If the queue is empty, run
-`jaf discover`, `jaf screen`, and `jaf rank`. Use `jaf screen --json` to see
-parked jobs and their evidence.
+`jaf queue --top 20 --json`. Each job includes the title, company, location,
+posting URL, score, and score breakdown. If it shows roles they would
+decline, ask why, confirm any preference changes, and rerun screening and
+ranking. Setup keeps the queue step done once a job has been ranked or
+claimed. If a positive daily cap blocks ranked jobs, wait for it to reset.
+If the cap is zero and blocks ranked jobs, ask the user before changing it.
+If the queue is empty, run `jaf discover`, `jaf screen`, and `jaf rank`.
+Use `jaf screen --json` to see parked jobs and their evidence.
 
 ## browser
 
