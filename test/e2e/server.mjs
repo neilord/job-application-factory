@@ -8,6 +8,7 @@ import {
   identity,
   jobs,
   location,
+  matchesField,
   postingPath,
 } from "./fixtures.mjs";
 
@@ -60,10 +61,10 @@ function fieldMarkup(field, job) {
 }
 
 function shell(job, content) {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8">
+  return `<!doctype html><html lang="${job.language ?? "en"}"><head><meta charset="utf-8">
     <title>${job.title} at ${job.company}</title></head>
     <body><main id="${job.ats === "ashby" ? "ashby-job-board" : "main"}">
-    <header><p>${job.company}</p><h1>${job.title}</h1><p>${location}</p></header>
+    <header><p>${job.company}</p><h1>${job.title}</h1><p>${job.location ?? location}</p></header>
     ${content}</main></body></html>`;
 }
 
@@ -116,11 +117,39 @@ async function decodePost(request, post) {
   }
 }
 
+function feedRow(job, origin, revision) {
+  const url = origin + postingPath(job);
+  const description =
+    (job.feedDescription ?? job.description) +
+    (job.id === "dismissed" ? revision : "");
+  const place = job.location ?? location;
+  return job.ats === "ashby"
+    ? {
+        id: job.id,
+        title: job.title,
+        jobUrl: url,
+        applyUrl: `${url}/apply`,
+        location: place,
+        workplaceType: job.workMode ?? "onsite",
+        publishedAt: job.postedAt,
+        descriptionPlain: description,
+      }
+    : {
+        id: job.id,
+        title: job.title,
+        absolute_url: url,
+        location: { name: place },
+        content: `<p>${description}</p>`,
+      };
+}
+
 export async function startMockAts(logPath) {
-  const evidence = { posts: [], events: [], visits: [] };
+  const evidence = { posts: [], events: [], visits: [], feeds: [] };
   const save = () => writeFileSync(logPath, JSON.stringify(evidence, null, 2));
   save();
   const routes = new Map(jobs.map((job) => [postingPath(job), job]));
+  let revision = "";
+  let origin;
   const server = createServer(async (request, response) => {
     const at = new Date().toISOString();
     const { pathname, searchParams } = new URL(request.url, "http://127.0.0.1");
@@ -156,8 +185,8 @@ export async function startMockAts(logPath) {
             pathname === (job.ats === "ashby" ? `${posting}/apply` : posting) &&
             fields.size === post.fields.length &&
             fields.size === expected.length &&
-            expected.every(
-              ({ name, answer, wire }) => fields.get(name) === (wire ?? answer),
+            expected.every((field) =>
+              matchesField(field, fields.get(field.name)),
             ) &&
             post.files.length === 1 &&
             post.files[0].name === "resume" &&
@@ -175,6 +204,33 @@ export async function startMockAts(logPath) {
       }
       response.writeHead(303, { Location: `${posting}/received` }).end();
       return;
+    }
+    if (request.method === "GET" && pathname === "/robots.txt") {
+      response.end("User-agent: *\nDisallow:\n");
+      return;
+    }
+    const feed = /^\/feeds\/(ashby|greenhouse)\/([^/]+)$/.exec(pathname);
+    if (request.method === "GET" && feed) {
+      const [, ats, slug] = feed;
+      const entries = jobs.filter(
+        (entry) => entry.ats === ats && entry.slug === slug,
+      );
+      if (entries.length) {
+        evidence.feeds.push({
+          at,
+          ats,
+          slug,
+          jobs: entries.map(({ id }) => id),
+        });
+        save();
+        response.setHeader("Content-Type", "application/json");
+        response.end(
+          JSON.stringify({
+            jobs: entries.map((entry) => feedRow(entry, origin, revision)),
+          }),
+        );
+        return;
+      }
     }
     if (request.method !== "GET" || !job) {
       response.writeHead(404).end("Mock posting not found.");
@@ -218,9 +274,13 @@ export async function startMockAts(logPath) {
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
+  origin = `http://127.0.0.1:${server.address().port}`;
   return {
-    origin: `http://127.0.0.1:${server.address().port}`,
+    origin,
     evidence,
+    reviseDismissedPosting() {
+      revision = " The team also maintains a collection of digitized maps.";
+    },
     async close() {
       const closed = once(server, "close");
       server.close();
