@@ -1037,6 +1037,25 @@ try {
   );
   assert.equal(uploads.at(-1), cvContent);
   assert.equal(await inPage(ghTab, "!document.querySelector('#resume')"), true);
+  // The same CV given to the cover letter uploader cannot be verified while
+  // the resume shows its name, and it leaves the resume's record in place.
+  const coverLetter = await run([
+    "form",
+    "attach",
+    ...ghTarget,
+    "--selector",
+    "#cover_letter",
+    "--file",
+    cv,
+  ]);
+  assert.deepEqual(
+    [coverLetter.verified, coverLetter.mode, coverLetter.sha256],
+    [false, null, null],
+  );
+  await inPage(
+    ghTab,
+    "document.querySelector('#cover-status').textContent = ''",
+  );
 
   const ghChoices = [
     {

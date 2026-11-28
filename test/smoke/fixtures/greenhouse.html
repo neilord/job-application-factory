@@ -79,6 +79,14 @@
   <label><input type="checkbox" name="tools" value="search" checked required> Search</label>
 </form>
 <script>
+  // Like Greenhouse's cover letter uploader: it takes over the file and
+  // shows its name.
+  document.querySelector('#cover_letter').addEventListener('change', (event) => {
+    const input = event.currentTarget;
+    const file = input.files[0];
+    input.remove();
+    document.querySelector('#cover-status').textContent = file.name;
+  });
   document.querySelector('#resume').addEventListener('change', async (event) => {
     const input = event.currentTarget;
     const file = input.files[0];
