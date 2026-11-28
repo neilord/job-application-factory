@@ -467,6 +467,12 @@ try {
       ["Will you require visa sponsorship?*", ["Yes", "No"], ""],
       ["Are you open to relocating?", ["Yes", "No"], ""],
       ["Do you hold a driving licence?", ["Yes", "No"], ""],
+      // A resting class is not an answer, and aria-pressed="false" on every
+      // button means none is chosen.
+      ["Do you consent to background checks?", ["Yes", "No"], ""],
+      ["Do you have a portfolio?", ["Yes", "No"], ""],
+      ["Willing to travel?", ["Yes", "No"], ""],
+      // Links and Back/Continue navigation are not listed.
     ],
     JSON.stringify(yesnoInspect.choices),
   );
@@ -515,6 +521,52 @@ try {
     [false, true],
     ["true", "false"],
   ]);
+  // Resting styling never passes for an answer: each edit clicks, and a
+  // negated marker class does not count as selected.
+  const resting = await run([
+    "form",
+    "fill",
+    ...yesnoTarget,
+    "--fields",
+    await editsFile("yesno-resting", [
+      { label: "Do you consent to background checks?", choose: "Yes" },
+      { label: "Do you have a portfolio?", choose: "Yes" },
+      { label: "Willing to travel?", choose: "No" },
+    ]),
+  ]);
+  assert.equal(resting.verified, true, JSON.stringify(resting));
+  assert.deepEqual(
+    resting.fields.map(({ value }) => value),
+    ["Yes", "Yes", "No"],
+  );
+  assert.deepEqual(
+    await inPage(
+      yesnoTab,
+      `[
+        Array.from(document.querySelectorAll('#consent button'), (b) => b.getAttribute('aria-pressed')),
+        Array.from(document.querySelectorAll('#portfolio button'), (b) => b.hasAttribute('data-picked')),
+        Array.from(document.querySelectorAll('#travel button'), (b) => b.classList.contains('selected')),
+      ]`,
+    ),
+    [
+      ["true", "false"],
+      [true, false],
+      [false, true],
+    ],
+  );
+  const navigation = await run(
+    [
+      "form",
+      "fill",
+      ...yesnoTarget,
+      "--fields",
+      await editsFile("yesno-links", [
+        { label: "Next steps", choose: "Continue" },
+      ]),
+    ],
+    7,
+  );
+  assert.equal(navigation.error.code, "BROWSER");
   const checkedYesno = await run([
     "form",
     "check",

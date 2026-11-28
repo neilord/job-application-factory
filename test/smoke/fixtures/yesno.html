@@ -59,6 +59,49 @@
     </div>
   </div>
 
+  <!-- One button has a resting class before anything is clicked, and every
+       button says aria-pressed="false". -->
+  <div class="_fieldEntry">
+    <div class="_label">Do you consent to background checks?</div>
+    <div class="_yesno" id="consent" data-toggle="pressed">
+      <button type="button" class="btn btn-primary" aria-pressed="false">Yes</button>
+      <button type="button" class="btn" aria-pressed="false">No</button>
+    </div>
+  </div>
+
+  <!-- A resting class on the first button; a click writes data-picked. -->
+  <div class="_fieldEntry">
+    <div class="_label">Do you have a portfolio?</div>
+    <div class="_yesno" id="portfolio" data-toggle="picked">
+      <button type="button" class="opt opt-first">Yes</button>
+      <button type="button" class="opt">No</button>
+    </div>
+  </div>
+
+  <!-- The unchosen button carries a negated marker class. -->
+  <div class="_fieldEntry">
+    <div class="_label">Willing to travel?</div>
+    <div class="_yesno" id="travel" data-toggle="negated">
+      <button type="button" class="opt">Yes</button>
+      <button type="button" class="opt">No</button>
+    </div>
+  </div>
+
+  <!-- Links and wizard navigation are not answers. -->
+  <div class="_fieldEntry">
+    <h3>Next steps</h3>
+    <div id="links">
+      <!-- biome-ignore lint/a11y/useSemanticElements: link buttons are the case under test -->
+      <a role="button" href="/elsewhere">Back</a>
+      <!-- biome-ignore lint/a11y/useSemanticElements: link buttons are the case under test -->
+      <a role="button" href="/elsewhere">Continue</a>
+    </div>
+    <div id="wizard">
+      <button type="button">Back</button>
+      <button type="button">Continue</button>
+    </div>
+  </div>
+
   <button type="submit" id="submit">Submit application</button>
 </form>
 
@@ -73,6 +116,11 @@
         for (const other of group.querySelectorAll("button")) {
           if (mode === "class")
             other.classList.toggle("_active_k3x9_51", other === button);
+          if (mode === "picked") other.toggleAttribute("data-picked", other === button);
+          if (mode === "negated") {
+            other.classList.toggle("selected", other === button);
+            other.classList.toggle("not-selected", other !== button);
+          }
           if (mode === "pressed") {
             const pressed =
               other === button && other.getAttribute("aria-pressed") !== "true";
