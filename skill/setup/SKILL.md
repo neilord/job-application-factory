@@ -292,10 +292,11 @@ screening and ranking flow. See the [manual posting commands](../../docs/CONTRAC
 Run `jaf screen` and `jaf rank`, then walk the user through
 `jaf queue --top 20 --json`. Each job includes the title, company, location,
 posting URL, score, and score breakdown. If it shows roles they would
-decline, ask why and use `jaf jobs dismiss <job_id> --reason <text>` for
-individual jobs they want removed. Review dismissed jobs with
-`jaf queue --include-dismissed --json`, and use `jaf jobs restore <job_id>`
-followed by screening and ranking if they reconsider. Confirm any broader
+decline, ask why and use `jaf jobs dismiss <job_id> --reason <text>`. This
+removes every posting with the same normalized company and title from the
+queue. Review these groups with `jaf queue --include-dismissed --json`.
+Use `jaf jobs restore <job_id>` for any posting in the group, then screen
+and rank again if they reconsider. Confirm any broader
 preference changes before saving them. Setup keeps the queue step done once a
 job has been ranked or claimed. If a positive daily cap blocks ranked jobs,
 wait for it to reset.

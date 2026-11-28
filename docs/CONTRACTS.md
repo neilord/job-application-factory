@@ -446,8 +446,9 @@ interface StatsSummary {
   `job_id`. An `attempt.recorded` event includes `status` and `reason`.
   A timed-out marked verification includes `reason: "verification_timeout"`.
   The first successful rank records `queue.ranked` with a job ID as `ref`.
-  `job.added` payloads include `ats`. `job.dismissed` records the reason
-  in `payload.reason` (null when omitted). `job.restored` records the restore.
+  `job.added` and manual `job.reopened` payloads include `ats`.
+  `job.dismissed` and `job.restored` record the decision's fingerprint.
+  `job.dismissed` also records the reason in `payload.reason` (null when omitted).
 - Stats return observed counts by status and optional key. UTC day is the
   submission, release, or claim date, in that order. Reason grouping uses
   `null` for rows without a reason. Company grouping uses the normalized
@@ -492,8 +493,12 @@ The earlier nested `{ board, job, snapshot }` shape also works when it includes
 `snapshot.description`. It imports only the employer and posting fields.
 
 The batch is validated before writing. The result contains one entry per input
-in input order. A duplicate returns the existing ID and leaves the saved
-posting and snapshot intact.
+in input order. An open match returns the existing ID as a duplicate and
+leaves the saved posting and snapshot intact. A closed match by fingerprint
+alone permits a new open job. If the same manual employer and URL are already
+stored as closed, intake reopens that record with the supplied fields and
+description and returns `duplicate: false`. Existing claims and completed
+attempts are preserved.
 
 ```json
 {
@@ -521,13 +526,21 @@ Use `jaf jobs dismiss <job_id> [--reason <text>]` during queue review to
 exclude a screened or ranked job. It returns
 `{ "ok": true, "job_id": 42, "status": "dismissed", "reason": "Declined" }`.
 For a claimed job, the worker must skip the attempt. Claimed and done jobs
-return `CONFLICT`. The dismissal applies across rediscovery, including matching
-fingerprints on other ATS feeds. A feed can still update the posting snapshot.
+return `CONFLICT` on dismissal. Dismissal applies to the whole fingerprint,
+including present or future matches on other feeds. A second dismissal for
+that fingerprint returns `CONFLICT`. The latest decision across its jobs
+wins, and `queue --include-dismissed` lists one representative per dismissed
+fingerprint with the dismissal reason. A feed can still update the posting
+snapshot. A new decision records the fingerprint at the time of the action.
+Older events are interpreted using their referenced job's current fingerprint.
 Setup queue progress stays complete once a job has been ranked or claimed.
 
-`jaf jobs restore <job_id>` returns
-`{ "ok": true, "job_id": 42, "status": "new" }`. Run `jaf screen` and
-`jaf rank` to make open, eligible jobs claimable again.
+`jaf jobs restore <job_id>` accepts any job ID for the dismissed fingerprint
+and restores the whole group. Screened, ranked, or parked members return to
+`new`. The response gives the selected job's status, typically
+`{ "ok": true, "job_id": 42, "status": "new" }`. Claimed and done members
+retain their status. Run `jaf screen` and `jaf rank` to make open, eligible
+jobs claimable again.
 
 ### Status and reason values
 

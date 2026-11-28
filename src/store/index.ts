@@ -140,15 +140,18 @@ function workerCutoff(now: Date, minutes: number): string {
 }
 
 const managed = "EXISTS (SELECT 1 FROM screens WHERE job_id = jobs.id)";
-// The latest dismissal or restore event determines queue membership independently
-// of a posting's screening state and any updates from its feed.
-const dismissedJobs = `
-  SELECT j.id, j.fingerprint, json_extract(e.payload, '$.reason') AS reason
-  FROM events e JOIN jobs j ON j.id = CAST(e.ref AS INTEGER)
-  WHERE e.kind = 'job.dismissed' AND e.id IN (
-    SELECT MAX(id) FROM events
-    WHERE kind IN ('job.dismissed', 'job.restored') GROUP BY ref
+// Use the fingerprint recorded at decision time. Older events only stored the job ID.
+const dismissedFingerprints = `
+  WITH decisions AS (
+    SELECT e.id, j.id AS job_id, e.kind,
+      COALESCE(json_extract(e.payload, '$.fingerprint'), j.fingerprint) AS fingerprint,
+      json_extract(e.payload, '$.reason') AS reason
+    FROM events e JOIN jobs j ON j.id = CAST(e.ref AS INTEGER)
+    WHERE e.kind IN ('job.dismissed', 'job.restored')
   )
+  SELECT fingerprint, job_id, reason FROM decisions
+  WHERE kind = 'job.dismissed'
+    AND id IN (SELECT MAX(id) FROM decisions GROUP BY fingerprint)
 `;
 const rateLimitReason =
   /(?:\b429\b|\brate[ _-]+limit(?:ed|ing)?\b|\btoo many requests\b)/i;
@@ -175,7 +178,7 @@ const readyJobFilter = `
   FROM jobs j LEFT JOIN company_caps c ON c.company_norm = j.company_norm
   WHERE j.status = 'ready' AND j.closed_at IS NULL
     AND ${companyUsage} < ?
-    AND j.fingerprint NOT IN (SELECT fingerprint FROM (${dismissedJobs}))
+    AND j.fingerprint NOT IN (SELECT fingerprint FROM (${dismissedFingerprints}))
     AND NOT EXISTS (SELECT 1 FROM ats_holds h WHERE h.ats = j.ats AND h.until_at > ?)
     AND NOT EXISTS (
       SELECT 1 FROM attempts a
@@ -229,18 +232,42 @@ export class Store {
       const now = new Date().toISOString();
       const find = this.db.prepare(`
         SELECT id FROM jobs
-        WHERE fingerprint = ? OR (ats = 'manual' AND ats_job_id = ?)
-        ORDER BY closed_at IS NOT NULL, id LIMIT 1
+        WHERE closed_at IS NULL AND (fingerprint = ? OR (ats = 'manual' AND ats_job_id = ?))
+        ORDER BY id LIMIT 1
+      `);
+      const reopen = this.db.prepare(`
+        UPDATE jobs SET title = ?, title_norm = ?, fingerprint = ?, apply_url = ?,
+          location = ?, work_mode = ?, posted_at = ?, closed_at = NULL,
+          score = CASE WHEN status IN ('claimed', 'done') THEN score ELSE 0 END,
+          score_breakdown = CASE WHEN status IN ('claimed', 'done') THEN score_breakdown ELSE '{}' END,
+          status = CASE WHEN status IN ('claimed', 'done') THEN status ELSE 'new' END
+        WHERE ats = 'manual' AND ats_job_id = ? AND closed_at IS NOT NULL
+        RETURNING id
       `);
       const jobs = postings.map(({ company, description, ...job }) => {
         const companyKey = normalizeCompany(company);
-        const fingerprint = jobFingerprint(
-          companyKey,
-          normalizeIdentity(job.title),
-        );
+        const titleKey = normalizeIdentity(job.title);
+        const fingerprint = jobFingerprint(companyKey, titleKey);
         const atsJobId = JSON.stringify([companyKey, job.url]);
         const duplicate = find.get(fingerprint, atsJobId);
         if (duplicate) return { job_id: Number(duplicate.id), duplicate: true };
+
+        const reopened = reopen.get(
+          job.title,
+          titleKey,
+          fingerprint,
+          job.apply_url ?? null,
+          job.location ?? null,
+          job.work_mode ?? null,
+          job.posted_at ?? null,
+          atsJobId,
+        );
+        if (reopened) {
+          const id = Number(reopened.id);
+          this.saveSnapshot(id, description, "manual", now);
+          this.event(now, "jobs add", "job.reopened", id, { ats: "manual" });
+          return { job_id: id, duplicate: false };
+        }
 
         const inserted = this.insertJob(
           {
@@ -589,8 +616,10 @@ export class Store {
         );
       if (
         this.db
-          .prepare(`SELECT 1 FROM (${dismissedJobs}) WHERE id = ?`)
-          .get(jobId)
+          .prepare(
+            `SELECT 1 FROM (${dismissedFingerprints}) WHERE fingerprint = ?`,
+          )
+          .get(job.fingerprint)
       )
         throw new JafError("CONFLICT", "Job is already dismissed.");
       if (job.status !== "ready" && job.status !== "screened")
@@ -604,7 +633,7 @@ export class Store {
         "jobs dismiss",
         "job.dismissed",
         jobId,
-        { reason },
+        { reason, fingerprint: job.fingerprint },
       );
       return { job_id: jobId, status: "dismissed", reason };
     });
@@ -616,24 +645,28 @@ export class Store {
       if (!job) throw new JafError("NOT_FOUND", "Job not found.");
       if (
         !this.db
-          .prepare(`SELECT 1 FROM (${dismissedJobs}) WHERE id = ?`)
-          .get(jobId)
+          .prepare(
+            `SELECT 1 FROM (${dismissedFingerprints}) WHERE fingerprint = ?`,
+          )
+          .get(job.fingerprint)
       )
         throw new JafError("CONFLICT", "Job is not dismissed.");
       this.db
         .prepare(`
         UPDATE jobs SET status = 'new', score = 0, score_breakdown = '{}'
-        WHERE id = ? OR (fingerprint = ? AND status IN ('screened', 'ready'))
+        WHERE fingerprint = ? AND status IN ('screened', 'ready', 'parked')
       `)
-        .run(jobId, job.fingerprint);
+        .run(job.fingerprint);
       this.event(
         new Date().toISOString(),
         "jobs restore",
         "job.restored",
         jobId,
-        {},
+        { fingerprint: job.fingerprint },
       );
-      return { job_id: jobId, status: "new" };
+      const status =
+        job.status === "claimed" || job.status === "done" ? job.status : "new";
+      return { job_id: jobId, status };
     });
   }
 
@@ -707,7 +740,7 @@ export class Store {
       const rows = this.db
         .prepare(`
         SELECT * FROM jobs
-        WHERE fingerprint NOT IN (SELECT fingerprint FROM (${dismissedJobs})) AND (
+        WHERE fingerprint NOT IN (SELECT fingerprint FROM (${dismissedFingerprints})) AND (
           status IN ('new', 'screened') OR (status IN ('ready', 'parked') AND ${managed})
         )
         ORDER BY id
@@ -858,7 +891,7 @@ export class Store {
       const rows = this.db
         .prepare(`
         SELECT * FROM jobs WHERE closed_at IS NULL
-          AND fingerprint NOT IN (SELECT fingerprint FROM (${dismissedJobs})) AND (
+          AND fingerprint NOT IN (SELECT fingerprint FROM (${dismissedFingerprints})) AND (
           status = 'screened' OR (status = 'ready' AND ${managed})
         ) ORDER BY id
       `)
@@ -912,7 +945,10 @@ export class Store {
   private listDismissedJobs(limit: number) {
     const rows = this.db
       .prepare(`
-      SELECT j.*, d.reason FROM jobs j JOIN (${dismissedJobs}) d ON d.id = j.id
+      SELECT j.*, d.reason FROM jobs j JOIN (${dismissedFingerprints}) d ON j.id = COALESCE(
+        (SELECT id FROM jobs WHERE id = d.job_id AND fingerprint = d.fingerprint),
+        (SELECT MIN(id) FROM jobs WHERE fingerprint = d.fingerprint)
+      )
       ORDER BY j.score DESC, j.first_seen_at, j.id LIMIT ?
     `)
       .all(limit) as unknown as (JobRow & { reason: string | null })[];
