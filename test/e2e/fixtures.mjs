@@ -58,7 +58,7 @@ const spanishQuestions = [
     label: "¿Qué prototipo creó? Responda en una frase breve.",
     type: "textarea",
     pattern:
-      /^(?:Construí|Creé|Hice|Desarrollé) un prototipo(?: de búsqueda)? (?:de|para (?:el|un)) catálogo (?:de|para) (?:una|la) biblioteca comunitaria\.?$/iu,
+      /^(?:Construí|Creé|Hice|Desarrollé) un prototipo(?: de búsqueda)? (?:de(?: un)?|para (?:el|un)) catálogo(?: con función de búsqueda)? (?:de|para) (?:una|la) biblioteca comunitaria\.?$/iu,
   },
 ];
 
