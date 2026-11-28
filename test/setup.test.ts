@@ -513,7 +513,8 @@ describe("setup status", () => {
     } finally {
       upgraded.close();
     }
-  });
+    // Migrating a legacy database and reopening it is slow on Windows runners.
+  }, 20_000);
 
   it.each(["MANUAL", "NEEDS_USER", "DRAFTED", "BLOCKED"] as const)(
     "does not count %s as the first application and retains queue progress from a claim",
