@@ -1,0 +1,717 @@
+// Choice controls: ARIA comboboxes, native selects, radio groups, and checkbox
+// groups addressed by their question label and visible option labels.
+//
+// Both exported functions run inside a page's isolated world. They are
+// serialized with Function.prototype.toString, so keep every runtime
+// dependency inside the function body or pass it as an argument.
+
+export type ChoiceValue = string | string[] | boolean;
+export type ChoiceKind = "combobox" | "select" | "radio" | "checkbox";
+
+export interface ChoiceEdit {
+  selector?: string;
+  label?: string;
+  choose: ChoiceValue;
+  search?: string;
+}
+
+export type OptionMatch =
+  | { index: number }
+  | { error: "none" | "ambiguous"; candidates: number[] };
+
+/**
+ * Picks the label that matches `wanted`: whitespace-normalized exact match,
+ * then case-insensitive equality, then a unique case-insensitive substring.
+ */
+export function matchOption(labels: string[], wanted: string): OptionMatch {
+  const clean = (text: string) => text.replace(/\s+/g, " ").trim();
+  const target = clean(wanted);
+  const normalized = labels.map(clean);
+  const lower = target.toLowerCase();
+  const tiers = [
+    (label: string) => label === target,
+    (label: string) => label.toLowerCase() === lower,
+    (label: string) => lower !== "" && label.toLowerCase().includes(lower),
+  ];
+  for (const test of tiers) {
+    const candidates = normalized.flatMap((label, index) =>
+      test(label) ? [index] : [],
+    );
+    if (candidates.length === 1 && candidates[0] !== undefined)
+      return { index: candidates[0] };
+    if (candidates.length > 1) return { error: "ambiguous", candidates };
+  }
+  return { error: "none", candidates: [] };
+}
+
+export interface Point {
+  x: number;
+  y: number;
+}
+
+export type ChoiceStep =
+  | { phase: "start" }
+  | { phase: "options" }
+  | { phase: "commit"; option: string }
+  | { phase: "verify" };
+
+export function choiceKit(match: typeof matchOption) {
+  interface ChoiceOption {
+    element: HTMLElement;
+    // Where a pointer click lands. A styled label stands in for a hidden input.
+    target: HTMLElement | undefined;
+    label: string;
+    checked: boolean;
+    disabled: boolean;
+  }
+  interface Choice {
+    kind: ChoiceKind;
+    element: HTMLElement;
+    input: HTMLInputElement | HTMLTextAreaElement | undefined;
+    container: HTMLElement | undefined;
+    label: string;
+    options: ChoiceOption[];
+  }
+
+  const clean = (text: string | null | undefined) =>
+    (text ?? "").replace(/\s+/g, " ").trim();
+  const visible = (element: Element) =>
+    element.checkVisibility({
+      visibilityProperty: true,
+      opacityProperty: true,
+    });
+  const enabled = (element: Element) =>
+    !element.matches(":disabled") &&
+    !element.closest("[inert], [aria-disabled=true]");
+
+  function unique(selector: string): Element | undefined {
+    let matches: NodeListOf<Element>;
+    try {
+      matches = document.querySelectorAll(selector);
+    } catch {
+      return undefined;
+    }
+    return matches.length === 1 ? matches[0] : undefined;
+  }
+
+  function idSelector(element: Element | undefined): string | null {
+    if (!element?.id) return null;
+    const selector = `#${CSS.escape(element.id)}`;
+    return unique(selector) === element ? selector : null;
+  }
+
+  function referenced(element: Element, attribute: string): string {
+    return (element.getAttribute(attribute) ?? "")
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((id) => clean(document.getElementById(id)?.textContent))
+      .filter(Boolean)
+      .join(" ");
+  }
+
+  function labelsOf(element: Element): HTMLLabelElement[] {
+    const native =
+      "labels" in element
+        ? Array.from((element as HTMLInputElement).labels ?? [])
+        : [];
+    if (native.length || !element.id) return native;
+    return Array.from(
+      document.querySelectorAll<HTMLLabelElement>(
+        `label[for="${CSS.escape(element.id)}"]`,
+      ),
+    );
+  }
+
+  function optionLabel(element: Element): string {
+    return (
+      clean(element.getAttribute("aria-label")) ||
+      referenced(element, "aria-labelledby") ||
+      (element instanceof HTMLInputElement
+        ? labelsOf(element)
+            .map((label) => clean(label.textContent))
+            .join(" ") || clean(element.value)
+        : clean(element.textContent))
+    );
+  }
+
+  const headings =
+    "label, legend, h1, h2, h3, h4, h5, h6, [role=heading], [class*=label i], [class*=question i], [class*=title i]";
+
+  const inputs =
+    "input:not([type=hidden]), select, textarea, [role=combobox], [role=radio], [role=checkbox], [role=textbox]";
+
+  // Finds the question text near a control when nothing references it. It
+  // searches the control's own field container and stops at an ancestor that
+  // holds other inputs, so it never borrows another question's label.
+  function nearbyLabel(
+    start: Element,
+    members: Element[],
+    inclusive = false,
+  ): string {
+    const within = (node: Element) =>
+      members.some((member) => member === node || member.contains(node));
+    const owns = (candidate: Element) =>
+      members.some(
+        (member) =>
+          candidate.contains(member) ||
+          member.contains(candidate) ||
+          labelsOf(member).some((label) => label.contains(candidate)),
+      );
+    let current = inclusive ? start : start.parentElement;
+    for (let depth = 0; current && depth < 5; depth++) {
+      if (!Array.from(current.querySelectorAll(inputs)).every(within)) break;
+      for (const candidate of current.querySelectorAll(headings)) {
+        if (owns(candidate)) continue;
+        if (
+          members.some(
+            (member) =>
+              candidate.compareDocumentPosition(member) &
+              Node.DOCUMENT_POSITION_PRECEDING,
+          )
+        )
+          continue;
+        const text = clean(candidate.textContent);
+        if (text) return text;
+      }
+      current = current.parentElement;
+    }
+    return "";
+  }
+
+  function fieldLabel(element: Element, wrapper?: Element): string {
+    for (const source of [element, wrapper]) {
+      if (!source) continue;
+      const text =
+        referenced(source, "aria-labelledby") ||
+        clean(source.getAttribute("aria-label")) ||
+        labelsOf(source)
+          .map((label) => clean(label.textContent))
+          .join(" ");
+      if (text) return text;
+    }
+    const outer = wrapper?.contains(element) ? wrapper : element;
+    return (
+      nearbyLabel(outer, wrapper ? [element, wrapper] : [element]) ||
+      clean(element.getAttribute("placeholder"))
+    );
+  }
+
+  function groupLabel(container: Element | undefined, members: Element[]) {
+    if (container) {
+      const text =
+        referenced(container, "aria-labelledby") ||
+        clean(container.getAttribute("aria-label"));
+      if (text) return text;
+      const legend =
+        container instanceof HTMLFieldSetElement
+          ? container.querySelector(":scope > legend")
+          : null;
+      if (legend && clean(legend.textContent)) return clean(legend.textContent);
+    }
+    const first = members[0];
+    if (!first) return "";
+    if (members.length === 1 && !container) return optionLabel(first);
+    return container
+      ? nearbyLabel(container, members, true)
+      : nearbyLabel(first, members);
+  }
+
+  function checkedState(element: Element): boolean {
+    return element instanceof HTMLInputElement
+      ? element.checked
+      : element.getAttribute("aria-checked") === "true";
+  }
+
+  function toggleOption(element: HTMLElement): ChoiceOption {
+    const labels =
+      element instanceof HTMLInputElement
+        ? labelsOf(element).filter(visible)
+        : [];
+    return {
+      element,
+      target: visible(element) ? element : labels[0],
+      label: optionLabel(element),
+      checked: checkedState(element),
+      disabled: !enabled(element),
+    };
+  }
+
+  function comboboxes(): Choice[] {
+    const found = new Map<HTMLElement, Choice>();
+    const candidates = document.querySelectorAll<HTMLElement>(
+      "[role=combobox], input[aria-autocomplete]:not([aria-autocomplete=none]), button[aria-haspopup=listbox]",
+    );
+    for (const candidate of candidates) {
+      if (candidate instanceof HTMLSelectElement) continue;
+      // ARIA 1.1 wraps the text box in the combobox element.
+      const input =
+        candidate instanceof HTMLInputElement ||
+        candidate instanceof HTMLTextAreaElement
+          ? candidate
+          : (candidate.querySelector<HTMLInputElement>(
+              "input:not([type=hidden])",
+            ) ?? undefined);
+      const element = input ?? candidate;
+      if (found.has(element) || !visible(element)) continue;
+      if (input?.type === "hidden") continue;
+      found.set(element, {
+        kind: "combobox",
+        element,
+        input,
+        container: input && candidate !== input ? candidate : undefined,
+        label: fieldLabel(
+          element,
+          candidate === element ? undefined : candidate,
+        ),
+        options: [],
+      });
+    }
+    return [...found.values()];
+  }
+
+  function selects(): Choice[] {
+    return Array.from(document.querySelectorAll("select"))
+      .filter(visible)
+      .map((select) => ({
+        kind: "select" as const,
+        element: select,
+        input: undefined,
+        container: undefined,
+        label: fieldLabel(select),
+        options: Array.from(select.options, (option) => ({
+          element: option,
+          target: undefined,
+          label: clean(option.label),
+          checked: option.selected,
+          disabled: option.matches(":disabled"),
+        })),
+      }));
+  }
+
+  function groups(kind: "radio" | "checkbox"): Choice[] {
+    const role = `[role=${kind}]`;
+    const members = Array.from(
+      document.querySelectorAll<HTMLElement>(
+        `input[type=${kind}], ${role}:not(input)`,
+      ),
+    ).filter(
+      (element) =>
+        !element.closest("[role=listbox], [role=menu]") &&
+        (visible(element) ||
+          (element instanceof HTMLInputElement &&
+            labelsOf(element).some(visible))),
+    );
+    const keyed = new Map<
+      unknown,
+      { container?: HTMLElement; items: HTMLElement[] }
+    >();
+    for (const element of members) {
+      const container =
+        element.closest<HTMLElement>(
+          kind === "radio"
+            ? "[role=radiogroup], fieldset, [role=group]"
+            : "fieldset, [role=group]",
+        ) ?? undefined;
+      const name =
+        element instanceof HTMLInputElement && element.name
+          ? `${kind}:${element.name}`
+          : undefined;
+      const form =
+        element instanceof HTMLInputElement ? element.form : undefined;
+      let key: unknown = container ?? element;
+      if (!container && name) key = `${name}\u0000${form ? "form" : "doc"}`;
+      if (
+        !container &&
+        !name &&
+        kind === "radio" &&
+        !(element instanceof HTMLInputElement)
+      )
+        key = element.parentElement ?? element;
+      const group = keyed.get(key) ?? { items: [] };
+      if (container) group.container = container;
+      group.items.push(element);
+      keyed.set(key, group);
+    }
+    return [...keyed.values()].map(({ container, items }) => ({
+      kind,
+      element: container ?? (items[0] as HTMLElement),
+      input: undefined,
+      container,
+      label: groupLabel(container, items),
+      options: items.map(toggleOption),
+    }));
+  }
+
+  function choices(): Choice[] {
+    return [
+      ...comboboxes(),
+      ...selects(),
+      ...groups("radio"),
+      ...groups("checkbox"),
+    ];
+  }
+
+  function controlsOf(element: Element): Element[] {
+    return ["aria-controls", "aria-owns"].flatMap((attribute) =>
+      (element.getAttribute(attribute) ?? "")
+        .split(/\s+/)
+        .filter(Boolean)
+        .flatMap((id) => document.getElementById(id) ?? []),
+    );
+  }
+
+  function listOptions(choice: Choice): ChoiceOption[] {
+    const linked = [choice.element, choice.container, choice.input].flatMap(
+      (element) => (element ? controlsOf(element) : []),
+    );
+    const roots = linked.length
+      ? linked
+      : Array.from(document.querySelectorAll("[role=listbox]")).filter(visible);
+    let elements = roots.flatMap((root) =>
+      Array.from(root.querySelectorAll<HTMLElement>("[role=option]")),
+    );
+    if (!roots.length)
+      elements = Array.from(
+        document.querySelectorAll<HTMLElement>("[role=option]"),
+      );
+    return [...new Set(elements)].filter(visible).map((element) => ({
+      element,
+      target: element,
+      label: optionLabel(element),
+      checked: element.getAttribute("aria-selected") === "true",
+      disabled: element.getAttribute("aria-disabled") === "true",
+    }));
+  }
+
+  function editable(choice: Choice): boolean {
+    const { input } = choice;
+    return Boolean(input && !input.readOnly && enabled(input));
+  }
+
+  function expanded(choice: Choice): boolean {
+    return [choice.element, choice.container].some(
+      (element) => element?.getAttribute("aria-expanded") === "true",
+    );
+  }
+
+  function committed(choice: Choice): ChoiceValue {
+    if (choice.kind === "combobox")
+      return choice.input
+        ? clean(choice.input.value)
+        : clean(
+            choice.element.getAttribute("aria-valuetext") ??
+              choice.element.textContent,
+          );
+    if (choice.kind === "select" || choice.kind === "radio") {
+      return choice.options.find((option) => option.checked)?.label ?? "";
+    }
+    return choice.options
+      .filter((option) => option.checked)
+      .map((option) => option.label);
+  }
+
+  function selectorOf(choice: Choice): string | null {
+    return (
+      idSelector(choice.element) ??
+      idSelector(choice.container) ??
+      (choice.kind === "radio" || choice.kind === "checkbox"
+        ? null
+        : idSelector(choice.input))
+    );
+  }
+
+  function describe(choice: Choice) {
+    const options =
+      choice.kind === "combobox" ? listOptions(choice) : choice.options;
+    const field = choice.input ?? choice.element;
+    const required =
+      field.matches(":required") ||
+      [field, choice.container].some(
+        (element) => element?.getAttribute("aria-required") === "true",
+      ) ||
+      choice.options.some((option) => option.element.matches(":required"));
+    return {
+      kind: choice.kind,
+      label: choice.label,
+      selector: selectorOf(choice),
+      value: committed(choice),
+      required,
+      disabled: choice.options.length
+        ? choice.options.every((option) => option.disabled)
+        : !enabled(field),
+      options: options.map((option) => option.label),
+      ...(choice.kind === "combobox"
+        ? { editable: editable(choice), expanded: expanded(choice) }
+        : {}),
+    };
+  }
+
+  function resolve(
+    edit: ChoiceEdit,
+  ): Choice | { error: string; candidates?: string[] } {
+    const all = choices();
+    if (edit.selector !== undefined) {
+      const element = unique(edit.selector);
+      const found = element
+        ? all.find(
+            (choice) =>
+              choice.element === element ||
+              choice.container === element ||
+              choice.input === element ||
+              choice.options.some((option) => option.element === element),
+          )
+        : undefined;
+      return (
+        found ?? {
+          error:
+            "The selector must identify one combobox, select, radio group, or checkbox group.",
+        }
+      );
+    }
+    const labels = all.map((choice) => choice.label);
+    const found = match(labels, edit.label ?? "");
+    if ("index" in found) return all[found.index] as Choice;
+    return {
+      error:
+        found.error === "ambiguous"
+          ? "More than one control matches the label. Use a selector."
+          : "No combobox, select, radio group, or checkbox group matches the label.",
+      candidates: (found.error === "ambiguous"
+        ? found.candidates.map((index) => labels[index] ?? "")
+        : labels
+      ).filter(Boolean),
+    };
+  }
+
+  function wanted(choice: Choice, value: ChoiceValue) {
+    if (typeof value === "boolean") {
+      if (choice.kind !== "checkbox" || choice.options.length !== 1)
+        return {
+          error:
+            "Use true or false only for a single checkbox. Use option labels otherwise.",
+        };
+      return { labels: value ? [choice.options[0]?.label ?? ""] : [] };
+    }
+    const labels = Array.isArray(value) ? value : [value];
+    if (choice.kind !== "checkbox" && labels.length !== 1)
+      return { error: "Choose exactly one option for this control." };
+    return { labels };
+  }
+
+  // Indexes of the options each wanted label selects.
+  function pick(options: ChoiceOption[], labels: string[]) {
+    const names = options.map((option) => option.label);
+    const indexes: number[] = [];
+    for (const label of labels) {
+      const found = match(names, label);
+      if (!("index" in found))
+        return {
+          error:
+            found.error === "ambiguous"
+              ? `More than one option matches "${label}".`
+              : `No option matches "${label}".`,
+          options: names,
+        };
+      if (options[found.index]?.disabled)
+        return { error: `The option "${label}" is disabled.`, options: names };
+      indexes.push(found.index);
+    }
+    return { indexes };
+  }
+
+  function matches(choice: Choice, value: ChoiceValue): boolean {
+    const want = wanted(choice, value);
+    if ("error" in want) return false;
+    if (choice.kind === "combobox") {
+      const current = committed(choice) as string;
+      const label = want.labels[0] ?? "";
+      return (
+        current !== "" &&
+        !expanded(choice) &&
+        "index" in match([current], label)
+      );
+    }
+    const picked = pick(choice.options, want.labels);
+    if ("error" in picked) return false;
+    return choice.options.every(
+      (option, index) => option.checked === picked.indexes.includes(index),
+    );
+  }
+
+  function valid(choice: Choice): boolean {
+    const natives = [choice.input, ...choice.options.map((o) => o.element)];
+    if (choice.kind === "select") natives.push(choice.element);
+    return (
+      natives.every(
+        (element) =>
+          !(
+            element instanceof HTMLInputElement ||
+            element instanceof HTMLSelectElement ||
+            element instanceof HTMLTextAreaElement
+          ) || element.validity.valid,
+      ) &&
+      ![choice.element, choice.container, choice.input].some(
+        (element) => element?.getAttribute("aria-invalid") === "true",
+      )
+    );
+  }
+
+  // Scrolls an element into view and returns its center when a click there
+  // reaches the element rather than an overlay.
+  function point(element: HTMLElement): Point | { error: string } {
+    element.scrollIntoView({ block: "center", inline: "center" });
+    const rect = element.getBoundingClientRect();
+    const x = rect.left + Math.min(rect.width / 2, 20);
+    const y = rect.top + rect.height / 2;
+    if (
+      rect.width === 0 ||
+      rect.height === 0 ||
+      x < 0 ||
+      y < 0 ||
+      x > window.innerWidth ||
+      y > window.innerHeight
+    )
+      return { error: "The control is outside the visible page." };
+    const hit = document.elementFromPoint(x, y);
+    if (!hit || !(element === hit || element.contains(hit)))
+      return { error: "Another element covers the control." };
+    return { x, y };
+  }
+
+  function setSelect(select: HTMLSelectElement, index: number) {
+    Object.getOwnPropertyDescriptor(
+      HTMLSelectElement.prototype,
+      "selectedIndex",
+    )?.set?.call(select, index);
+    select.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  function clearText(input: HTMLInputElement | HTMLTextAreaElement) {
+    input.focus();
+    if (input.value === "") return;
+    Object.getOwnPropertyDescriptor(
+      Object.getPrototypeOf(input),
+      "value",
+    )?.set?.call(input, "");
+    input.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+  }
+
+  // One step of choosing. The host performs any click or typing it returns,
+  // then calls the next step in a fresh evaluation.
+  function step(edit: ChoiceEdit, request: ChoiceStep) {
+    const choice = resolve(edit);
+    if ("error" in choice) return choice;
+    const want = wanted(choice, edit.choose);
+    if ("error" in want) return want;
+    return { kind: choice.kind, ...act(choice, want.labels, edit, request) };
+  }
+
+  function act(
+    choice: Choice,
+    labels: string[],
+    edit: ChoiceEdit,
+    request: ChoiceStep,
+  ) {
+    const want = { labels };
+    if (request.phase === "verify")
+      return {
+        matches: matches(choice, edit.choose),
+        valid: valid(choice),
+        value: committed(choice),
+      };
+
+    if (choice.kind === "select") {
+      const picked = pick(choice.options, want.labels);
+      if ("error" in picked) return picked;
+      const index = picked.indexes[0] ?? -1;
+      const select = choice.element as HTMLSelectElement;
+      if (select.selectedIndex !== index) setSelect(select, index);
+      return { done: true };
+    }
+
+    if (choice.kind === "radio" || choice.kind === "checkbox") {
+      const picked = pick(choice.options, want.labels);
+      if ("error" in picked) return picked;
+      const next = choice.options.find(
+        (option, index) =>
+          option.checked !== picked.indexes.includes(index) &&
+          !(choice.kind === "radio" && option.checked),
+      );
+      if (!next) return { done: true };
+      if (!next.target)
+        return { error: `The option "${next.label}" has no visible control.` };
+      const at = point(next.target);
+      return "error" in at ? at : { click: at, option: next.label };
+    }
+
+    // Combobox.
+    const active = document.activeElement;
+    const focused =
+      active instanceof HTMLElement &&
+      (active === choice.element ||
+        Boolean(choice.container?.contains(active)));
+    if (request.phase === "start") {
+      // Leave a committed answer alone, as value edits do.
+      if (!focused && matches(choice, edit.choose)) return { done: true };
+      if (editable(choice) && choice.input) {
+        clearText(choice.input);
+        return { type: edit.search ?? want.labels[0] ?? "" };
+      }
+      if (expanded(choice)) return {};
+      const at = point(choice.element);
+      return "error" in at ? at : { click: at };
+    }
+    if (request.phase === "options") {
+      const options = listOptions(choice);
+      const names = options.map((option) => option.label);
+      // A list that is still loading is not settled yet.
+      const busy = [
+        choice.element,
+        choice.container,
+        ...options.map((o) => o.element.closest("[role=listbox]")),
+      ].some((element) => element?.getAttribute("aria-busy") === "true");
+      if (!names.length) return { options: names, busy };
+      const found = match(names, want.labels[0] ?? "");
+      if (!("index" in found))
+        return {
+          options: names,
+          busy,
+          ambiguous: found.error === "ambiguous",
+        };
+      const option = options[found.index] as ChoiceOption;
+      if (option.disabled)
+        return {
+          options: names,
+          error: `The option "${option.label}" is disabled.`,
+        };
+      const at = point(option.element);
+      if ("error" in at) return { ...at, options: names };
+      return { options: names, click: at, option: option.label };
+    }
+    const chosen = request.phase === "commit" ? request.option : "";
+    if (!chosen) return {};
+    // Commit: leave the field so widgets that revert uncommitted text do so.
+    if (focused) active.blur();
+    const current = committed(choice) as string;
+    return {
+      value: current,
+      expanded: expanded(choice),
+      committed:
+        current !== "" &&
+        !expanded(choice) &&
+        "index" in match([current], chosen),
+    };
+  }
+
+  return {
+    inspect: () => choices().map(describe),
+    step,
+    verify: (edit: ChoiceEdit) => {
+      const choice = resolve(edit);
+      return !("error" in choice) && matches(choice, edit.choose);
+    },
+  };
+}
+
+export type ChoiceKit = ReturnType<typeof choiceKit>;

@@ -43,9 +43,12 @@ building.
    Review the [ATS notes](references/ats.md) and follow
    [email and verification](references/email.md) for email-only postings,
    codes, or verification links. Email access requires `email.enabled: true`.
-4. Run `jaf form inspect --tab <id> --url <current-url>` for fields and
-   visible native submit controls. Follow the [form guide](references/forms.md)
-   to fill supported controls and attach a candidate-approved CV. Read the
+4. Run `jaf form inspect --tab <id> --url <current-url>` for fields,
+   choice controls, and visible native submit controls. Follow the
+   [form guide](references/forms.md) to fill supported controls and attach a
+   candidate-approved CV. Answer comboboxes, location pickers, radio groups,
+   and checkbox groups with choice edits (`label` plus `choose`) before
+   falling back to the browser UI. Read the
    entire visible application again, including conditional fields, consent,
    and disclosures. Write free-text answers in `answer_language`. Translate
    standing answers faithfully, preserving names, numbers, links, and every

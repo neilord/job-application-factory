@@ -2,18 +2,33 @@ import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { copyFile, mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { WorkspacePaths } from "../config/workspace.js";
 import { JafError } from "../errors.js";
 import type { Attempt } from "../store/types.js";
-import { type FieldEdit, formAction } from "./document.js";
+import {
+  type ChoiceEdit,
+  type ChoiceKind,
+  choiceKit,
+  matchOption,
+  type Point,
+} from "./choices.js";
+import { type FieldEdit, type FormEdit, formAction } from "./document.js";
 import { withBrowser } from "./index.js";
 import { workerPage } from "./page.js";
 import { browserWorker, requireBrowserActive } from "./tabs.js";
 
-type Request = Parameters<typeof formAction>[1];
+type Request = Parameters<typeof formAction>[2];
 interface Evaluated {
   result: { objectId?: string; className?: string; value?: unknown };
   exceptionDetails?: unknown;
+}
+type Evaluate = (request: Request) => Promise<Evaluated["result"]>;
+// Trusted pointer and keyboard input for widgets that ignore scripted events.
+interface PageInput {
+  focus: () => Promise<void>;
+  click: (point: Point) => Promise<void>;
+  type: (text: string) => Promise<void>;
 }
 
 async function withForm<T>(
@@ -22,9 +37,10 @@ async function withForm<T>(
   url: string,
   worker: string,
   run: (
-    evaluate: (request: Request) => Promise<Evaluated["result"]>,
+    evaluate: Evaluate,
     setFile: (objectId: string, path: string) => Promise<void>,
     filePath: (objectId: string) => Promise<string>,
+    input: PageInput,
   ) => Promise<T>,
 ): Promise<T> {
   requireBrowserActive(workspace);
@@ -53,7 +69,7 @@ async function withForm<T>(
       { frameId: frame.id, worldName: "jaf-forms" },
     );
     const { result: action } = await send<Evaluated>("Runtime.evaluate", {
-      expression: `(${formAction.toString()}).bind({ document, root: document.documentElement }, ${JSON.stringify(url)})`,
+      expression: `(${formAction.toString()}).bind({ document, root: document.documentElement }, ${JSON.stringify(url)}, (${choiceKit.toString()})(${matchOption.toString()}))`,
       contextId: executionContextId,
     });
     const current = await mainFrame();
@@ -95,6 +111,14 @@ async function withForm<T>(
       }
       return result;
     };
+    let focused = false;
+    // Background worker tabs keep focus-dependent widgets working.
+    const focus = async () => {
+      requireBrowserActive(workspace);
+      if (focused) return;
+      await send("Emulation.setFocusEmulationEnabled", { enabled: true });
+      focused = true;
+    };
     return run(
       evaluate,
       async (objectId, path) => {
@@ -104,8 +128,184 @@ async function withForm<T>(
       },
       async (objectId) =>
         (await send<{ path: string }>("DOM.getFileInfo", { objectId })).path,
+      {
+        focus,
+        async click({ x, y }) {
+          await focus();
+          await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+          for (const type of ["mousePressed", "mouseReleased"])
+            await send("Input.dispatchMouseEvent", {
+              type,
+              x,
+              y,
+              button: "left",
+              buttons: type === "mousePressed" ? 1 : 0,
+              clickCount: 1,
+            });
+        },
+        async type(text) {
+          await focus();
+          await send("Input.insertText", { text });
+        },
+      },
     );
   });
+}
+
+interface StepResult {
+  kind: ChoiceKind;
+  done?: boolean;
+  click?: Point;
+  option?: string;
+  type?: string;
+  options?: string[];
+  ambiguous?: boolean;
+  busy?: boolean;
+  value?: unknown;
+  expanded?: boolean;
+  committed?: boolean;
+  matches?: boolean;
+  valid?: boolean;
+}
+
+const optionTimeout = 5_000;
+const commitTimeout = 3_000;
+const pollInterval = 100;
+const settleTime = 2_000;
+
+function detailsOf(error: unknown): Record<string, unknown> | undefined {
+  if (!(error instanceof JafError)) return undefined;
+  const { details } = error;
+  return typeof details === "object" && details !== null
+    ? (details as Record<string, unknown>)
+    : undefined;
+}
+
+function editKey(edit: FormEdit) {
+  return "label" in edit && edit.label !== undefined
+    ? { label: edit.label }
+    : { selector: edit.selector ?? "" };
+}
+
+async function choose(evaluate: Evaluate, input: PageInput, edit: ChoiceEdit) {
+  const step = async (phase: Extract<Request, { kind: "choice" }>["step"]) =>
+    (await evaluate({ kind: "choice", edit, step: phase })).value as StepResult;
+  const failure = (message: string, details: object = {}) =>
+    new JafError("BROWSER", message, { ...editKey(edit), ...details });
+
+  // Widgets can react to focus, so emulate it before the first step.
+  await input.focus();
+  let result = await step({ phase: "start" });
+  if (result.done) return;
+  if (result.kind !== "combobox") {
+    // Each click toggles one option. Stop if a click leaves the state as it was.
+    let previous: string | undefined;
+    for (let clicks = 0; !result.done; clicks++) {
+      if (!result.click || clicks > 50)
+        throw failure("The choice could not be applied.");
+      if (result.option === previous) {
+        const deadline = performance.now() + commitTimeout;
+        while (result.option === previous && !result.done) {
+          if (performance.now() > deadline)
+            throw failure(`Clicking "${previous}" did not change its state.`);
+          await sleep(pollInterval);
+          result = await step({ phase: "start" });
+        }
+        continue;
+      }
+      previous = result.option;
+      await input.click(result.click);
+      result = await step({ phase: "start" });
+    }
+    return;
+  }
+
+  if (result.type !== undefined) await input.type(result.type);
+  else if (result.click) await input.click(result.click);
+
+  // Wait for the option list to settle after debounced searches. Click a
+  // match once two polls agree. Give up early when a non-empty list without a
+  // match stays unchanged.
+  const deadline = performance.now() + optionTimeout;
+  let seen: string | undefined;
+  let since = performance.now();
+  for (;;) {
+    result = await step({ phase: "options" });
+    const options = JSON.stringify(result.options ?? []);
+    if (result.click && options === seen && result.option) {
+      await input.click(result.click);
+      break;
+    }
+    const now = performance.now();
+    if (options !== seen) since = now;
+    seen = options;
+    const settled =
+      Boolean(result.options?.length) &&
+      !result.busy &&
+      now - since > settleTime;
+    if (now > deadline || (settled && !result.click)) {
+      const message = !result.options?.length
+        ? "No options appeared for the combobox."
+        : result.ambiguous
+          ? "More than one option matches. Use the full option label."
+          : "No option matches the requested value.";
+      throw failure(message, { options: result.options ?? [] });
+    }
+    await sleep(pollInterval);
+  }
+
+  const option = result.option ?? "";
+  const committed = performance.now() + commitTimeout;
+  for (;;) {
+    const state = await step({ phase: "commit", option });
+    if (state.committed) return;
+    if (performance.now() > committed)
+      throw failure("The combobox did not keep the chosen option.", {
+        option,
+        value: state.value,
+        expanded: state.expanded,
+      });
+    await sleep(pollInterval);
+  }
+}
+
+async function verifyEdits(evaluate: Evaluate, edits: FormEdit[]) {
+  const fieldEdits = edits.filter(
+    (edit): edit is FieldEdit => !("choose" in edit),
+  );
+  const fields = fieldEdits.length
+    ? [
+        ...(
+          (await evaluate({ kind: "verify", edits: fieldEdits })).value as {
+            fields: { selector: string; matches: boolean; valid: boolean }[];
+          }
+        ).fields,
+      ]
+    : [];
+  const results: {
+    selector?: string;
+    label?: string;
+    matches: boolean;
+    valid: boolean;
+    value?: unknown;
+  }[] = [];
+  for (const edit of edits) {
+    if (!("choose" in edit)) {
+      const field = fields.shift();
+      if (field) results.push(field);
+      continue;
+    }
+    const { matches, valid, value } = (
+      await evaluate({ kind: "choice", edit, step: { phase: "verify" } })
+    ).value as StepResult;
+    results.push({
+      ...editKey(edit),
+      matches: matches === true,
+      valid: valid === true,
+      value,
+    });
+  }
+  return results;
 }
 
 export async function inspectForm(
@@ -122,6 +322,7 @@ export async function inspectForm(
     async (evaluate) =>
       (await evaluate({ kind: "inspect" })).value as {
         fields: unknown[];
+        choices: unknown[];
         submit_controls: {
           selector: string;
           label: string;
@@ -135,20 +336,64 @@ export async function fillForm(
   workspace: WorkspacePaths,
   tab: string,
   url: string,
-  edits: FieldEdit[],
+  edits: FormEdit[],
   write: boolean,
   worker = browserWorker(),
 ) {
-  return withForm(workspace, tab, url, worker, async (evaluate) => {
-    if (write) await evaluate({ kind: "fill", edits });
-    const { fields } = (await evaluate({ kind: "verify", edits })).value as {
-      fields: { selector: string; matches: boolean; valid: boolean }[];
-    };
-    return {
-      fields,
-      verified: fields.every(({ matches, valid }) => matches && valid),
-    };
-  });
+  return withForm(
+    workspace,
+    tab,
+    url,
+    worker,
+    async (evaluate, _setFile, _filePath, input) => {
+      if (write) {
+        // Apply edits in order: an answer can reveal the next question.
+        let batch: { edit: FieldEdit; index: number }[] = [];
+        const flush = async () => {
+          if (!batch.length) return;
+          const pending = batch;
+          batch = [];
+          try {
+            await evaluate({
+              kind: "fill",
+              edits: pending.map(({ edit }) => edit),
+            });
+          } catch (error) {
+            const index = detailsOf(error)?.index;
+            if (error instanceof JafError && typeof index === "number")
+              throw new JafError(error.code, error.message, {
+                ...detailsOf(error),
+                index: pending[index]?.index ?? index,
+              });
+            throw error;
+          }
+        };
+        for (const [index, edit] of edits.entries()) {
+          if (!("choose" in edit)) {
+            batch.push({ edit, index });
+            continue;
+          }
+          await flush();
+          try {
+            await choose(evaluate, input, edit);
+          } catch (error) {
+            if (error instanceof JafError)
+              throw new JafError(error.code, error.message, {
+                ...detailsOf(error),
+                index,
+              });
+            throw error;
+          }
+        }
+        await flush();
+      }
+      const fields = await verifyEdits(evaluate, edits);
+      return {
+        fields,
+        verified: fields.every(({ matches, valid }) => matches && valid),
+      };
+    },
+  );
 }
 
 export async function attachFile(
@@ -211,7 +456,7 @@ export async function submitForm(
   tab: string,
   url: string,
   selector: string,
-  edits: FieldEdit[],
+  edits: FormEdit[],
   markClick: () => Attempt,
   expectedAttachment: string | null = null,
   worker = browserWorker(),
