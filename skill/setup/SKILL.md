@@ -192,9 +192,10 @@ See the [configuration reference](../../docs/configuration.md#canonical-cv-cvyam
 
 Ask, grouped:
 
-1. **Target roles.** Role families, each with titles and synonyms, in the
-   user's languages and the job market's language. A "Pflegefachkraft" and a
-   "Registered Nurse" can be one family. Use the variant names from the [cv](#cv)
+1. **Target roles.** Role families, each with titles and synonyms in the
+   languages used in the user's target countries. For example, ask for German
+   titles such as "Pflegefachkraft" when the search includes Germany. Use the
+   variant names from the [cv](#cv)
    step for `role_families[].cv_variant`. If they allow unmatched roles, make
    sure the CV step has a usable `default`.
 2. **Places.** Countries and cities (`geographies`), whether those are a
@@ -203,12 +204,18 @@ Ask, grouped:
 3. **Level.** Seniority range (`seniority.min`/`max` from `intern`, `junior`,
    `mid`, `senior`, `staff`, `principal`, `lead`, `manager`, `director`,
    `executive`, or `null`) and the most years of required experience to
-   accept (`max_years_required`).
+   accept (`max_years_required`). Add terms for the target languages under
+   `screening.seniority_terms` when the built-in terms need supplementation.
 4. **Exclusions.** Titles, companies, and specialties to avoid. Favorite
    employers to rank higher.
 5. **Ranking terms.** Skills, tools, or domain terms that make a posting a
    better fit (`ranking_terms.stack`, `ranking_terms.domain`) with matching
    `ranking_weights`.
+
+Explain `screening.non_english`. The default `agent` reviews confidently
+non-English postings that pass the local rules and uses the configured agent's
+usage allowance. `queue` flags these jobs for the worker to check on the live
+posting, and `park` keeps them out of the queue.
 
 Before writing `preferences.yaml`, show the user the exact field names and
 values you plan to set. Mark each value as **from you** or **my suggestion**.

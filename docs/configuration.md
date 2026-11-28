@@ -165,6 +165,33 @@ seniority in the title to check the configured band. Run `jaf screen` and
 `jaf rank` after changing gates or upgrading from an earlier release so
 previously screened postings are reevaluated.
 
+### Multilingual screening
+
+All fields in `screening` are optional.
+
+| Field                               | Value                                                                                                                              |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `screening.non_english`             | `agent` (default) reviews non-English text after rule screening. `queue` flags the job for review by the worker. `park` blocks it. |
+| `screening.agent_batch_size`        | Integer from 1 to 25. Defaults to 10 jobs per agent call.                                                                          |
+| `screening.agent_limit`             | Nonnegative integer or `null` for no limit. Defaults to 50 jobs sent to the agent per screen run.                                  |
+| `screening.seniority_terms.<level>` | Extra whole title terms by seniority level. Defaults to `{}`.                                                                      |
+| `screening.clearance_terms`         | Extra security-clearance names. Defaults to `[]`.                                                                                  |
+
+List target titles and synonyms in the languages used in your target
+markets. Set additional seniority terms for those markets, such as
+`seniority_terms: { lead: [Leitung] }`. Screening merges configured
+seniority terms and clearance names with the built-ins and matches whole
+terms case-insensitively, including accented text. Built-in seniority terms
+include `Júnior`, `Sênior`, and `Sénior`. Record any actual clearances in
+`profile.yaml` as `security_clearances`.
+
+Agent review uses `workers.agent`, `workers.model`, and `workers.effort` and
+counts toward the configured agent's usage. Each batch sends excerpts from
+the postings and the candidate facts needed to check eligibility. Run
+`jaf screen --no-agent` to use local rules and any applicable cached reviews
+without a new agent call. Jobs still requiring agent review stay out of the
+queue. See the [screening contract](CONTRACTS.md#m3-prescreen-and-rank).
+
 ## Canonical CV (`cv.yaml` in the template)
 
 | Field                             | Value                                                                                    |
