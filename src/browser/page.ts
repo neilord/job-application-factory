@@ -65,7 +65,7 @@ async function withWorkerPage<T>(
 const textLimit = 20_000;
 type PageAction =
   | { kind: "text" }
-  | { kind: "selector" | "text-click"; value: string };
+  | { kind: "selector" | "text-click"; value: string; rehearsal?: boolean };
 
 // Runs in an isolated Chrome world with no module-scope dependencies.
 function pageAction(url: string, action: PageAction, limit: number) {
@@ -128,6 +128,18 @@ function pageAction(url: string, action: PageAction, limit: number) {
     ["submit", "image"].includes(nativeControl.type)
   )
     return { error: "Use jaf form submit for native submit controls." };
+  // Rehearsal fills forms but never sends them, including custom buttons.
+  const clickedLabel = normalized(
+    [
+      element.textContent ?? "",
+      element.getAttribute("aria-label") ?? "",
+      element instanceof HTMLInputElement ? element.value : "",
+    ].join(" "),
+  );
+  if (action.rehearsal && /\b(?:submit|send)\b/iu.test(clickedLabel))
+    return {
+      error: "Rehearsal mode is on: jaf will not click a submit control.",
+    };
   const link = element.closest("a[href]");
   if (link instanceof HTMLAnchorElement) {
     const destination = URL.parse(link.href);

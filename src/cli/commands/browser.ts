@@ -15,6 +15,7 @@ import {
   workerPages,
 } from "../../browser/tabs.js";
 import { JafError } from "../../errors.js";
+import { workspaceRehearsal } from "../../workers/supervisor.js";
 import { type CommandDefinition, parseOptions, required } from "../command.js";
 
 const owner = { worker: { type: "string" } } as const;
@@ -102,10 +103,12 @@ Tab operations use JAF_WORKER if --worker is omitted.`,
             ? ({
                 kind: "text-click",
                 value: required(values.text, "text"),
+                rehearsal: workspaceRehearsal(workspace),
               } as const)
             : ({
                 kind: "selector",
                 value: required(values.selector, "selector"),
+                rehearsal: workspaceRehearsal(workspace),
               } as const);
         return runPageAction(
           workspace,

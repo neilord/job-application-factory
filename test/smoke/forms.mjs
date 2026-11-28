@@ -99,6 +99,7 @@ const server = createServer(async (request, response) => {
       <button type="submit" disabled>Other submit</button>
       <input type="submit" value="Hidden submit" hidden>
       <button id="show-help" type="button" onclick="document.querySelector('#help').hidden = false">Show help</button>
+      <div id="custom-submit" role="button" onclick="document.title = 'Custom submit clicked'">Submit application</div>
       <p id="help" hidden>Fixture application help</p>
     </form>
     <a href="/job?popup" target="_blank" rel="noopener">Open reference</a>
@@ -318,6 +319,13 @@ try {
       .error.message,
     /form submit/,
   );
+  await run(["rehearse", "on"]);
+  assert.match(
+    (await run(["browser", "click", ...tab, "--text", "Submit application"], 7))
+      .error.message,
+    /Rehearsal mode/,
+  );
+  await run(["rehearse", "off"]);
   assert.equal(submissions.length, 0);
 
   const job = join(workspace, "job.json");
