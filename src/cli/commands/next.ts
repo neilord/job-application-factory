@@ -1,6 +1,7 @@
 import { assertRealProfile, loadConfig } from "../../config/index.js";
 import { listedLanguageCode } from "../../config/language.js";
 import { JafError } from "../../errors.js";
+import { confidentLanguage } from "../../prescreen/language.js";
 import { roleFamily } from "../../rank/index.js";
 import { type CommandDefinition, parseOptions, required } from "../command.js";
 
@@ -47,10 +48,15 @@ export const command: CommandDefinition = {
         answer_language: null,
         suggested_cv_variant: null,
       };
-    const language = claim.snapshot?.language ?? null;
+    const detected = claim.snapshot?.language ?? null;
+    const language =
+      (claim.snapshot?.language_confidence ?? 0) >= confidentLanguage
+        ? detected
+        : null;
     return {
       ...claim,
       language,
+      ...(detected && !language && { language_guess: detected }),
       answer_language:
         (writing.answer_language === "posting" ? language : null) ??
         profile.primary_language ??

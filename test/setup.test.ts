@@ -41,6 +41,20 @@ describe("setup status", () => {
   });
 
   const status = () => setupStatus(temp.workspace);
+
+  it("puts the language CV approval in the CV step and the mapping in preferences", async () => {
+    const setup = readFileSync(
+      new URL("../skill/setup/SKILL.md", import.meta.url),
+      "utf8",
+    );
+    const steps = (await status()).steps.map(({ id }) => id);
+    const cv = setup.split("\n## cv\n")[1]?.split("\n## ")[0];
+    const preferences = setup.split("\n## preferences\n")[1]?.split("\n## ")[0];
+    expect(steps.indexOf("cv")).toBeLessThan(steps.indexOf("preferences"));
+    expect(cv).toMatch(/ask[^.]+language-specific CVs[^.]+approve/iu);
+    expect(cv).not.toContain("`cv_language_variants`");
+    expect(preferences).toMatch(/map[^.]+approved[^.]+cv_language_variants/iu);
+  });
   function edit(file: string, from: string, to: string) {
     writeFileSync(file, readFileSync(file, "utf8").replace(from, to));
   }

@@ -30,6 +30,7 @@ import {
   vi,
 } from "vitest";
 import { fetchBoard } from "../src/discovery/adapters.js";
+import { confidentLanguage } from "../src/prescreen/language.js";
 import { boardUrl } from "../src/registry/schema.js";
 import { type JsonValue, Store } from "../src/store/index.js";
 import { processIdentity } from "../src/workers/identity.js";
@@ -874,6 +875,29 @@ describe("compiled jaf CLI", () => {
 
   it.each([
     {
+      name: "low-confidence guess",
+      mode: "posting",
+      primary: "fr",
+      listed: "English",
+      text: postings.de,
+      language: null,
+      guess: "de",
+      confidence: confidentLanguage - 0.01,
+      answer: "fr",
+      variant: "engineering",
+    },
+    {
+      name: "posting language at the inclusive screening threshold",
+      mode: "posting",
+      primary: "fr",
+      listed: "English",
+      text: postings.de,
+      language: "de",
+      confidence: confidentLanguage,
+      answer: "de",
+      variant: "german",
+    },
+    {
       name: "posting language",
       mode: "posting",
       primary: "fr",
@@ -925,7 +949,17 @@ describe("compiled jaf CLI", () => {
     },
   ])(
     "resolves answer and CV languages for $name",
-    ({ mode, primary, listed, text, language, answer, variant }) => {
+    ({
+      mode,
+      primary,
+      listed,
+      text,
+      language,
+      guess,
+      confidence,
+      answer,
+      variant,
+    }) => {
       run(["init"]);
       configureCandidate();
       const { profile, preferences, root } = temp.workspace;
@@ -955,7 +989,9 @@ describe("compiled jaf CLI", () => {
         cv,
         `${readFileSync(cv, "utf8")}  german: { include: [library-catalog] }\n`,
       );
-      run(
+      const {
+        jobs: [added],
+      } = run(
         [
           "jobs",
           "add",
@@ -971,14 +1007,26 @@ describe("compiled jaf CLI", () => {
         temp.env,
         text,
       );
+      if (confidence !== undefined) {
+        const store = Store.open(temp.workspace);
+        try {
+          const snapshot = store.getLatestSnapshot(added.job_id);
+          if (!snapshot) throw new Error("Expected a fixture snapshot.");
+          store.savePostingLanguage(snapshot.id, "de", confidence);
+        } finally {
+          store.close();
+        }
+      }
       run(["screen"]);
       run(["rank"]);
-      expect(run(["next", "--claim", "--worker", "fixture"])).toMatchObject({
-        snapshot: { language },
+      const claim = run(["next", "--claim", "--worker", "fixture"]);
+      expect(claim).toMatchObject({
+        snapshot: { language: guess ?? language },
         language,
         answer_language: answer,
         suggested_cv_variant: variant,
       });
+      expect(claim.language_guess).toBe(guess);
       expect(run(["next", "--claim", "--worker", "fixture"])).toEqual({
         ok: true,
         job: null,

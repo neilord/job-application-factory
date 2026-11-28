@@ -162,6 +162,10 @@ standing answers yet. Use `answers: []` when none have been confirmed.
 
 ## cv
 
+Ask which language-specific CVs the user wants to supply or approve for use.
+Collect each approved PDF or prepare a named variant from their confirmed
+content. Keep the language and variant name for the preferences step.
+
 Offer two options, and allow both:
 
 - **Use their PDF unchanged.** Copy it into the workspace and set
@@ -225,8 +229,8 @@ Ask, grouped:
 6. **Application language.** When targeting non-English markets, ask if
    free-text answers should use the posting language by default or always
    use the profile's primary language. Set `writing.answer_language` to
-   `posting` or `profile`. Ask which languages should use approved
-   translated PDFs and record the variants under `cv_language_variants`.
+   `posting` or `profile`. Map the language variants approved in the
+   [cv](#cv) step under `cv_language_variants`.
    See [application language and CVs](../../docs/configuration.md#application-language-and-cvs).
 
 Explain `screening.non_english`. The default `agent` reviews confidently

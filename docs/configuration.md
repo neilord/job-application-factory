@@ -100,8 +100,8 @@ are `intern`, `junior`, `mid`, `senior`, `staff`, `principal`, `lead`, `manager`
 | `role_families[].titles`              | List of at least one preferred title.                                                                                                     |
 | `role_families[].synonyms`            | List of alternate title phrases.                                                                                                          |
 | `role_families[].cv_variant`          | Name of the CV variant to suggest for a match.                                                                                            |
-| `cv_language_variants.<language>`     | CV variant name for a lowercase ISO 639-1 posting language. Defaults to `{}`. A match overrides the role-family suggestion.               |
-| `writing.answer_language`             | `posting` (default) uses the detected posting language when available. `profile` uses the candidate's primary language.                   |
+| `cv_language_variants.<language>`     | CV variant name for a confidently detected posting language as a lowercase ISO 639-1 code. Defaults to `{}`. A match overrides the role-family suggestion. |
+| `writing.answer_language`             | `posting` (default) uses the posting language when confidently detected. `profile` uses the candidate's primary language. |
 | `exclusions.titles`                   | List of title phrases to exclude.                                                                                                         |
 | `exclusions.companies`                | List of employers to exclude.                                                                                                             |
 | `exclusions.specialties`              | List of specialty phrases to exclude.                                                                                                     |
@@ -156,10 +156,13 @@ Ask which language to use for free-text answers when targeting non-English
 markets. Set `profile.primary_language` explicitly when possible. If omitted,
 jaf uses the first listed profile language when it recognizes the code,
 English name, or native name. With `writing.answer_language: posting`, that
-profile language is the fallback for postings whose language is unknown.
+profile language is the fallback when detection is unavailable or below the
+screening confidence threshold. The claim reports a low-confidence detected
+code as `language_guess` and uses the role-family CV suggestion.
 
-If the candidate has approved language-specific CVs, map each posting
-language to its variant name in `preferences.yaml`.
+Collect and approve language-specific CVs during the setup CV step. In the
+preferences step, map each approved language to its variant name in
+`preferences.yaml`.
 
 ```yaml
 cv_language_variants:

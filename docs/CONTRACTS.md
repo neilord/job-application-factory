@@ -219,7 +219,9 @@ Interactive setup decisions are handled by the caller.
 | `workers`           | A worker supervisor has run. Otherwise `optional`.                                    |
 
 Required CV variants come from the role families and language mappings, plus
-`default` when unmatched roles are allowed. If preferences cannot load,
+`default` when unmatched roles are allowed. The operator collects and approves
+language-specific CVs in `cv` and maps approved variants in `preferences`.
+If preferences cannot load,
 setup checks all variants. The CV step reports source errors and the cause of
 each unusable required variant. It suggests `jaf cv build` when that command can resolve the
 failures. The queue step reports the live claimable count and suggests
@@ -609,7 +611,9 @@ Success includes `"ok": true` plus the command's fields. `next --claim`
 accepts `--worker` or `JAF_WORKER`. A claim includes `job`, `snapshot`,
 `attempt_id`, `claim_token`, `language`, `answer_language`, and
 `suggested_cv_variant`. `language` copies the pinned snapshot's ISO 639-1
-code or null. `answer_language` uses that code in `posting` mode when
+code when its confidence meets the screening threshold (0.2). Below the
+threshold, `language` is null and an available detected code is reported as
+`language_guess`. `answer_language` uses `language` in `posting` mode when
 available. It otherwise uses `profile.primary_language` or the recognized
 first entry in `profile.languages`. It is null when neither supplies a code.
 `suggested_cv_variant` uses the mapping for the posting language when
