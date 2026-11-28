@@ -69,13 +69,50 @@ function languageLevel(value: string): number {
   return /intermediate|conversational|b[12]/u.test(level) ? 2 : 1;
 }
 
+const learningWords = [
+  "class",
+  "classes",
+  "lesson",
+  "lessons",
+  "course",
+  "courses",
+  "tutoring",
+  "tuition",
+];
+
+const clausePieces = (clause: string) =>
+  clause.split(/\s*(?:,|\band\b|\bor\b)\s*/iu);
+
+// "Free Greek classes" offers the language; it does not require it. A stated
+// level ("Fluent Greek to teach Greek classes") still makes it a requirement.
+function offersLearning(clause: string, language: string): boolean {
+  const piece =
+    clausePieces(clause).find((part) => hasPhrase(part, language)) ?? clause;
+  return (
+    !mandatory.test(piece) &&
+    !proficiency.test(piece) &&
+    (["learn", "learning", "learn to speak"].some((verb) =>
+      hasPhrase(piece, `${verb} ${language}`),
+    ) ||
+      learningWords.some(
+        (word) =>
+          hasPhrase(piece, `${language} ${word}`) ||
+          hasPhrase(piece, `${language} language ${word}`) ||
+          hasPhrase(piece, `${word} in ${language}`),
+      ))
+  );
+}
+
 function languageRequirement(
   clause: string,
   profile: Config["profile"],
   languages: string[],
 ): boolean {
   if (technical.test(clause)) return false;
-  const mentioned = languages.filter((language) => hasPhrase(clause, language));
+  const mentioned = languages.filter(
+    (language) =>
+      hasPhrase(clause, language) && !offersLearning(clause, language),
+  );
   if (mentioned.length === 0) return false;
   const level = languageLevel(clause);
   const normalized = normalizeIdentity(clause).replace(/[.!?;:]+$/u, "");
@@ -102,7 +139,7 @@ function languageRequirement(
     })
   )
     return false;
-  const pieces = clause.split(/\s*(?:,|\band\b|\bor\b)\s*/iu);
+  const pieces = clausePieces(clause);
   const meets = (language: string) => {
     const ownPiece = pieces.find((piece) => hasPhrase(piece, language));
     const requiredLevel = (ownPiece && languageLevel(ownPiece)) || level;
@@ -122,7 +159,15 @@ const applicationHeading =
 const optionalHeading =
   /^(?:nice to haves?|preferred(?: qualifications| skills)?|bonus(?: points)?|desirable(?: skills)?)$/iu;
 const standardHeading =
-  /^(?:requirements|(?:minimum|required) qualifications|qualifications|what you bring|what you(?:'|’)ll (?:do|bring)|must haves?|(?:key |job )?responsibilities|(?:about (?:the role|us|you)|benefits|perks|equal opportunity|job description))$/iu;
+  /^(?:requirements|(?:minimum|required) qualifications|qualifications|what you bring|what you(?:'|’)ll (?:do|bring)|must haves?|(?:key |job )?responsibilities|(?:about (?:the role|us|you)|equal opportunity|job description)|your profile|who you are|what we(?:'|’)re looking for|what we are looking for|what you(?:'|’)ll need|what you need)$/iu;
+// Benefit headings, including free-form ones such as "The perks of being a
+// payabl.er". The tail is capped so a sentence is not mistaken for a heading.
+const benefitHeading =
+  /^(?:(?:the |our |your )?(?:(?:employee |additional )?(?:perks|benefits)(?: (?:&|and) (?:perks|benefits))?)(?: (?:of (?:being|joining|working)\b[^!?;]{0,40}|include|we offer|for you|package))?|(?:compensation|salary|pay|rewards?|total rewards) (?:&|and) (?:benefits|perks)|what we offer(?: you)?|what you(?:'|’)ll get|what(?:'|’)?s in it for you|why (?:join|work (?:with|for|at))\b[^!?;]{0,40}|was wir (?:dir|ihnen|euch) bieten|(?:deine |ihre |unsere )?vorteile|(?:lo )?qu[eé] ofrecemos|beneficios|o que oferecemos|benef[ií]cios|ce que nous (?:offrons|proposons)|(?:nos )?avantages)$/iu;
+
+function isBenefitHeading(heading: string): boolean {
+  return benefitHeading.test(heading.replace(/[?!.]+$/u, ""));
+}
 const organizationSubject =
   /^(?:(?:(?:join|meet|work with) )?(?:our|the) (?:[\p{L}-]+ ){0,3}(?:team|company|organization|business|client|founders?)\b|we (?:have|bring|boast|offer)\b)/iu;
 const newQualification =
@@ -137,12 +182,23 @@ function postingClauses(description: string) {
   }[] = [];
   for (const line of description.split(/\r?\n/u)) {
     const value = line.trim().replace(/^(?:[-*•]\s+|#+\s+)/u, "");
+    // Benefit headings are free-form, so a benefit section also ends at the
+    // next heading-like line: a Markdown heading or a short line that is not a
+    // list item and has no sentence punctuation, as htmlToText makes of <h3>.
+    // The line is still screened, so a lone requirement is not hidden.
+    if (
+      isBenefitHeading(section) &&
+      (/^\s*#+\s/u.test(line) ||
+        (!/^\s*[-*•]\s/u.test(line) && /^[\p{L}][^.!;,:]{0,79}$/u.test(value)))
+    )
+      section = "";
     const colon = value.indexOf(":");
     const heading = (colon < 0 ? value : value.slice(0, colon)).trim();
     const recognized =
       applicationHeading.test(heading) ||
       optionalHeading.test(heading) ||
-      standardHeading.test(heading);
+      standardHeading.test(heading) ||
+      isBenefitHeading(heading);
     if (
       recognized ||
       (colon === value.length - 1 &&
@@ -164,7 +220,8 @@ function postingClauses(description: string) {
             text,
             optional:
               optional.test(text) ||
-              (optionalHeading.test(section) && !mandatory.test(text)),
+              ((optionalHeading.test(section) || isBenefitHeading(section)) &&
+                !mandatory.test(text)),
             applicationSection: applicationHeading.test(section),
           });
       };

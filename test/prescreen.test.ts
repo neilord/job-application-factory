@@ -111,6 +111,66 @@ describe("prescreen gates", () => {
     ).toMatchObject([{ gate: "eligibility", result: "pass" }]);
   });
 
+  const payablPerks = [
+    "The perks of being a payabl.er:",
+    " * Grow with Us: Annual Learning Budget for professional development (eligible after probation).",
+    " * Speak Like a Local: Join free Greek language classes, twice a week, open to all team members.",
+  ].join("\n");
+
+  it.each([
+    payablPerks,
+    "What we offer:\n* Mentoring from engineers with 10 years of experience.",
+    "Perks & benefits\n- Fluent Greek colleagues and 10 years of experience to learn from.",
+    "What's in it for you?\nCoaching from leads with 10 years of experience.",
+    "Why join us?\n- Work with mentors who have 10 years of experience.",
+    "Was wir dir bieten:\n- Mentoring von Kollegen mit 10 years of experience.",
+    "The perks of being a payabl.er:\n* Mentoring from engineers with 10 years of experience.",
+    "Fluent English required, free Greek classes provided.",
+    "Join free Greek language classes, twice a week.",
+    "Weekly lessons in Greek help you speak like a local.",
+    "Learn to speak Greek with a tutor.",
+  ])("does not read a benefit as a requirement in %s", (description) => {
+    expect(
+      screenJob(job, description, { profile: profiles, preferences }),
+    ).toMatchObject([{ gate: "eligibility", result: "pass" }]);
+  });
+
+  it.each([
+    ["Requirements:\n* Fluent Greek is required", "language"],
+    [`${payablPerks}\nRequirements:\n* Fluent Greek is required`, "language"],
+    [`${payablPerks}\nYour profile\n* Fluent Greek`, "language"],
+    ["What we offer:\n* Fluent Greek is required.", "language"],
+    ["Fluent German required, free Greek classes provided.", "language"],
+    ["Native German speaker required to teach German courses.", "language"],
+    [
+      "What we offer:\n* Free lunch\nRequirements:\n* 8 years of experience",
+      "years",
+    ],
+    ["Native Greek speaker to teach Greek lessons.", "language"],
+    ["Fluent Greek to teach Greek classes to students.", "language"],
+    ["Fluent Greek for Greek classes", "language"],
+    // Bare headings, as htmlToText renders <h3>, end a benefit section.
+    [
+      "WHAT WE OFFER\n\n * Free lunch\n\n\nWHO WE'RE LOOKING FOR\n\n * Fluent Greek",
+      "language",
+    ],
+    [
+      "Our benefits\n\n * Gym\n\nThe ideal candidate\n\n * Fluent Greek speaker",
+      "language",
+    ],
+    ["Benefits\nThe ideal candidate\n* 10+ years of experience", "years"],
+    [
+      "## Our benefits\n- Free lunch\n## Your skills\n- Fluent Greek",
+      "language",
+    ],
+    ["Perks\n- lunch\nThe role\n- Fluent Greek", "language"],
+    ["What we offer\n* Free lunch\nFluent Greek speaker", "language"],
+  ])("still parks a requirement near benefits in %s", (description, gate) => {
+    expect(
+      screenJob(job, description, { profile: profiles, preferences }),
+    ).toEqual([{ gate, result: "fail", evidence: expect.any(String) }]);
+  });
+
   it.each(["Paris, France", "Remote - UK", "Remote - European Union"])(
     "parks jobs scoped to countries where the candidate needs sponsorship (%s)",
     (location) => {
