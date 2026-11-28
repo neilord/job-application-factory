@@ -93,10 +93,29 @@ describe("work mode inferred from the description", () => {
     ["This position is fully remote.", "remote"],
     ["This is a remote position for candidates in Spain.", "remote"],
     ["You can work remotely from anywhere in Europe.", "remote"],
+    [
+      "Ability to thrive in a fully remote organization is essential.",
+      "remote",
+    ],
+    ["We are a 100% remote company serving retail clients.", "remote"],
+    ["This role is fully remote. No relocation required.", "remote"],
+    ["Remote doesn't mean alone. We are a 100% remote company.", "remote"],
+    ["No commute, fully remote.", "remote"],
+    ["No matter where you live, this role is fully remote.", "remote"],
+    [
+      "Whether or not you have worked remotely before, this role is fully remote.",
+      "remote",
+    ],
+    [
+      "Work from home 5 days a week, with an optional office. #LI-Remote",
+      "remote",
+    ],
     ["Our team works from offices. #LI-Hybrid", "hybrid"],
     ["This is a hybrid role based out of our Example City office.", "hybrid"],
     ["* Hybrid role: office attendance is expected 3 days per week.", "hybrid"],
     ["Full-time onsite at our Example City office #LI-Onsite", "onsite"],
+    ["You will work in our Example City office 3 days per week.", "hybrid"],
+    ["Relocation to Example City required.", "onsite"],
     ["This is an on-site role.", "onsite"],
   ] as const)("reads %j as %s", (description, mode) => {
     expect(inferWorkMode(description)).toBe(mode);
@@ -126,6 +145,34 @@ describe("work mode inferred from the description", () => {
     [
       "a role that mixes disciplines",
       "This is a hybrid role at the intersection of engineering and data science.",
+    ],
+    ["a contracted denial", "We don't offer fully remote roles."],
+    ["a can't denial", "We can't offer 100% remote work for this role."],
+    ["a cannot denial", "We cannot offer fully remote employment."],
+    ["an unable denial", "We are unable to hire fully remote employees."],
+    [
+      "a denial after the marker",
+      "Fully remote applications will not be considered.",
+    ],
+    ["a no-fully-remote denial", "No fully remote applicants, please."],
+    ["an isn't denial", "The position isn't 100% remote."],
+    [
+      "a remote tag beside an ineligibility statement",
+      "Candidates are not eligible for remote work. #LI-Remote",
+    ],
+    [
+      "the candidate's remote experience",
+      "Experience working in a fully remote environment is a plus.",
+    ],
+    ["remote customers", "Our customers include fully remote companies."],
+    ["remote users of a product", "We build tools for remote-first teams."],
+    [
+      "a remote-first company that requires relocation",
+      "Remote-first company. Relocation to Example City required.",
+    ],
+    [
+      "a remote-first company that requires office days",
+      "We are a remote-first company. This role requires 3 days per week in our Example City office.",
     ],
   ])("infers nothing from %s", (_, description) => {
     expect(inferWorkMode(description)).toBeNull();
@@ -171,6 +218,23 @@ describe("work mode inferred from the description", () => {
       geographyFails(
         "Spain",
         "We are a remote-first company. This is not a remote position.",
+      ),
+    ).toBe(true);
+  });
+
+  it("keeps an office job in another country closed when remote is denied", () => {
+    // Madrid is outside the Lisbon resident's onsite preferences, but Spain is
+    // on the remote list, so a misread remote mode would let it pass.
+    expect(
+      geographyFails(
+        "Madrid, Spain",
+        "Join our Madrid office team. We don't offer fully remote roles.",
+      ),
+    ).toBe(true);
+    expect(
+      geographyFails(
+        "Madrid, Spain",
+        "Experience working in a fully remote environment is a plus.",
       ),
     ).toBe(true);
   });

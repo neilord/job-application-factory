@@ -809,11 +809,15 @@ Prescreen and rank share the geography matcher. Each semicolon-separated
 location segment is evaluated individually. The matcher uses the posting's
 `work_mode`, or, when the feed gives none, a mode inferred from explicit
 description markers such as `#LI-Remote`, `100% remote`, or `#LI-Hybrid`.
-Denials such as `we do not offer remote-only roles` rule out remote, and
-conflicting markers infer nothing. The inferred mode is not stored, and the
+Required office days infer hybrid and required relocation infers onsite.
+Remote phrases about the candidate's experience or the company's customers do
+not count. A negation near `remote` (`we do not offer remote-only roles`,
+`we don't offer fully remote roles`, `no fully remote applicants`) rules out
+remote, and conflicting markers infer nothing. The inferred mode is not stored, and the
 `work_mode` gate and ranking signal use only the stored value. A segment
 labeled with a work mode keeps it; unlabeled segments inherit the posting's
-mode. Remote segments use
+mode, so in `Berlin, Germany; Remote` on a remote posting Berlin is a remote
+segment. Remote segments use
 `remote_geographies` (`null` defaults to `geographies`). An empty effective
 remote list matches no remote segments. Unrestricted remote work, including a
 bare `Remote` segment, matches only `anywhere`. Scoped remote locations require

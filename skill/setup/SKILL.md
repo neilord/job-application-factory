@@ -218,8 +218,10 @@ Ask, grouped:
    (`remote_geographies`). Set the remote list to `null` to use the same
    places, `[]` for no remote geography matches, or a list of countries,
    cities, and aliases. Include `anywhere` if they accept worldwide remote
-   roles, including postings labeled only `Remote`. A posting can offer
-   both a location and remote work as separate choices. A home city in
+   roles, including postings labeled only `Remote`. In a posting such as
+   `Berlin, Germany; Remote`, Berlin counts as an office location only when
+   the posting's work mode is unknown or not remote. When the posting is
+   remote, Berlin is checked as a remote location. A home city in
    `geographies` also matches postings labeled only with its country when no
    work mode is known. Add
    `geography_aliases` for user-specific places that need a

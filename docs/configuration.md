@@ -255,12 +255,15 @@ previously screened postings are reevaluated.
 ### Location preferences and remote work
 
 Use uppercase ISO country codes, country names, city names, or the aliases below.
-Jaf evaluates semicolon-separated location segments individually. For example,
-`Berlin, Germany; Remote` checks Berlin as a local option and Remote as a
-worldwide option. A segment labeled `Remote`, `Hybrid`, or `Onsite` keeps its
-own label. Unlabeled segments inherit the posting's work mode, so in
-`UK (Remote); EMEA` a remote posting reads EMEA as remote. They are local only
-when no work mode is known. Remote segments use `remote_geographies`. The default
+Jaf evaluates semicolon-separated location segments individually. A segment
+labeled `Remote`, `Hybrid`, or `Onsite` keeps its own label. Unlabeled
+segments inherit the posting's work mode, so in `UK (Remote); EMEA` a remote
+posting reads EMEA as remote. They are local only when no work mode is known.
+For example, `Berlin, Germany; Remote` checks Remote as a worldwide option and
+Berlin as a local option only when the posting gives no work mode. When the
+feed says, or the description shows, that the posting is remote, Berlin is a
+remote location too and is checked against `remote_geographies`. Write
+`Berlin, Germany (Hybrid); Remote` to keep Berlin local. Remote segments use `remote_geographies`. The default
 `null` reuses `geographies`. Unrestricted
 remote labels such as `Remote`, `Worldwide`, or `Anywhere` match only when
 the effective remote list includes `anywhere`. For a scoped remote posting,
@@ -290,10 +293,24 @@ description, for geography only:
   days per week.
 - Onsite: `#LI-Onsite` and `on-site role`.
 
+Required office days (`3 days per week in our office`) also infer hybrid,
+unless the sentence makes the office optional or says `from home` or `remote`.
+Required relocation (`relocation to Dublin required`, `must relocate`, but not
+`no relocation required`) infers onsite.
+
 A remote phrase is ignored in a sentence that also says `but`, `however`,
 `except`, `although`, `unless`, `hybrid`, `on-site`, `in-office`, or `office`
-(LinkedIn's `#LI-Remote` tag always counts). A denial such as `not a remote position`
-or `we do not offer remote-only roles` rules out remote. Conflicting markers
+(LinkedIn's `#LI-Remote` tag always counts). It is also ignored when the
+sentence is about the candidate's experience or the company's customers:
+`experience working in`, `familiarity with`, `is a plus`, `customers include`,
+or `for remote-first teams`. A denial rules out remote: a negation such as
+`not`, `no`, `never`, `cannot`, `unable`, or a `n't` contraction up to four
+words before `remote` with no comma or colon between them, or a negated verb
+shortly after a remote role, application, or candidate. `No matter`,
+`whether or not`, and `no commute, fully remote` are not denials. Examples are
+`not a remote position`, `we do not offer remote-only roles`,
+`we don't offer fully remote roles`, `no fully remote applicants`, and
+`fully remote applications will not be considered`. Conflicting markers
 infer nothing. The inferred mode is never stored and never replaces a work
 mode from the feed. The `work_mode` gate and ranking signal read only the
 feed's work mode.
