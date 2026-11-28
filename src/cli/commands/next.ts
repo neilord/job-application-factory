@@ -3,7 +3,7 @@ import { listedLanguageCode } from "../../config/language.js";
 import { assertRealCV } from "../../cv/index.js";
 import { JafError } from "../../errors.js";
 import { confidentLanguage } from "../../prescreen/language.js";
-import { roleFamily } from "../../rank/index.js";
+import { roleFamily, titleQualifiers } from "../../rank/index.js";
 import { type CommandDefinition, parseOptions, required } from "../command.js";
 
 export const command: CommandDefinition = {
@@ -17,16 +17,15 @@ export const command: CommandDefinition = {
     });
     if (!values.claim) throw new JafError("USAGE", "--claim is required.");
     const worker = required(values.worker ?? process.env.JAF_WORKER, "worker");
+    const { profile, preferences } = loadConfig(workspace);
     const {
-      profile,
-      preferences: {
-        caps,
-        role_families: families,
-        workers,
-        writing,
-        cv_language_variants,
-      },
-    } = loadConfig(workspace);
+      caps,
+      role_families: families,
+      workers,
+      writing,
+      cv_language_variants,
+    } = preferences;
+    const qualifiers = titleQualifiers(preferences);
     assertRealProfile(workspace, profile);
     assertRealCV(workspace, profile);
     const claim = await withStore((store) => {
@@ -65,7 +64,7 @@ export const command: CommandDefinition = {
         listedLanguageCode(profile.languages[0]?.language),
       suggested_cv_variant:
         (language ? cv_language_variants[language] : undefined) ??
-        roleFamily(claim.job.title, families)?.cv_variant ??
+        roleFamily(claim.job.title, families, qualifiers)?.cv_variant ??
         null,
     };
   },

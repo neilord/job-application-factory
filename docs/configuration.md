@@ -151,28 +151,50 @@ matches, then whole phrases, then the term's words in order with at most two
 extra words inserted in total, using configuration order for ties. An
 inserted-words match must lie within one part of the title, where `/`, `|`,
 `,`, `(`, `)` and a hyphen or dash with spaces on both sides separate parts.
-An inserted-words match also fails when the title contains, anywhere and
-outside the term's own words, a word that changes the role, such as "QA",
-"Test", "Sales", "Support", "Implementation", "Verification", "Marketing",
-"Operations", "Center", "Entry", "Compliance", "Management", "Engineering",
-"Data" or "Security"; the full list is `ROLE_CHANGING_WORDS` in
-`src/matching.ts`, and dotted forms such as "Q.A." count. Seniority, languages,
-stacks and product areas ("Python", "Full Stack", "Payments", "Platform",
-"Development") may be inserted. For example, "Senior Backend Python Developer"
-and "Senior Python Backend Developer" match the synonym "Senior Backend
-Developer", but "Senior Data Engineer" does not match "Senior Backend
-Engineer", "Backend Lead / Data Engineer" does not match "Backend Engineer",
-"Software Test Engineer" and "Software Development Engineer in Test" do not
-match "Software Engineer", and "Product Marketing Manager" does not match
-"Product Manager". The list errs toward rejecting: "Backend Services Engineer"
-and "Software Design Engineer" do not match "Backend Engineer" or "Software
-Engineer", and "Senior Backend Python Engineer, Customer Platform" does not
-match "Backend Engineer"; add such titles as synonyms if you want them.
-"Account Development Executive" still matches "Account Executive", because
-"Development" stays insertable for "Software Development Engineer". The word
-list only applies to inserted-words matches: an exact or whole-phrase match,
-such as "Senior QA Data Engineer" for "Data Engineer", still counts.
-Title exclusions still apply to every match.
+Every inserted word must be an allowed qualifier: a seniority or level word
+("Senior", "Sr", "Junior", "Lead", "Principal", "Staff", "Chief", "Mid-Level",
+"II"), a programming language, runtime or frontend framework ("Python", "Go",
+"Java", "Node.js", "C++", ".NET", "SQL", "React"), a cloud platform
+("Cloud", "AWS", "GCP", "Azure", "Kubernetes"), "Software" after a software
+discipline ("Backend", "Frontend", "Full Stack", "Web", "Mobile", "iOS",
+"Android", "ML", "AI", "Data", "Platform", "Software"), "Development" after
+one of those disciplines other than "Data" and "Platform" and before
+"Engineer" or "Developer", or one of your own `ranking_terms.stack` and
+`ranking_terms.domain` terms, compared without regard to case. A multi-word
+term counts each of its words toward the two. Your ranking terms widen title
+matching, so a term that names a different function would let that role in:
+a term containing "Marketing", "Sales", "Operations", "Ops", "Support",
+"Analytics", "Security", "Data", "Design", "Finance", "Legal", "HR",
+"Program", "Project" or a testing word is therefore never used as an inserted
+word. Other domain words can still change the role, so keep domain terms to
+the subject matter you want ("Payments", "Healthcare"), and list a title
+such as "Product Growth Manager" as a synonym instead. "Systems Software
+Engineer" does not match "Systems Engineer", and "Product Development
+Engineer" does not match "Product Engineer". The full built-in list is
+`TITLE_QUALIFIERS` in `src/matching.ts`. Words before or after the matched
+words are not checked, except that a testing word ("QA", "QC", "Quality",
+"Assurance", "Test", "Testing", "Tester", "SDET", "Verification",
+"Validation", including dotted forms such as "Q.A.") anywhere in the title
+outside the term's own words fails the match. For example, "Senior Backend
+Python Developer" and "Senior Python Backend Developer" match the synonym
+"Senior Backend Developer", "Software Development Engineer II" matches
+"Software Engineer", and "Senior Backend Java Engineer, Customer Platform"
+matches "Backend Engineer". "Senior Data Engineer" does not match "Senior
+Backend Engineer", "Backend Lead / Data Engineer" does not match "Backend
+Engineer", "Software Safety Engineer" and "Software Development Engineer in
+Test" do not match "Software Engineer", "Product Category Manager" and
+"Product Development Manager" do not match "Product Manager", and "Account
+Payable Executive" does not match "Account Executive". With domain
+`payments`, "Senior Backend Payments Engineer" matches "Senior Backend
+Engineer"; with stack `Full Stack`, so does "Senior Backend Full-Stack
+Engineer". Your terms widen matching on purpose, so a domain term such as
+"data" also lets "Software Data Engineer" match "Software Engineer". The
+allowlist errs toward rejecting: "Backend Services Engineer" and "Data
+Platform Engineer" do not match "Backend Engineer" or "Data Engineer" unless
+you add the title as a synonym or the word as a ranking term. These rules only
+apply to inserted-words matches: an exact or whole-phrase match, such as
+"Senior QA Data Engineer" for "Data Engineer", still counts. Title exclusions
+still apply to every match.
 Unknown ranking weights are configuration errors.
 `freshness` falls to zero over 30 UTC days. See the
 [scoring contract](CONTRACTS.md#m3-prescreen-and-rank). A cap of zero blocks

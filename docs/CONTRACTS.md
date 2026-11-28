@@ -645,7 +645,8 @@ first entry in `profile.languages`. It is null when neither supplies a code.
 configured. Otherwise the same role-family matcher used by ranking selects
 it. An exact normalized title or synonym wins before a whole-phrase match,
 which wins before a spaced match: the term's whole words in order with at
-most two extra words inserted between them in total. Within each match type,
+most two allowed qualifier words inserted between them in total (see
+`role_families` in [configuration](configuration.md)). Within each match type,
 configuration order breaks ties. An empty queue
 returns all seven fields as null and exits zero. `record` reads a JSON
 array of `AnswerInput` and returns the finalized `attempt`. Use `[]` when

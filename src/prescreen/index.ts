@@ -5,6 +5,7 @@ import {
   leadingCountry,
   postingGeography,
   roleFamily,
+  titleQualifiers,
 } from "../matching.js";
 import {
   type Job,
@@ -419,7 +420,11 @@ export function screenJob(
 
   if (
     !preferences.allow_unmatched_roles &&
-    !roleFamily(job.title, preferences.role_families)
+    !roleFamily(
+      job.title,
+      preferences.role_families,
+      titleQualifiers(preferences),
+    )
   ) {
     block("FIT/no_role_family", "The title matches no configured role family.");
   }
