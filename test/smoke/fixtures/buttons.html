@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Button-based application</title>
+<style>
+  body { font-family: sans-serif; margin: 24px; }
+  ._fieldEntry { margin: 16px 0; }
+  ._label { display: block; font-weight: bold; }
+  ._portal { position: absolute; background: #fff; border: 1px solid #999; z-index: 10; min-width: 240px; }
+  ._portal [role=option] { padding: 4px 8px; cursor: pointer; }
+  [role=radio][aria-checked=true] { background: #335; color: #fff; }
+</style>
+</head>
+<body>
+<h1>Fictional application form</h1>
+<!-- Controls drawn as <button> elements. Without type="button" a button
+     submits its form when clicked, so choice edits must refuse those. -->
+<form method="post" action="/buttons-submit">
+  <div class="_fieldEntry">
+    <div class="_label" id="trap-office-label">Pick an office</div>
+    <!-- biome-ignore lint/a11y/useButtonType: the missing type is the submit trap under test -->
+    <button id="trap-office" aria-haspopup="listbox" aria-expanded="false"
+      aria-labelledby="trap-office-label">Select...</button>
+  </div>
+
+  <div class="_fieldEntry">
+    <div class="_label" id="trap-work-label">Are you legally allowed to work in Exampleland?</div>
+    <div id="trap-work" role="radiogroup" aria-labelledby="trap-work-label">
+      <!-- biome-ignore lint/a11y: the missing type is the submit trap under test -->
+      <button role="radio" aria-checked="false">Yes</button>
+      <!-- biome-ignore lint/a11y: the missing type is the submit trap under test -->
+      <button role="radio" aria-checked="false">No</button>
+    </div>
+  </div>
+
+  <div class="_fieldEntry">
+    <div class="_label" id="office-label">Which office do you prefer?</div>
+    <button type="button" id="office" aria-haspopup="listbox" aria-expanded="false"
+      aria-labelledby="office-label">Select...</button>
+  </div>
+
+  <div class="_fieldEntry">
+    <div class="_label" id="visa-label">Will you require visa sponsorship?</div>
+    <div id="visa" role="radiogroup" aria-labelledby="visa-label">
+      <!-- biome-ignore lint/a11y/useSemanticElements: mimics a custom ATS radio -->
+      <button type="button" role="radio" aria-checked="false">Yes</button>
+      <!-- biome-ignore lint/a11y/useSemanticElements: mimics a custom ATS radio -->
+      <button type="button" role="radio" aria-checked="false">No</button>
+    </div>
+  </div>
+
+  <button type="submit" id="submit">Submit application</button>
+</form>
+
+<script>
+  const offices = ["North Office", "South Office"];
+  function listbox(trigger) {
+    let list;
+    trigger.addEventListener("click", (event) => {
+      if (!event.isTrusted) return;
+      if (list) {
+        list.remove();
+        list = undefined;
+        trigger.setAttribute("aria-expanded", "false");
+        return;
+      }
+      list = document.createElement("div");
+      list.className = "_portal";
+      list.setAttribute("role", "listbox");
+      const rect = trigger.getBoundingClientRect();
+      list.style.left = `${rect.left + window.scrollX}px`;
+      list.style.top = `${rect.bottom + window.scrollY}px`;
+      for (const item of offices) {
+        const option = document.createElement("div");
+        option.setAttribute("role", "option");
+        option.textContent = item;
+        option.addEventListener("click", (clicked) => {
+          if (!clicked.isTrusted) return;
+          trigger.textContent = item;
+          list.remove();
+          list = undefined;
+          trigger.setAttribute("aria-expanded", "false");
+        });
+        list.append(option);
+      }
+      document.body.append(list);
+      trigger.setAttribute("aria-expanded", "true");
+    });
+  }
+  listbox(document.querySelector("#trap-office"));
+  listbox(document.querySelector("#office"));
+  for (const group of document.querySelectorAll("[role=radiogroup]")) {
+    for (const radio of group.querySelectorAll("[role=radio]")) {
+      radio.addEventListener("click", (event) => {
+        if (!event.isTrusted) return;
+        for (const other of group.querySelectorAll("[role=radio]"))
+          other.setAttribute("aria-checked", String(other === radio));
+      });
+    }
+  }
+</script>
+</body>
+</html>

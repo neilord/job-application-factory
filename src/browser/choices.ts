@@ -383,6 +383,15 @@ export function choiceKit(match: typeof matchOption) {
     }));
   }
 
+  // A committed combobox value must equal the wanted label, ignoring case and
+  // spacing. A substring is not enough: "Amsterdam, New York" is not
+  // "Amsterdam".
+  function same(current: string, label: string): boolean {
+    return (
+      current !== "" && current.toLowerCase() === clean(label).toLowerCase()
+    );
+  }
+
   function editable(choice: Choice): boolean {
     const { input } = choice;
     return Boolean(input && !input.readOnly && enabled(input));
@@ -525,11 +534,7 @@ export function choiceKit(match: typeof matchOption) {
     if (choice.kind === "combobox") {
       const current = committed(choice) as string;
       const label = want.labels[0] ?? "";
-      return (
-        current !== "" &&
-        !expanded(choice) &&
-        "index" in match([current], label)
-      );
+      return !expanded(choice) && same(current, label);
     }
     const picked = pick(choice.options, want.labels);
     if ("error" in picked) return false;
@@ -556,8 +561,25 @@ export function choiceKit(match: typeof matchOption) {
     );
   }
 
+  // True when activating the element would submit its form: a submit button
+  // (including a <button> with no type), an image or submit input, or a label
+  // for one. Only form submit may press those.
+  function submits(element: Element): boolean {
+    const control =
+      element instanceof HTMLLabelElement ? element.control : element;
+    if (control instanceof HTMLButtonElement)
+      return control.type === "submit" && control.form !== null;
+    if (control instanceof HTMLInputElement)
+      return (
+        (control.type === "submit" || control.type === "image") &&
+        control.form !== null
+      );
+    return false;
+  }
+
   // Scrolls an element into view and returns its center when a click there
-  // reaches the element rather than an overlay.
+  // reaches the element rather than an overlay. Refuses a click that would
+  // submit a form.
   function point(element: HTMLElement): Point | { error: string } {
     element.scrollIntoView({ block: "center", inline: "center" });
     const rect = element.getBoundingClientRect();
@@ -575,6 +597,12 @@ export function choiceKit(match: typeof matchOption) {
     const hit = document.elementFromPoint(x, y);
     if (!hit || !(element === hit || element.contains(hit)))
       return { error: "Another element covers the control." };
+    const activated = [hit.closest("button, input, label"), element];
+    if (activated.some((node) => node && submits(node)))
+      return {
+        error:
+          "The control is a submit button of its form. Choice edits never click submit controls.",
+      };
     return { x, y };
   }
 
@@ -697,10 +725,7 @@ export function choiceKit(match: typeof matchOption) {
     return {
       value: current,
       expanded: expanded(choice),
-      committed:
-        current !== "" &&
-        !expanded(choice) &&
-        "index" in match([current], chosen),
+      committed: !expanded(choice) && same(current, chosen),
     };
   }
 

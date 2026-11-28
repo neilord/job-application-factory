@@ -1008,10 +1008,17 @@ CDP pointer and text input (`Input.dispatchMouseEvent`, `Input.insertText`)
 and enable focus emulation for the tab. A combobox waits up to 5 seconds for
 options. It stops after 2 seconds if a list with no match stops changing and is
 not `aria-busy`. It clicks the match once two polls agree. It passes only when,
-after leaving the field, the value still matches and the list is closed
-(3 seconds). A combobox that already shows a matching value and is not focused
-is left unchanged. Radio and checkbox options are clicked, or
-their visible label when the input is hidden, until the checked set matches. Errors are `BROWSER` with
+after leaving the field, the value equals the clicked option label (ignoring
+case and spacing) and the list is closed (3 seconds). Verification (`form
+fill`, `form check`, and `form submit --fields`) requires a combobox's
+committed value to equal `choose` ignoring case and spacing. A substring is
+not a match, so pass the full option label. A combobox that already shows a
+matching value and is not focused is left unchanged. Radio and checkbox
+options are clicked, or their visible label when the input is hidden, until
+the checked set matches. Choice edits never click a control that would submit
+its form: a `<button>` with `type=submit` or no `type`, an `input` of type
+`submit` or `image`, or a label for one, when it has a form owner. Such a
+click fails with `BROWSER` before any input is sent. Errors are `BROWSER` with
 `details.index` (the failing edit) and, as applicable, `details.options`
 (options seen), `details.candidates` (control labels), `label`, or
 `selector`. Results list one entry per edit in order. A value edit reports

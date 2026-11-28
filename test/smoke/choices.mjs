@@ -40,13 +40,19 @@ const server = createServer(async (request, response) => {
     );
     return;
   }
-  const page = request.url === "/greenhouse" ? "greenhouse" : "ashby";
+  const page =
+    request.url === "/greenhouse"
+      ? "greenhouse"
+      : request.url === "/buttons"
+        ? "buttons"
+        : "ashby";
   response.end(await readFile(join(fixtures, `${page}.html`)));
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const origin = `http://127.0.0.1:${server.address().port}`;
 const ashby = `${origin}/ashby`;
 const greenhouse = `${origin}/greenhouse`;
+const buttons = `${origin}/buttons`;
 
 async function run(args, expected = 0, overrides) {
   let stdout;
@@ -356,6 +362,91 @@ try {
     stale.fields.filter(({ matches }) => !matches).map(({ label }) => label),
     ["Which location are you applying for?"],
   );
+
+  // A committed value that only contains the wanted label does not match.
+  await run([
+    "form",
+    "fill",
+    ...ashbyTarget,
+    "--fields",
+    await editsFile("heights", [
+      {
+        label: "Where are you currently located?",
+        choose: "Springfield Heights, Fictionland",
+      },
+    ]),
+  ]);
+  const partial = await editsFile("partial", [
+    { label: "Where are you currently located?", choose: "Springfield" },
+  ]);
+  const partialCheck = await run([
+    "form",
+    "check",
+    ...ashbyTarget,
+    "--fields",
+    partial,
+  ]);
+  assert.equal(partialCheck.verified, false);
+  assert.equal(
+    partialCheck.fields[0].value,
+    "Springfield Heights, Fictionland",
+  );
+  // Fill does not leave it alone either: it searches and finds two options.
+  const partialFill = await run(
+    ["form", "fill", ...ashbyTarget, "--fields", partial],
+    7,
+  );
+  assert.match(partialFill.error.message, /More than one option/);
+
+  // Buttons that would submit their form are never clicked by choice edits.
+  const { targetId: buttonsTab } = await run(["browser", "open", buttons]);
+  await waitForTitle(buttonsTab, "Button-based application");
+  const buttonsTarget = ["--tab", buttonsTab, "--url", buttons];
+  for (const edit of [
+    { label: "Pick an office", choose: "South Office" },
+    {
+      label: "Are you legally allowed to work in Exampleland?",
+      choose: "Yes",
+    },
+  ]) {
+    const refusedClick = await run(
+      [
+        "form",
+        "fill",
+        ...buttonsTarget,
+        "--fields",
+        await editsFile("submit-trap", [edit]),
+      ],
+      7,
+    );
+    assert.match(refusedClick.error.message, /submit button/);
+  }
+  const buttonEdits = await editsFile("buttons", [
+    { label: "Which office do you prefer?", choose: "South Office" },
+    { label: "Will you require visa sponsorship?", choose: "No" },
+  ]);
+  const buttonFill = await run([
+    "form",
+    "fill",
+    ...buttonsTarget,
+    "--fields",
+    buttonEdits,
+  ]);
+  assert.equal(buttonFill.verified, true, JSON.stringify(buttonFill));
+  assert.deepEqual(
+    await inPage(
+      buttonsTab,
+      `[
+        document.title,
+        document.querySelector('#trap-office').textContent,
+        document.querySelector('#trap-work [aria-checked=true]'),
+        document.querySelector('#office').textContent,
+        document.querySelector('#visa [aria-checked=true]')?.textContent,
+      ]`,
+    ),
+    ["Button-based application", "Select...", null, "South Office", "No"],
+  );
+  assert.equal(submissions.length, 0);
 
   // Greenhouse/Lever-style native controls, then a guarded submit.
   const job = join(workspace, "job.json");
