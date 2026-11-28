@@ -276,6 +276,57 @@ it("matches employer names across punctuation, legal suffixes, and diacritics", 
   );
 });
 
+it("generalizes a board's URL in failure reasons without touching common words", () => {
+  expect(
+    summarizeFailures([
+      {
+        board: { ats: "lever", slug: "lever" },
+        reason:
+          "The lever feed at https://api.lever.co/v0/postings/lever?mode=json returned HTTP 404.",
+      },
+      {
+        board: { ats: "lever", slug: "example-co" },
+        reason:
+          "The lever feed at https://api.lever.co/v0/postings/example-co?mode=json returned HTTP 404.",
+      },
+      {
+        board: { ats: "lever", slug: "lever" },
+        reason: "Scout could not corroborate lever:lever; lever names differ.",
+      },
+    ]),
+  ).toEqual([
+    {
+      reason:
+        "The lever feed at https://api.lever.co/v0/postings/<slug>?mode=json returned HTTP 404.",
+      count: 2,
+      boards: ["lever:lever", "lever:example-co"],
+    },
+    {
+      reason: "Scout could not corroborate lever:<slug>; lever names differ.",
+      count: 1,
+      boards: ["lever:lever"],
+    },
+  ]);
+});
+
+it("strips dotted Iberian legal forms", () => {
+  for (const provider of [
+    "Acme Example S.L.",
+    "Acme Example, S.L.U.",
+    "Acme Example Lda.",
+    "Acme Example s.l",
+  ])
+    expect(employerKey(provider)).toBe(employerKey("Acme Example"));
+});
+
+it("strips repeated suffixes from long provider names in linear time", () => {
+  const name = `Acme${" sl".repeat(50_000)}x`;
+  const started = performance.now();
+  expect(employerKey(name)).toBe(name.toLowerCase());
+  expect(employerKey(`Acme${" sl".repeat(50_000)}`)).toBe("acme");
+  expect(performance.now() - started).toBeLessThan(250);
+});
+
 it("summarizes scout failures by reason and flags empty boards", () => {
   const failed = [
     {

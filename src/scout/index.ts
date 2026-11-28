@@ -1,8 +1,14 @@
 import { z } from "zod";
 import { runStructuredAgent } from "../agents/structured.js";
 import type { PreferencesConfig } from "../config/index.js";
+import { feedUrl } from "../discovery/adapters.js";
 import { JafError } from "../errors.js";
-import { atsSchema, boardSchema } from "../registry/schema.js";
+import {
+  atsSchema,
+  type BoardSpec,
+  boardSchema,
+  boardUrl,
+} from "../registry/schema.js";
 import { validate } from "../validation.js";
 
 const proposalsSchema = z.strictObject({
@@ -101,18 +107,48 @@ export function parseProposals(raw: string, count: number) {
 
 type ScoutFailure = { board: { ats: string; slug: string }; reason: string };
 
+// A slug-shaped stand-in, so URL builders place it exactly where a slug goes.
+const slugMarker = "slug0marker0";
+
 /**
- * Counts registration failures per reason, most frequent first. The board slug
- * is replaced in reasons that embed it, such as a feed path or hostname.
+ * The exact strings that identify a board in error text: its "ats:slug" token
+ * and the board and feed URLs and hostnames, with the slug's position marked.
+ * Longest first, so a URL is generalized before the hostname inside it.
+ */
+function boardLocators(ats: string): string[] {
+  const locators = new Set([`${ats}:${slugMarker}`]);
+  const parsed = atsSchema.safeParse(ats);
+  if (parsed.success)
+    for (const region of [undefined, "eu"] as const) {
+      const spec: BoardSpec = {
+        ats: parsed.data,
+        slug: slugMarker,
+        company: "",
+        region,
+      };
+      for (const url of [new URL(boardUrl(spec)), feedUrl(spec)])
+        locators.add(url.href).add(url.host).add(url.href.replace(/\/$/u, ""));
+    }
+  return [...locators]
+    .filter((locator) => locator.includes(slugMarker))
+    .sort((a, b) => b.length - a.length);
+}
+
+/**
+ * Counts registration failures per reason, most frequent first. Reasons that
+ * embed the board's own URL, hostname, or "ats:slug" token are generalized to
+ * "<slug>"; the slug is never replaced as a bare word, since slugs such as
+ * "lever" or "api" also occur in unrelated text.
  */
 export function summarizeFailures(failed: ScoutFailure[]) {
   const groups = new Map<string, string[]>();
   for (const { board, reason: raw } of failed) {
-    // Slugs only contain [a-z0-9_-], so they need no regex escaping.
-    const reason = raw.replace(
-      new RegExp(`(?<![a-z0-9_-])${board.slug}(?![a-z0-9_-])`, "gu"),
-      "<slug>",
-    );
+    let reason = raw;
+    for (const locator of boardLocators(board.ats))
+      reason = reason.replaceAll(
+        locator.replaceAll(slugMarker, board.slug),
+        locator.replaceAll(slugMarker, "<slug>"),
+      );
     const boards = groups.get(reason) ?? [];
     boards.push(`${board.ats}:${board.slug}`);
     groups.set(reason, boards);
