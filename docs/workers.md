@@ -8,8 +8,13 @@ supervised application claimed with `jaf next --claim --worker operator`
 `jaf setup status` shows `first_application` as done after a `SUBMITTED`,
 `SUBMIT_UNCERTAIN`, or `ALREADY` outcome.
 The [setup skill](../skill/setup/SKILL.md) and the
-[operating manual](operating.md) cover that flow. Install `jaf` and the
-selected agent CLI on PATH and use `jaf doctor` to check the setup. Start
+[operating manual](operating.md) cover that flow. Install the selected agent
+CLI on PATH and use `jaf doctor` to check the setup. Workers run `jaf` from
+PATH; the supervisor writes a launcher for the running build to
+`<workspace>/bin` and puts it first on each worker's PATH, so a source checkout
+without a global install works. A worker that exits without claiming a job
+pauses further launches with a doubling backoff (15 seconds up to 5 minutes);
+set `workers.log_transcripts: true` to see why. Start
 workers only when the candidate has authorized applications without
 per-application review.
 

@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs";
-import { isAbsolute } from "node:path";
+import { readFileSync, statSync } from "node:fs";
+import { delimiter, isAbsolute, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   type AgentRun,
@@ -8,7 +8,11 @@ import {
 } from "../src/agents/run.js";
 import { prepareWorkspace, workersSchema } from "../src/config/index.js";
 import { Store } from "../src/store/index.js";
-import { backoffUntil, supervise } from "../src/workers/supervisor.js";
+import {
+  backoffUntil,
+  jafLauncherDir,
+  supervise,
+} from "../src/workers/supervisor.js";
 import { fakeAgents } from "./fake-agent.js";
 import { seed, temporaryWorkspace } from "./workspace.js";
 
@@ -202,6 +206,10 @@ it("restores the worker count and drains workers before restarting an overloaded
       },
     });
     expect(launch.mock.calls[1]?.[0].env?.JAF_WORKER).toBe("w2");
+    // Workers run `jaf` from PATH even when only a source build exists.
+    expect(launch.mock.calls[0]?.[0].env?.PATH?.split(delimiter)[0]).toBe(
+      join(temp.workspace.root, "bin"),
+    );
 
     health = { ...health, pages: 2 };
     await vi.waitFor(() => expect(launch).toHaveBeenCalledTimes(4));
@@ -552,3 +560,16 @@ it("logs a failed poll, then prunes idle worker tabs before considering a restar
   expect(browser.restart).not.toHaveBeenCalled();
   expect(launch).toHaveBeenCalledOnce();
 });
+
+it.skipIf(process.platform === "win32")(
+  "writes a jaf launcher for this build into the workspace",
+  () => {
+    const dir = jafLauncherDir(temp.workspace);
+    const launcher = join(dir, "jaf");
+    const script = readFileSync(launcher, "utf8");
+    expect(script.startsWith("#!/bin/sh\nexec ")).toBe(true);
+    expect(script).toContain(JSON.stringify(process.execPath));
+    expect(script).toMatch(/cli[\\/]index\.js" "\$@"\n$/);
+    expect(statSync(launcher).mode & 0o777).toBe(0o700);
+  },
+);

@@ -1,11 +1,13 @@
 import { execFile } from "node:child_process";
 import {
   appendFileSync,
+  chmodSync,
   lstatSync,
+  mkdirSync,
   readFileSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -22,6 +24,32 @@ import type { WorkerSettings } from "./settings.js";
 
 const skill = fileURLToPath(new URL("../../skill/SKILL.md", import.meta.url));
 const cli = fileURLToPath(new URL("../cli/index.js", import.meta.url));
+
+/**
+ * Workers are told to run `jaf` from PATH. A source checkout has no global
+ * install, so put a launcher for this exact build first on the worker's PATH.
+ */
+export function jafLauncherDir(workspace: WorkspacePaths): string {
+  const dir = join(workspace.root, "bin");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const quote = (value: string) => JSON.stringify(value);
+  if (process.platform === "win32") {
+    writeFileSync(
+      join(dir, "jaf.cmd"),
+      `@echo off\r\n${quote(process.execPath)} ${quote(cli)} %*\r\n`,
+      { mode: 0o700 },
+    );
+  } else {
+    const path = join(dir, "jaf");
+    writeFileSync(
+      path,
+      `#!/bin/sh\nexec ${quote(process.execPath)} ${quote(cli)} "$@"\n`,
+      { mode: 0o700 },
+    );
+    chmodSync(path, 0o700);
+  }
+  return dir;
+}
 const exec = promisify(execFile);
 const defaultCaps = { per_company: 3 };
 
@@ -87,6 +115,7 @@ interface SupervisorOptions {
   store: Pick<
     Store,
     | "markedWorkers"
+    | "claimedSince"
     | "claimableSlots"
     | "reclaimStale"
     | "reclaimWorkers"
@@ -151,6 +180,7 @@ export async function supervise({
   let noProgressUntil = 0;
   let noProgressDelay = 0;
   let idle = false;
+  const launcherDir = jafLauncherDir(workspace);
 
   function lifecycle(name: string, message: string) {
     log(message);
@@ -209,6 +239,7 @@ export async function supervise({
 
   function launchWorker(name: string, endpoint: string) {
     const start = performance.now();
+    const launchedAt = new Date().toISOString();
     const run = launch({
       agent: settings.agent,
       ...(settings.model ? { model: settings.model } : {}),
@@ -241,6 +272,9 @@ export async function supervise({
         : {}),
       captureOutput: false,
       env: {
+        PATH: [launcherDir, process.env.PATH ?? ""]
+          .filter(Boolean)
+          .join(delimiter),
         JAF_WORKER: name,
         JAF_HOME: workspace.root,
         JAF_CDP_URL: endpoint,
@@ -266,17 +300,19 @@ export async function supervise({
             );
           } else if (
             !workers.get(name)?.terminating &&
-            performance.now() - start < 5_000 &&
-            exitCode !== null
+            exitCode !== null &&
+            (performance.now() - start < 5_000 ||
+              (!stopped() && !store.claimedSince(name, launchedAt)))
           ) {
-            // Fast exits can indicate an unusable CLI, denied permission, or missing auth.
+            // Fast exits, or exits without a claim, can indicate an unusable
+            // CLI, denied permission, missing auth, or a missing jaf command.
             noProgressDelay = Math.min(
               300_000,
               Math.max(15_000, noProgressDelay * 2),
             );
             noProgressUntil = performance.now() + noProgressDelay;
             log(
-              `${name} exited quickly. Pausing launches for ${noProgressDelay / 1_000} seconds.`,
+              `${name} exited without claiming a job. Pausing launches for ${noProgressDelay / 1_000} seconds. Set workers.log_transcripts: true to see why.`,
             );
           } else {
             noProgressDelay = 0;

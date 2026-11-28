@@ -1640,6 +1640,17 @@ export class Store {
       .map(({ worker }) => String(worker));
   }
 
+  /** Whether a worker claimed any job at or after the given time. */
+  claimedSince(worker: string, since: string): boolean {
+    return Boolean(
+      this.db
+        .prepare(
+          "SELECT 1 FROM attempts WHERE worker = ? AND claimed_at >= ? LIMIT 1",
+        )
+        .get(worker, since),
+    );
+  }
+
   reclaimWorkers(workers: string[], session?: string): ReclaimResult {
     return transaction(this.db, () => {
       const attempts = this.db
