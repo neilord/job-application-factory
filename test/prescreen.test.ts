@@ -235,6 +235,16 @@ describe("prescreen gates", () => {
     ["Porto, Portugal", "Lisbon", "geography"],
     ["Porto, Portugal", "Lisboa", "geography"],
     ["Frankfurt, Germany", "Munich", "geography"],
+    ["Lisboa, Lisboa, Portugal", "Lisbon, Portugal", "eligibility"],
+    ["Lisboa, Lisboa, Portugal", "Lisboa, PT", "eligibility"],
+    ["Lisbon, Portugal", "Lisboa, Portugal", "eligibility"],
+    ["Porto, Portugal", "Lisbon, Portugal", "geography"],
+    ["Lisboa, Portugal", "Lisbon, Germany", "geography"],
+    ["Frankfurt, Germany", "Frankfurt am Main", "eligibility"],
+    ["Frankfurt (Oder), Germany", "Frankfurt am Main", "geography"],
+    ["Frankfurt (Oder), Germany", "Frankfurt am Main, Germany", "geography"],
+    ["San Francisco, CA", "San Francisco, CA", "eligibility"],
+    ["Denver, CO", "Denver, CO", "eligibility"],
   ])(
     "treats alternate city names as one place: %s with preference %s",
     (location, geography, gate) => {
@@ -249,6 +259,7 @@ describe("prescreen gates", () => {
               DE: authorized,
               NL: authorized,
               MX: authorized,
+              US: authorized,
             },
           },
           preferences: {
