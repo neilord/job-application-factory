@@ -292,11 +292,11 @@ function yearsRequired(clause: string): number {
 }
 
 const forbidSponsorship =
-  /\b(?:without (?:(?:employment|employer|visa) )?sponsorship|(?:unable to|cannot|can['’]t|do not|does not|will not|won['’]t) (?:offer|provide|support) (?:[\w-]+ ){0,4}(?:sponsorship|visas?)|(?:visa )?sponsorship (?:is |will )?not (?:be )?(?:available|provided|offered|supported)|(?:unable to|cannot|can['’]t|do not|does not|will not|won['’]t) sponsor|no (?:visa )?sponsorship(?=\s*(?:[.!?,;]|$)|\s+(?:in|for|available|offered|provided|will be (?:offered|provided)|is (?:available|offered|provided))\b))\b/iu;
+  /\b(?:without (?:(?:employment|employer|visa) )?sponsorship|(?:unable to|not able to|cannot|can['’]t|do not|does not|will not|won['’]t) (?:offer|provide|support) (?:[\w-]+ ){0,4}(?:sponsorship|visas?)|(?:visa )?sponsorship (?:is |will )?not (?:be )?(?:available|provided|offered|supported)|(?:unable to|not able to|cannot|can['’]t|do not|does not|will not|won['’]t) sponsor|not eligible for (?:(?:visa|employment|employer|work permit) )?sponsorship|no (?:visa )?sponsorship(?=\s*(?:[.!?,;]|$)|\s+(?:in|for|available|offered|provided|will be (?:offered|provided)|is (?:available|offered|provided))\b))\b/iu;
 const sponsorshipPaperwork =
   /\b(?:sponsorship|visa) (?:documents?|paperwork|forms?|fees?|letters?)\b/iu;
 const authorization =
-  /\b(?:must (?:be |have )(?:legally )?(?:authori[sz](?:ed|ation)|(?:the )?right to work)|(?:work autho(?:ri[sz]ation|risation)|right to work) (?:is )?required)\b/iu;
+  /\b(?:must (?:already )?(?:be |have |hold )(?:legally )?(?:authori[sz](?:ed|ation)|(?:the )?right to work)|must (?:already )?(?:have|hold|possess) (?:a |an )?(?:valid |current )?(?:work|residence)(?: and residence)? (?:permit|visa)s?|(?:work autho(?:ri[sz]ation|risation)|right to work) (?:is )?required)\b/iu;
 const obtainClearance =
   /\b(?:(?:ability|able|eligible|willing) to|must) (?:obtain|acquire|pass|qualify for)\b/iu;
 const residency =

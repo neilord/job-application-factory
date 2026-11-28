@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
+import { sponsorshipWarning } from "../src/cli/health.js";
 import {
   type ProfileConfig,
   preferencesSchema,
@@ -139,6 +140,38 @@ describe("unknown sponsorship", () => {
     },
   );
 
+  it.each([
+    [
+      "You must already have the right to work in the Netherlands.",
+      "authorization",
+    ],
+    ["You must hold a valid work permit for the Netherlands.", "authorization"],
+    [
+      "Applicants must already be authorized to work in the EU.",
+      "authorization",
+    ],
+    ["Candidates must have a valid work permit.", "authorization"],
+    ["This role is not eligible for visa sponsorship.", "sponsorship"],
+    ["We are not able to sponsor work permits for this role.", "sponsorship"],
+    ["We are not able to offer visa sponsorship.", "sponsorship"],
+  ])("parks %s in queue mode", (clause, gate) => {
+    for (const posting of [amsterdam, berlin])
+      expect(screenJob(posting, clause, configFor("queue"))).toEqual([
+        { gate, result: "fail", evidence: clause },
+      ]);
+  });
+
+  it.each([
+    "We offer visa sponsorship.",
+    "Visa sponsorship is available for this role.",
+    "We help new hires obtain a work permit.",
+    "You must hold a valid driving licence.",
+  ])("keeps %s eligible in queue mode", (clause) => {
+    expect(failures(screenJob(amsterdam, clause, configFor("queue")))).toEqual(
+      [],
+    );
+  });
+
   it("keeps an unclear status for a listed country as a flag", () => {
     const unclear = {
       ...profile,
@@ -169,5 +202,49 @@ describe("unknown sponsorship", () => {
           evidence: "No configured gate blocked this posting.",
         },
       ]);
+  });
+});
+
+describe("sponsorship warning", () => {
+  const needsSponsorship = { authorized: false, requires_sponsorship: true };
+  const authorized = { authorized: true, requires_sponsorship: false };
+  const warn = (
+    geographies: string[],
+    work_authorization: ProfileConfig["work_authorization"],
+    mode: "queue" | "park" = "park",
+  ) =>
+    sponsorshipWarning(
+      { ...profiles, work_authorization },
+      {
+        ...preferences,
+        geographies,
+        screening: { ...preferences.screening, unknown_sponsorship: mode },
+      },
+    );
+
+  it.each([
+    [["BE", "NL"]],
+    [["Europe"]],
+    [["Brussels, Belgium"]],
+    [["Amsterdam"]],
+    [[]],
+  ])("warns for %j when the candidate is authorized nowhere", (places) => {
+    expect(warn(places, { BE: needsSponsorship })).toContain(
+      "screening.unknown_sponsorship is park",
+    );
+    expect(warn(places, { BE: needsSponsorship }, "queue")).toBeUndefined();
+  });
+
+  it("warns for a city geography outside the authorized countries", () => {
+    const map = { FR: authorized, BE: needsSponsorship };
+    expect(warn(["Brussels, Belgium"], map)).toContain(
+      "none of the geographies",
+    );
+    expect(warn(["Paris, France"], map)).toBeUndefined();
+    expect(warn([], map)).toBeUndefined();
+  });
+
+  it("stays silent for an empty authorization map", () => {
+    expect(warn(["BE"], {})).toBeUndefined();
   });
 });

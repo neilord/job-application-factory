@@ -18,7 +18,7 @@ import {
 import { cvVariantNames, loadCVSource } from "../cv/index.js";
 import type { CanonicalCV } from "../cv/schema.js";
 import { JafError } from "../errors.js";
-import { placeCountries } from "../geography/index.js";
+import { locationCountries, placeCountries } from "../geography/index.js";
 import { asJafError } from "./command.js";
 
 interface AgentCheck {
@@ -178,9 +178,9 @@ export function validateCVVariants(
 }
 
 /**
- * A warning when screening would park every posting in the configured
- * geographies: park mode, a populated authorization map, and no geography
- * country where the candidate is authorized.
+ * A warning when park mode would park every posting: a populated
+ * authorization map with no authorized country at all, or none among the
+ * countries the geographies resolve to.
  */
 export function sponsorshipWarning(
   profile: ProfileConfig,
@@ -192,10 +192,15 @@ export function sponsorshipWarning(
     !Object.keys(authorizations).length
   )
     return undefined;
+  const fix = "Use queue to keep postings that do not rule out sponsorship.";
+  if (!Object.values(authorizations).some((status) => status.authorized))
+    return `screening.unknown_sponsorship is park and the candidate is authorized in no country, so screening will park every posting with a known location. ${fix}`;
+  const aliases = preferences.geography_aliases;
   const countries = [
     ...new Set(
       preferences.geographies.flatMap(
-        (place) => placeCountries(place, preferences.geography_aliases) ?? [],
+        (place) =>
+          placeCountries(place, aliases) ?? locationCountries(place, aliases),
       ),
     ),
   ];
@@ -205,7 +210,7 @@ export function sponsorshipWarning(
       (country === "GB" ? authorizations.UK : undefined)
     )?.authorized === true;
   if (!countries.length || countries.some(authorized)) return undefined;
-  return "screening.unknown_sponsorship is park and the candidate is authorized in none of the geographies, so screening will park every posting located in them. Use queue to keep postings that do not rule out sponsorship.";
+  return `screening.unknown_sponsorship is park and the candidate is authorized in none of the geographies, so screening will park every posting located in them. ${fix}`;
 }
 
 async function runCheck(

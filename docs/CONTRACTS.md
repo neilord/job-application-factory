@@ -704,9 +704,10 @@ exist, doctor checks `config`, `database`, and the dedicated `browser`.
 Configuration issues are reported in `detail.issues` when available. When the
 configuration is valid, doctor also reports `screening`: `warn` with a string
 `detail` when `screening.unknown_sponsorship` is `park`, `work_authorization`
-is populated, and the candidate is authorized in none of the countries named
-by `geographies`, since screening would park every posting located there;
-otherwise `ok`. A stopped dedicated browser is a warning. Required check
+is populated, and the candidate is authorized in no listed country or in none
+of the countries the `geographies` resolve to (country, region, or city
+names), since screening would park every posting located there; otherwise
+`ok`. A stopped dedicated browser is a warning. Required check
 failures exit 5 with complete results in `error.details.checks`. On success,
 results are in `checks`. `setup status` adds the same `screening` warning to
 the `preferences` step's `warnings`.
@@ -1004,8 +1005,9 @@ posting location's countries and needs sponsorship in all of them (listed with
 flag `screening/unknown_sponsorship` and allows ranking, and `park` blocks
 with `authorization`. An empty map or a listed `authorized: false,
 requires_sponsorship: false` adds the flag `authorization`. Description
-clauses that rule out sponsorship or require existing work authorization
-block under `sponsorship` or `authorization` in both modes, treating an
+clauses that rule out sponsorship ("unable to sponsor", "not eligible for
+visa sponsorship") or require existing work authorization ("must already have
+the right to work", "must hold a valid work permit") block under `sponsorship` or `authorization` in both modes, treating an
 unlisted country in a populated map as unauthorized and needing sponsorship;
 such a block drops the `screening/unknown_sponsorship` flag.
 The worker rechecks the live posting. The cache key covers the full snapshot

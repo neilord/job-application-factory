@@ -396,3 +396,63 @@ describe("residency lists in descriptions", () => {
     ).toEqual(["residency"]);
   });
 });
+
+describe("remote residency under the default queue mode", () => {
+  const queue: PreferencesConfig = {
+    ...preferences,
+    screening: { ...preferences.screening, unknown_sponsorship: "queue" },
+  };
+  const queued = (
+    job: Partial<Job>,
+    description = plain,
+    candidate = profile,
+  ) =>
+    screenJob({ ...baseJob, ...job }, description, {
+      profile: candidate,
+      preferences: queue,
+    })
+      .filter(({ result }) => result !== "pass")
+      .map(({ gate, result }) => `${gate}:${result}`);
+
+  it.each(["Remote, Poland", "Germany (Remote)", "Remote, Poland; Turkey"])(
+    "still fails geography for %s for a Lisbon resident",
+    (location) => {
+      expect(queued({ location })).toEqual(["geography:fail"]);
+    },
+  );
+
+  it("still fails explicit residency wording", () => {
+    expect(
+      queued({ location: "Remote - Europe" }, "Applicants must reside in CA."),
+    ).toEqual(["residency:fail"]);
+  });
+
+  it("queues the residence country instead of parking it", () => {
+    const spainOnly = {
+      ...profile,
+      work_authorization: {
+        ES: authorized,
+        PT: { authorized: false, requires_sponsorship: true },
+      },
+    };
+    const job = {
+      location: "United Kingdom (Remote); EMEA",
+      work_mode: "remote" as const,
+    };
+    const findings = screenJob({ ...baseJob, ...job }, plain, {
+      profile: spainOnly,
+      preferences: queue,
+    });
+    // The residence country, not the posting's GB segment, is the one named.
+    expect(findings).toEqual([
+      {
+        gate: "screening/unknown_sponsorship",
+        result: "flag",
+        evidence: expect.stringMatching(/\bin PT\b/u),
+      },
+    ]);
+    expect(queued(job, "We do not sponsor visas.", spainOnly)).toEqual([
+      "sponsorship:fail",
+    ]);
+  });
+});

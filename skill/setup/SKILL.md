@@ -266,8 +266,8 @@ not mention sponsorship, with a flag for the worker to check on the live
 posting. `park` keeps them out of the queue. In both modes, a posting that
 rules out sponsorship or requires an existing right to work in a country
 where the user is not authorized is parked. If they choose `park` and are
-authorized in none of their geographies, `jaf doctor` and `setup status` warn
-that screening will park every posting there.
+authorized nowhere, or in none of their geographies, `jaf doctor` and
+`setup status` warn that screening will park every posting there.
 
 Explain `screening.non_english`. The default `agent` reviews confidently
 non-English postings that pass the local rules and uses the configured agent's

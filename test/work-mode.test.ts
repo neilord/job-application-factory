@@ -337,3 +337,49 @@ describe("country-only locations with no work mode", () => {
     ).toMatchObject([{ gate: "authorization", result: "fail" }]);
   });
 });
+
+describe("work mode under the default queue mode", () => {
+  const queue: PreferencesConfig = {
+    ...preferences,
+    screening: { ...preferences.screening, unknown_sponsorship: "queue" },
+  };
+  const spainOnly = {
+    ...profile,
+    work_authorization: {
+      ES: authorized,
+      PT: { authorized: false, requires_sponsorship: true },
+    },
+  };
+  const queued = (
+    location: string,
+    description = plain,
+    work_mode: Job["work_mode"] = null,
+    candidate = profile,
+  ) =>
+    screenJob({ ...baseJob, location, work_mode }, description, {
+      profile: candidate,
+      preferences: queue,
+    })
+      .filter(({ result }) => result !== "pass")
+      .map(({ gate, result }) => `${gate}:${result}`);
+
+  it("still fails geography on an excluded work mode", () => {
+    expect(queued("Portugal; Spain", plain, "onsite")).toEqual([
+      "geography:fail",
+    ]);
+  });
+
+  it("queues a country that needs sponsorship and parks on posting text", () => {
+    expect(queued("Portugal", plain, null, spainOnly)).toEqual([
+      "screening/unknown_sponsorship:flag",
+    ]);
+    expect(
+      queued(
+        "Portugal",
+        "You must already have the right to work in Portugal.",
+        null,
+        spainOnly,
+      ),
+    ).toEqual(["authorization:fail"]);
+  });
+});

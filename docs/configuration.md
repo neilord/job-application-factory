@@ -270,16 +270,19 @@ location-based authorization.
 
 Work authorization and sponsorship requirements stated in the posting are
 evaluated separately, in both modes. A clause such as "we are unable to offer
-visa sponsorship" parks under `sponsorship` unless you are authorized without
+visa sponsorship" or "this role is not eligible for visa sponsorship" parks
+under `sponsorship` unless you are authorized without
 sponsorship in the clause's country or the posting location. A clause such as
-"you must have the right to work in the UK" parks under `authorization` unless
+"you must already have the right to work in the UK" or "you must hold a valid
+work permit" parks under `authorization` unless
 you are authorized there. An unlisted country counts as unauthorized; with an
 empty map, or a clause that names no country and a posting location with
 none, the clause is flagged for review instead.
 
 `jaf doctor` and `jaf setup status` warn when `unknown_sponsorship` is `park`
-and you are authorized in none of your geographies, because screening would
-then park every posting located in them.
+and you are authorized in no listed country, or in none of the countries your
+geographies name, because screening would then park every posting located
+there.
 
 Screening parks titles without a role-family match under `FIT/no_role_family`
 unless `allow_unmatched_roles` is enabled. It uses the highest recognizable
