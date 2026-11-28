@@ -50,8 +50,10 @@ building.
    choice controls, and visible native submit controls. Follow the
    [form guide](references/forms.md) to fill supported controls and attach a
    candidate-approved CV. Answer comboboxes, location pickers, radio groups,
-   and checkbox groups with choice edits (`label` plus `choose`, the full
-   option label for a combobox) before falling back to the browser UI.
+   checkbox groups, and button groups (Yes/No questions drawn as plain
+   buttons, listed with `kind: "buttons"`) with choice edits (`label` plus
+   `choose`, the full option label for a combobox) before falling back to the
+   browser UI.
    Choice edits refuse controls that would submit the form. Read the
    entire visible application again, including conditional fields, consent,
    and disclosures. Write free-text answers in `answer_language`. Translate

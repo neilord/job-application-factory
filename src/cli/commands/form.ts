@@ -24,8 +24,9 @@ const valueEdit = z.strictObject({
   selector: text,
   value: z.union([z.string(), z.boolean(), z.array(z.string())]),
 });
-// A choice edit names a combobox, select, radio group, or checkbox group by
-// CSS selector or question label and picks options by their visible labels.
+// A choice edit names a combobox, select, radio group, checkbox group, or
+// button group by CSS selector or question label and picks options by their
+// visible labels.
 const choiceEdit = z
   .strictObject({
     selector: text.optional(),

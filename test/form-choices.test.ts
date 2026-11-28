@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { matchOption } from "../src/browser/choices.js";
+import { matchOption, selectedButtons } from "../src/browser/choices.js";
 import { parseEdits } from "../src/cli/commands/form.js";
 
 describe("matchOption", () => {
@@ -46,6 +46,105 @@ describe("matchOption", () => {
   it("is self-contained so it can run inside the page", () => {
     const rebuilt = new Function(`return (${matchOption.toString()})`)();
     expect(rebuilt(["Yes", "No"], "no")).toEqual({ index: 1 });
+  });
+});
+
+describe("selectedButtons", () => {
+  const plain = (classes: string[], attributes = {}) => ({
+    classes,
+    attributes,
+  });
+
+  it("reads ARIA and data state markers", () => {
+    expect(
+      selectedButtons([
+        plain([], { "aria-pressed": "false" }),
+        plain([], { "aria-pressed": "true" }),
+      ]),
+    ).toEqual([false, true]);
+    expect(
+      selectedButtons([
+        plain([], { "aria-checked": "true" }),
+        plain([], { "aria-selected": "false" }),
+      ]),
+    ).toEqual([true, false]);
+    expect(
+      selectedButtons([
+        plain([], { "data-state": "off" }),
+        plain([], { "data-state": "on" }),
+      ]),
+    ).toEqual([false, true]);
+  });
+
+  it("reads selected class tokens, including CSS-module names", () => {
+    expect(
+      selectedButtons([
+        plain(["_option_k3x9_35", "_active_k3x9_51"]),
+        plain(["_option_k3x9_35"]),
+      ]),
+    ).toEqual([true, false]);
+    expect(
+      selectedButtons([plain(["btn", "is-selected"]), plain(["btn"])]),
+    ).toEqual([true, false]);
+  });
+
+  it("ignores negated, focus, and hover tokens", () => {
+    expect(
+      selectedButtons([
+        plain(["inactive", "unselected", "unchecked"]),
+        plain(["inactive", "unselected", "unchecked"]),
+      ]),
+    ).toEqual([false, false]);
+    expect(
+      selectedButtons([plain(["btn", "focus-visible"]), plain(["btn"])]),
+    ).toEqual([false, false]);
+    expect(
+      selectedButtons([
+        plain(["btn"], { "data-focus-visible-added": "" }),
+        plain(["btn"]),
+      ]),
+    ).toEqual([false, false]);
+    expect(
+      selectedButtons([
+        plain(["btn"], { "data-active": "hover" }),
+        plain(["btn"]),
+      ]),
+    ).toEqual([false, false]);
+  });
+
+  it("falls back to the one button whose classes extend the others", () => {
+    expect(
+      selectedButtons([plain(["opt"]), plain(["opt", "x7Gq"]), plain(["opt"])]),
+    ).toEqual([false, true, false]);
+    expect(
+      selectedButtons([plain(["opt"], { "data-on": "" }), plain(["opt"])]),
+    ).toEqual([true, false]);
+    // Identical buttons, or differences in both directions, show nothing.
+    expect(selectedButtons([plain(["opt"]), plain(["opt"])])).toEqual([
+      false,
+      false,
+    ]);
+    expect(selectedButtons([plain(["a"]), plain(["b"])])).toEqual([
+      false,
+      false,
+    ]);
+    expect(
+      selectedButtons([
+        plain(["opt", "x"]),
+        plain(["opt", "y"]),
+        plain(["opt"]),
+      ]),
+    ).toEqual([false, false, false]);
+  });
+
+  it("is self-contained so it can run inside the page", () => {
+    const rebuilt = new Function(`return (${selectedButtons.toString()})`)();
+    expect(
+      rebuilt([
+        { classes: [], attributes: {} },
+        { classes: [], attributes: { "aria-pressed": "true" } },
+      ]),
+    ).toEqual([false, true]);
   });
 });
 

@@ -12,6 +12,7 @@ import {
   choiceKit,
   matchOption,
   type Point,
+  selectedButtons,
 } from "./choices.js";
 import { type FieldEdit, type FormEdit, formAction } from "./document.js";
 import { withBrowser } from "./index.js";
@@ -69,7 +70,7 @@ async function withForm<T>(
       { frameId: frame.id, worldName: "jaf-forms" },
     );
     const { result: action } = await send<Evaluated>("Runtime.evaluate", {
-      expression: `(${formAction.toString()}).bind({ document, root: document.documentElement }, ${JSON.stringify(url)}, (${choiceKit.toString()})(${matchOption.toString()}))`,
+      expression: `(${formAction.toString()}).bind({ document, root: document.documentElement }, ${JSON.stringify(url)}, (${choiceKit.toString()})(${matchOption.toString()}, ${selectedButtons.toString()}))`,
       contextId: executionContextId,
     });
     const current = await mainFrame();
@@ -207,7 +208,11 @@ async function choose(evaluate: Evaluate, input: PageInput, edit: ChoiceEdit) {
         const deadline = performance.now() + commitTimeout;
         while (result.option === previous && !result.done) {
           if (performance.now() > deadline)
-            throw failure(`Clicking "${previous}" did not change its state.`);
+            throw failure(
+              result.kind === "buttons"
+                ? `Clicking "${previous}" showed no selected state, so the choice could not be verified.`
+                : `Clicking "${previous}" did not change its state.`,
+            );
           await sleep(pollInterval);
           result = await step({ phase: "start" });
         }

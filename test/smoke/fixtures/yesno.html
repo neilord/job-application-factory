@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Yes/No button application</title>
+<style>
+  body { font-family: sans-serif; margin: 24px; }
+  ._fieldEntry { margin: 16px 0; }
+  ._label { display: block; font-weight: bold; }
+  ._yesno button { padding: 6px 12px; border: 1px solid #999; background: #fff; margin-right: 8px; }
+  ._yesno button._active_k3x9_51, ._yesno button[aria-pressed=true] { background: #335; color: #fff; }
+</style>
+</head>
+<body>
+<h1>Fictional application form</h1>
+<!-- Ashby-style Yes/No questions: plain buttons under a label div, with no
+     radio roles. The questions repeat the same option labels. -->
+<form method="post" action="/yesno-submit">
+  <div class="_fieldEntry">
+    <label class="_label" for="name">Name</label>
+    <input id="name" name="name">
+  </div>
+
+  <!-- Selection shows only as a CSS-module class. -->
+  <div class="_fieldEntry" id="work-entry">
+    <div class="_label">Are you authorized to work in Exampleland?<span>*</span></div>
+    <div class="_yesno" id="work" data-toggle="class">
+      <button type="button" class="_option_k3x9_35">Yes</button>
+      <button type="button" class="_option_k3x9_35">No</button>
+    </div>
+  </div>
+
+  <!-- Selection shows as aria-pressed. Clicking the pressed button clears it. -->
+  <div class="_fieldEntry" id="visa-entry">
+    <div class="_label">Will you require visa sponsorship?<span>*</span></div>
+    <div class="_yesno" id="visa" data-toggle="pressed">
+      <button type="button" class="_option_k3x9_35" aria-pressed="false">Yes</button>
+      <button type="button" class="_option_k3x9_35" aria-pressed="false">No</button>
+    </div>
+  </div>
+
+  <!-- Shows no selected state. Focus adds a class that is not a selection. -->
+  <div class="_fieldEntry">
+    <div class="_label">Are you open to relocating?</div>
+    <div class="_yesno" id="relocate" data-toggle="none">
+      <button type="button" class="_option_k3x9_35">Yes</button>
+      <button type="button" class="_option_k3x9_35">No</button>
+    </div>
+  </div>
+
+  <!-- Without type="button" these submit the form when clicked. -->
+  <div class="_fieldEntry">
+    <div class="_label">Do you hold a driving licence?</div>
+    <div class="_yesno" id="licence" data-toggle="class">
+      <!-- biome-ignore lint/a11y/useButtonType: the missing type is the submit trap under test -->
+      <button class="_option_k3x9_35">Yes</button>
+      <!-- biome-ignore lint/a11y/useButtonType: the missing type is the submit trap under test -->
+      <button class="_option_k3x9_35">No</button>
+    </div>
+  </div>
+
+  <button type="submit" id="submit">Submit application</button>
+</form>
+
+<script>
+  for (const group of document.querySelectorAll("._yesno")) {
+    const mode = group.dataset.toggle;
+    for (const button of group.querySelectorAll("button")) {
+      button.addEventListener("focus", () => button.classList.add("focus-visible"));
+      button.addEventListener("blur", () => button.classList.remove("focus-visible"));
+      button.addEventListener("click", (event) => {
+        if (!event.isTrusted) return;
+        for (const other of group.querySelectorAll("button")) {
+          if (mode === "class")
+            other.classList.toggle("_active_k3x9_51", other === button);
+          if (mode === "pressed") {
+            const pressed =
+              other === button && other.getAttribute("aria-pressed") !== "true";
+            other.setAttribute("aria-pressed", String(pressed));
+          }
+        }
+      });
+    }
+  }
+</script>
+</body>
+</html>
