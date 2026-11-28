@@ -46,9 +46,10 @@ building.
    factual claim. Claim proficiency only when supported by the profile.
    If the candidate does not know that language and the form or posting
    permits their primary language, use it. Follow the
-   [writing guide](references/writing.md) for open questions. Save the actual
-   questions and final accepted answers in a file in the workspace, outside
-   the repository.
+   [writing guide](references/writing.md) for open questions. Save the final
+   accepted values for all populated application fields in a file in the
+   workspace, outside the repository. Include contact and profile fields
+   such as name, email, phone, and links, including values the site prefilled.
 5. Confirm that the candidate authorized submission of this application.
    Use the appropriate selector from `submit_controls` with
    `jaf form submit <attempt> --claim-token <token> --tab <id> --url <current-url> --selector <submit-css>`.
@@ -96,9 +97,11 @@ jaf record <attempt> --claim-token <token> --status SUBMITTED --answers <answers
 ```
 
 The answers file contains an array of objects with `question`, `answer`, and
-`field_type`. Record the question as displayed and the value the form accepted.
-Use an empty array for an attempt with no answers. Keep transient edit and
-answer files in the workspace and remove them after recording.
+`field_type`. Use the displayed field label or question and the value the form
+accepted. Omit security codes and verification links. Record the CV with the
+CV options on `jaf record`. Use an empty array only when no application fields
+were populated. Keep transient edit and answer files in the workspace and
+remove them after recording.
 
 Use the suggested CV variant when it exists and the candidate has approved it.
 For a null or unknown suggestion, match the role title against the role families
