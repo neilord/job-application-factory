@@ -43,7 +43,8 @@ for (const code of countryCodes) {
   const name = countryName(code);
   if (!name) continue;
   const normalized = normalizeIdentity(name);
-  if (!countryNames.has(normalized)) countryNames.set(normalized, code);
+  for (const spelling of [normalized, normalized.replaceAll(" & ", " and ")])
+    if (!countryNames.has(spelling)) countryNames.set(spelling, code);
 }
 
 const countryAliases = new Map([

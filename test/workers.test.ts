@@ -178,7 +178,7 @@ it("restores the worker count and drains workers before restarting an overloaded
     browser,
     launch,
     settings: {
-      ...workersSchema.parse({ count: 2, max_pages: 1 }),
+      ...workersSchema.parse({ agent: "claude", count: 2, max_pages: 1 }),
       poll_seconds: 0.05,
     },
   });
@@ -188,6 +188,11 @@ it("restores the worker count and drains workers before restarting an overloaded
     const skill = JSON.parse(prompt.match(/at ("[^\n]+")\./)?.[1] ?? '""');
     expect(isAbsolute(skill)).toBe(true);
     expect(readFileSync(skill, "utf8")).toContain("jaf-apply");
+    expect(prompt).toContain(
+      `JAF_HOME is ${JSON.stringify(temp.workspace.root)}`,
+    );
+    expect(prompt).toContain("`jaf browser start` your first Bash call");
+    expect(prompt).toContain("Use the file tools");
     expect(launch.mock.calls[0]?.[0]).toMatchObject({
       permission: workersSchema.parse({}).permission,
       env: {

@@ -41,6 +41,20 @@ describe("setup status", () => {
   });
 
   const status = () => setupStatus(temp.workspace);
+
+  it("puts the language CV approval in the CV step and the mapping in preferences", async () => {
+    const setup = readFileSync(
+      new URL("../skill/setup/SKILL.md", import.meta.url),
+      "utf8",
+    );
+    const steps = (await status()).steps.map(({ id }) => id);
+    const cv = setup.split("\n## cv\n")[1]?.split("\n## ")[0];
+    const preferences = setup.split("\n## preferences\n")[1]?.split("\n## ")[0];
+    expect(steps.indexOf("cv")).toBeLessThan(steps.indexOf("preferences"));
+    expect(cv).toMatch(/ask[^.]+language-specific CVs[^.]+approve/iu);
+    expect(cv).not.toContain("`cv_language_variants`");
+    expect(preferences).toMatch(/map[^.]+approved[^.]+cv_language_variants/iu);
+  });
   function edit(file: string, from: string, to: string) {
     writeFileSync(file, readFileSync(file, "utf8").replace(from, to));
   }
@@ -281,6 +295,39 @@ describe("setup status", () => {
       detail: expect.stringContaining("unknown: Unknown variant"),
     });
     expect((await checkStep("preferences")).status).toBe("todo");
+  });
+
+  it("validates and checks language CVs even when no role family uses them", async () => {
+    personalize();
+    const { preferences, root } = temp.workspace;
+    edit(
+      preferences,
+      "cv_language_variants: {}",
+      "cv_language_variants: { de: german }",
+    );
+    await buildCVs(temp.workspace, "engineering");
+    expect(await checkStep("preferences")).toMatchObject({
+      status: "todo",
+      detail: expect.stringContaining("cv_language_variants.de"),
+    });
+    expect(await checkStep("cv")).toMatchObject({
+      status: "todo",
+      detail: expect.stringContaining("german: Unknown variant"),
+    });
+    writeFileSync(
+      cvSource,
+      `${readFileSync(cvSource, "utf8")}  german: { file: german.pdf }\n`,
+    );
+    expect((await checkStep("preferences")).status).toBe("done");
+    expect(await checkStep("cv")).toMatchObject({
+      status: "todo",
+      detail: expect.stringContaining("PDF file is missing: german.pdf"),
+    });
+    writeFileSync(join(root, "german.pdf"), "%PDF-1.7\n");
+    expect(await checkStep("cv")).toMatchObject({
+      status: "done",
+      detail: expect.stringContaining("engineering, german"),
+    });
   });
 
   it("requires an unmatched-role default and offers a build for unbuilt or stale generated PDFs", async () => {

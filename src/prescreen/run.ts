@@ -136,7 +136,7 @@ export async function screenPostings(
     let screened: Awaited<ReturnType<typeof screenBatch>>;
     try {
       screened = await screenBatch(
-        batch.map(({ input }) => input.posting),
+        batch.map(({ input }) => input),
         facts,
         workers,
       );

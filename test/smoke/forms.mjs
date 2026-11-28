@@ -324,11 +324,15 @@ try {
   await writeFile(
     job,
     JSON.stringify({
-      board: { ats: "ashby", slug: "example", company: "Example Co", url },
-      job: { ats_job_id: "test-job", title: "Software Engineer", url },
+      company: "Example Co",
+      title: "Software Engineer",
+      url,
+      description: "Build a library catalog.",
     }),
   );
   await run(["jobs", "add", "--json", job]);
+  await run(["screen", "--no-agent"]);
+  await run(["rank"]);
   const { attempt_id, claim_token, suggested_cv_variant } = await run([
     "next",
     "--claim",

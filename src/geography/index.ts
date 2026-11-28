@@ -60,10 +60,14 @@ type ResolvedAliases = ReturnType<typeof configuredAliases>;
 
 function countryOrAlias(place: string, aliases: ResolvedAliases) {
   const country = countryCode(place);
-  return country
-    ? [country]
-    : (aliases.get(aliasKey(place)) ??
-        aliases.get(aliasKey(place.replace(/\s+region$/iu, ""))));
+  return country ? [country] : namedAlias(place, aliases);
+}
+
+function namedAlias(place: string, aliases: ResolvedAliases) {
+  return (
+    aliases.get(aliasKey(place)) ??
+    aliases.get(aliasKey(place.replace(/\s+region$/iu, "")))
+  );
 }
 
 const workModeLabel = /^(?:remote|hybrid|on[- ]?site)$/iu;
@@ -103,110 +107,202 @@ export function unrestrictedRemote(
   );
 }
 
-function countriesInScope(scope: string, aliases: ResolvedAliases): string[] {
-  // Check the complete label before splitting names with commas or parentheses.
-  const exact = countryOrAlias(scope, aliases);
-  if (exact) return [...exact];
+function scopeParts(scope: string) {
+  return scope.replace(/\s*\(([^()]*)\)\s*$/u, ", $1").split(/\s*,\s*/u);
+}
+
+const subdivisionCode = /^(US|CA)-[A-Z]{2}$/u;
+
+function qualifiedAlias(parts: string[], aliases: ResolvedAliases) {
+  const tail = parts.at(-1) ?? "";
+  if (
+    parts.length > 1 &&
+    (countryCode(tail) ||
+      usStates.has(tail) ||
+      canadianProvinces.has(tail) ||
+      subdivisionCode.test(tail))
+  )
+    return (
+      namedAlias(parts.slice(0, -1).join(", "), aliases) ??
+      namedAlias(parts[0] ?? "", aliases)
+    );
+}
+
+function exactCountries(scope: string, aliases: ResolvedAliases) {
+  const named = countryOrAlias(scope, aliases);
+  if (named) return named;
   const city = cityCountries.get(placeKey(scope));
-  if (city) return [city];
+  return city ? [city] : undefined;
+}
+
+function countriesInScope(scope: string, aliases: ResolvedAliases): string[] {
+  const exact = exactCountries(scope, aliases);
+  if (exact) return [...exact];
   if (workModeLabel.test(scope) || worldwide.test(scope)) return [];
 
-  const parts = scope.replace(/\s*\(([^()]*)\)\s*$/u, ", $1").split(/\s*,\s*/u);
+  const parts = scopeParts(scope);
+  const alias = qualifiedAlias(parts, aliases);
+  if (alias) return [...alias];
   const explicit = parts.map((part) => countryOrAlias(part, aliases));
-  // Local aliases fill in a missing country. An explicit country at the
-  // end of a qualified location still governs that place.
-  const hasLocalAlias = parts.slice(0, -1).some((part) => {
-    const key = aliasKey(part);
-    return aliases.has(key) && !builtInAliases.has(key) && !countryCode(part);
-  });
-  if (!hasLocalAlias && explicit.every((codes) => codes !== undefined))
-    return explicit.flat();
+  if (explicit.every((codes) => codes !== undefined)) return explicit.flat();
 
   const tail = parts.at(-1) ?? "";
-  const subdivision = /^(US|CA)-[A-Z]{2}$/u.exec(tail)?.[1];
+  const subdivision = subdivisionCode.exec(tail)?.[1];
   if (subdivision) return [subdivision];
   if (parts.length > 1) {
-    const firstCity = cityCountries.get(placeKey(parts[0] ?? ""));
     const code = countryCode(tail);
-    const province = canadianProvinces.has(tail);
-    const state = usStates.has(tail);
-    if (province || state) {
-      if (!code || (province && firstCity === "CA"))
-        return [province ? "CA" : "US"];
-      if (state && firstCity === "US") return ["US"];
-      // A Canadian province followed by CA is a country-qualified location.
-      if (
-        !firstCity &&
-        !(tail === "CA" && canadianProvinces.has(parts.at(-2) ?? ""))
-      )
-        return [];
-    }
-    const atEnd = explicit.at(-1);
-    if (atEnd) return [...atEnd];
+    const city = cityCountries.get(placeKey(parts[0] ?? ""));
+    if (tail === "CA" && canadianProvinces.has(parts.at(-2) ?? ""))
+      return ["CA"];
+    if (canadianProvinces.has(tail))
+      return [code && city === code ? code : "CA"];
+    if (usStates.has(tail)) return [code && city === code ? code : "US"];
+    if (code) return [code];
   }
 
   const prefix = leadingCountry(scope);
   return prefix ? [prefix.code] : [];
 }
 
-function countriesInLocation(
-  location: string,
-  aliases: ResolvedAliases,
-): string[] {
-  const exact = countryOrAlias(locationScope(location), aliases);
-  return [
-    ...new Set(
-      exact ??
-        location
-          .split(/\s*[;|/]\s*/u)
-          .flatMap((place) => countriesInScope(locationScope(place), aliases)),
-    ),
-  ];
+function locationSegments(location: string): string[] {
+  const segments = location
+    .split(";")
+    .map((segment) => segment.trim())
+    .filter(Boolean);
+  return segments.length ? segments : [""];
+}
+
+function alternatives(scope: string, aliases: ResolvedAliases): string[] {
+  if (exactCountries(scope, aliases)) return [scope];
+  return scope.split(/\s*[|/]\s*/u).flatMap((section) => {
+    // Accept a serial comma before the conjunction ("US, Canada, or Mexico").
+    const parts = section.split(/(,?\s+(?:or|and)\s+)/iu);
+    const places = [];
+    for (let start = 0; start < parts.length; ) {
+      // Keep conjunctions inside recognized names such as Trinidad and Tobago.
+      let end = parts.length;
+      let place = parts.slice(start, end).join("");
+      while (end > start + 1 && !exactCountries(place, aliases)) {
+        const [name, qualifier, extra] = scopeParts(place);
+        if (
+          name &&
+          qualifier &&
+          !extra &&
+          countryCode(qualifier) &&
+          exactCountries(name, aliases)
+        )
+          break;
+        end -= 2;
+        place = parts.slice(start, end).join("");
+      }
+      places.push(place);
+      start = end + 1;
+    }
+    return places;
+  });
+}
+
+function segmentPlaces(location: string, aliases: ResolvedAliases) {
+  return alternatives(locationScope(location), aliases).map((alternative) => {
+    const scope = locationScope(alternative);
+    return { scope, countries: countriesInScope(scope, aliases) };
+  });
 }
 
 export function locationCountries(
   location: string,
   aliases: Aliases = {},
 ): string[] {
-  return countriesInLocation(location, configuredAliases(aliases));
+  const resolved = configuredAliases(aliases);
+  return [
+    ...new Set(
+      locationSegments(location).flatMap((segment) =>
+        segmentPlaces(segment, resolved).flatMap(({ countries }) => countries),
+      ),
+    ),
+  ];
 }
 
-export function postingGeography(
-  job: Pick<Job, "location" | "work_mode">,
+function taggedMode(location: string): boolean {
+  return (
+    workModeLabel.test(location) ||
+    worldwide.test(location) ||
+    remoteLocation(location) ||
+    locationScope(location) !== location
+  );
+}
+
+function matchSegment(
+  location: string,
+  workMode: Job["work_mode"],
   preferences: GeographyPreferences,
+  aliases: ResolvedAliases,
 ) {
-  const location = job.location ?? "";
-  const aliases = configuredAliases(preferences.geography_aliases);
-  const unrestricted = unrestrictedRemote(location, job.work_mode);
-  const countries = unrestricted ? [] : countriesInLocation(location, aliases);
+  const unrestricted = unrestrictedRemote(location, workMode);
+  const locations = segmentPlaces(location, aliases);
+  const countries = locations.flatMap(({ countries }) => countries);
   const remote =
-    unrestricted || job.work_mode === "remote" || remoteLocation(location);
+    unrestricted || workMode === "remote" || remoteLocation(location);
   const places = remote
     ? (preferences.remote_geographies ?? preferences.geographies)
     : preferences.geographies;
-  const normalizedLocation = ` ${placeKey(location)} `;
-  const matches = places.some((place) => {
-    if (remote && normalizeIdentity(place) === "anywhere") return unrestricted;
-    if (unrestricted) return false;
-    const named = countryOrAlias(place, aliases);
-    if (named) return named.some((code) => countries.includes(code));
+  const matches = places.some((preference) =>
+    alternatives(preference.trim(), aliases).some((place) => {
+      if (remote && normalizeIdentity(place) === "anywhere")
+        return unrestricted;
+      if (unrestricted) return false;
+      const named =
+        countryOrAlias(place, aliases) ??
+        qualifiedAlias(scopeParts(place), aliases);
+      if (named) return named.some((code) => countries.includes(code));
 
-    const key = placeKey(place);
-    const city = cityCountries.get(key);
-    if (remote) return city !== undefined && countries.includes(city);
-    // Retain local place preferences, such as a specific city within a country.
-    return (
-      key !== "" &&
-      (city === undefined || countries.includes(city)) &&
-      normalizedLocation.includes(` ${key} `)
-    );
-  });
+      const key = placeKey(place);
+      const city = cityCountries.get(key);
+      if (remote) return city !== undefined && countries.includes(city);
+      // Retain local place preferences, such as a specific city within a country.
+      return (
+        key !== "" &&
+        locations.some(
+          ({ scope, countries }) =>
+            (city === undefined || countries.includes(city)) &&
+            ` ${placeKey(scope)} `.includes(` ${key} `),
+        )
+      );
+    }),
+  );
 
   return {
     countries,
     unrestricted,
     matches,
     required: remote || places.length > 0,
+  };
+}
+
+export function postingGeography(
+  job: Pick<Job, "location" | "work_mode">,
+  preferences: GeographyPreferences,
+) {
+  const aliases = configuredAliases(preferences.geography_aliases);
+  const locations = locationSegments(job.location ?? "");
+  const mixed = locations.length > 1 && locations.some(taggedMode);
+  const segments = locations.map((location) =>
+    matchSegment(location, mixed ? null : job.work_mode, preferences, aliases),
+  );
+  const matching = segments.filter(
+    ({ matches, required }) => matches || !required,
+  );
+  // When geography is only a ranking signal and no segment matches, the
+  // candidate still needs authorization for one of the posting's locations.
+  const authorization = matching.length ? matching : segments;
+  const unrestricted = authorization.some((segment) => segment.unrestricted);
+  return {
+    countries: unrestricted
+      ? []
+      : [...new Set(authorization.flatMap(({ countries }) => countries))],
+    unrestricted,
+    matches: segments.some((segment) => segment.matches),
+    required: segments.every((segment) => segment.required),
   };
 }
 

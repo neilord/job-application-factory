@@ -1,5 +1,7 @@
 import { assertRealProfile, loadConfig } from "../../config/index.js";
+import { listedLanguageCode } from "../../config/language.js";
 import { JafError } from "../../errors.js";
+import { confidentLanguage } from "../../prescreen/language.js";
 import { roleFamily } from "../../rank/index.js";
 import { type CommandDefinition, parseOptions, required } from "../command.js";
 
@@ -16,7 +18,13 @@ export const command: CommandDefinition = {
     const worker = required(values.worker ?? process.env.JAF_WORKER, "worker");
     const {
       profile,
-      preferences: { caps, role_families: families, workers },
+      preferences: {
+        caps,
+        role_families: families,
+        workers,
+        writing,
+        cv_language_variants,
+      },
     } = loadConfig(workspace);
     assertRealProfile(workspace, profile);
     const claim = await withStore((store) => {
@@ -36,9 +44,27 @@ export const command: CommandDefinition = {
         snapshot: null,
         attempt_id: null,
         claim_token: null,
+        language: null,
+        answer_language: null,
         suggested_cv_variant: null,
       };
-    const family = roleFamily(claim.job.title, families);
-    return { ...claim, suggested_cv_variant: family?.cv_variant ?? null };
+    const detected = claim.snapshot?.language ?? null;
+    const language =
+      (claim.snapshot?.language_confidence ?? 0) >= confidentLanguage
+        ? detected
+        : null;
+    return {
+      ...claim,
+      language,
+      ...(detected && !language && { language_guess: detected }),
+      answer_language:
+        (writing.answer_language === "posting" ? language : null) ??
+        profile.primary_language ??
+        listedLanguageCode(profile.languages[0]?.language),
+      suggested_cv_variant:
+        (language ? cv_language_variants[language] : undefined) ??
+        roleFamily(claim.job.title, families)?.cv_variant ??
+        null,
+    };
   },
 };

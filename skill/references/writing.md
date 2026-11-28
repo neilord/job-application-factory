@@ -1,5 +1,14 @@
 # Writing application answers
 
+Use the claim's `answer_language` for free-text answers. When translating a
+standing answer, preserve its meaning, qualifications, names, numbers, and
+links. Use only the facts in the original answer. Use the proficiency level
+confirmed in the profile when the form asks about language skills. If the
+candidate does not know the requested language, use the profile's primary
+language when the form or posting permits it. For a null `answer_language`
+or an unresolved language requirement, get the candidate's direction before
+answering. Follow the eligibility guide when a required proficiency is unmet.
+
 Answer the question directly in the candidate’s voice. For an opening, name
 a concrete responsibility or problem from the role and connect it to a fact
 from the candidate’s profile, approved CV, or scoped standing answers. For

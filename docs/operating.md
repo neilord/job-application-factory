@@ -60,7 +60,9 @@ the shipped template. If you stopped the workspace, setup reports
 5. **Set preferences.** Edit `preferences.yaml` with your target roles,
    locations, and limits. Map each role family's `cv_variant` to one of the
    names from the CV step. If you allow unmatched roles, make sure you have a
-   usable `default`. Run `jaf doctor` to check the files. See the
+   usable `default`. If you target non-English markets, choose a language for
+   free-text answers and decide which translated CVs to use for each posting
+   language. Run `jaf doctor` to check the files. See the
    [configuration reference](configuration.md).
 6. **Register relevant employers.** Run `jaf scout` to research employers
    matching your roles, geography, and preferences. The CLI registers each
@@ -73,11 +75,17 @@ the shipped template. If you stopped the workspace, setup reports
    is limited to Ashby, Greenhouse, Lever, Recruitee, and Workable.
 7. **Fetch, screen, and rank postings.** Run `jaf discover` to refresh the
    registered boards. `jaf discover --limit <n>` limits how many boards are
-   fetched. Run `jaf screen` to apply eligibility and preference gates, then
-   `jaf rank` to score the screened jobs.
+   fetched. Use `jaf jobs add` for matching postings from employer sites or
+   job boards jaf cannot discover. Include the description. Run `jaf screen`
+   to apply eligibility and preference gates, then `jaf rank` to score the
+   screened jobs. See the [manual posting commands](CONTRACTS.md#manual-postings-and-queue-review).
 8. **Inspect the queue.** Run `jaf queue` to preview jobs eligible for a
-   claim. If it turns up roles you would decline, adjust `preferences.yaml`
-   and run `jaf screen` and `jaf rank` again. `jaf screen --json` lists
+   claim and review them with the candidate. Dismiss individual jobs with
+   `jaf jobs dismiss <job_id> --reason <text>`. Review them with
+   `jaf queue --include-dismissed --json`. To reconsider one, use
+   `jaf jobs restore <job_id>` and run `jaf screen` and `jaf rank` again.
+   Update `preferences.yaml` with the candidate's consent when the review
+   reveals a broader preference. `jaf screen --json` lists
    parked jobs with the evidence for each. If the daily cap is reached, wait
    for it to reset. If the queue is empty, run `jaf discover`, `jaf screen`,
    and `jaf rank` for more jobs.

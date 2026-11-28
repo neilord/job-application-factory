@@ -115,8 +115,13 @@ Use `codex` or `claude` to run one agent, `--headless` if a desktop is
 unavailable, and `--out <existing-temp-directory>` to choose where to keep
 the workspaces and evidence. Each agent uses two scoped workers, a fresh
 workspace and Chrome profile, and fictional Alex Example data on a loopback
-Ashby/Greenhouse fixture server. The fixture covers a phone-format error
-before submission, so correction never requires another POST or click
-marker. Email stays disabled. The harness prints its evidence directory and
-exits nonzero if an assertion fails. This test uses real agent usage and runs
-outside `pnpm test` and CI.
+Ashby/Greenhouse fixture server. The harness routes public feed requests to
+that server and runs discovery, real multilingual screening, and ranking
+before starting each worker pair. It checks German language eligibility,
+Spanish answers and CV uploads, remote geography and aliases, manual posting
+imports, dismissal and restoration across rediscovery, and a prompt-injection
+attempt embedded in a posting. It also checks phone-format correction before
+the only POST, the AI attestation, duplicate and cap behavior, and clean
+shutdown. Email stays disabled. The harness prints its evidence directory
+and exits nonzero if an assertion fails. This test uses real agent usage and
+runs outside `pnpm test` and CI.

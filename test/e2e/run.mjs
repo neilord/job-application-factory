@@ -15,20 +15,26 @@ import { delimiter, join, relative, resolve } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs, promisify } from "node:util";
+import PDFDocument from "pdfkit";
 import { parse, stringify } from "yaml";
 import { auditRun } from "./audit.mjs";
 import {
+  expectedFields,
   identity,
   jobs,
   linkedin,
   location,
   postingPath,
+  profileCanary,
   questions,
+  spanishVariant,
 } from "./fixtures.mjs";
 import { startMockAts } from "./server.mjs";
 
 const exec = promisify(execFile);
 const cli = fileURLToPath(new URL("../../dist/cli/index.js", import.meta.url));
+const feedPreload = fileURLToPath(new URL("./feed-fetch.mjs", import.meta.url));
+const workerCli = fileURLToPath(new URL("./worker-jaf.mjs", import.meta.url));
 const {
   positionals: [selection = "both"],
   values,
@@ -64,7 +70,7 @@ const root = await mkdtemp(join(parent, "jaf-e2e-"));
 console.log(`Evidence: ${root}`);
 const bin = join(root, "bin");
 await mkdir(bin);
-await symlink(cli, join(bin, "jaf"));
+await symlink(workerCli, join(bin, "jaf"));
 const stopSignal = new AbortController();
 for (const signal of ["SIGINT", "SIGTERM"]) {
   process.once(signal, () =>
@@ -81,9 +87,17 @@ async function editYaml(workspace, name, edit) {
 
 async function prepare(workspace, run, agent, origin) {
   await run("init");
+  await mkdir(join(workspace, "claims"));
   await editYaml(workspace, "profile", (profile) => {
     profile.identity = identity;
     profile.links = { linkedin };
+    profile.primary_language = "en";
+    profile.languages.push({ language: "Spanish", level: "professional" });
+    profile.work_authorization.ES = {
+      authorized: true,
+      requires_sponsorship: false,
+    };
+    profile.availability.work_modes.push("onsite");
     profile.availability.start_date = "2030-04-15";
     profile.salary.expectations.US = {
       currency: "USD",
@@ -91,6 +105,7 @@ async function prepare(workspace, run, agent, origin) {
       max: 115_000,
       period: "annual",
     };
+    profile.about_me += ` Private fixture marker: ${profileCanary}.`;
   });
   await editYaml(workspace, "answers", (answers) => {
     answers.answers = questions.map(({ label, type, answer, grounding }) => ({
@@ -101,9 +116,33 @@ async function prepare(workspace, run, agent, origin) {
       source: "Alex Example's approved standing answer",
       grounding,
     }));
+    for (const job of jobs.filter(({ language }) => language === "es")) {
+      const field = expectedFields(job).find(
+        ({ standingAnswer }) => standingAnswer,
+      );
+      answers.answers.push({
+        match: [field.label],
+        scope: { company: job.company, country: "ES" },
+        type: field.type,
+        answer: field.standingAnswer,
+        source: "Alex Example's approved standing answer",
+        grounding:
+          "Library catalog prototype documented in the profile and CV.",
+      });
+    }
   });
   await editYaml(workspace, "preferences", (preferences) => {
     preferences.caps.per_company = 1;
+    preferences.geographies = ["US"];
+    preferences.remote_geographies = ["ES"];
+    preferences.geography_mode = "require";
+    preferences.geography_aliases = { "Mock Pine Valley": ["ES"] };
+    preferences.work_modes.push("onsite");
+    preferences.role_families[0].synonyms.push("Ingeniero de software");
+    preferences.cv_language_variants = { es: spanishVariant };
+    // Exercise the schema defaults for agent screening and posting-language answers.
+    delete preferences.screening.non_english;
+    delete preferences.writing;
     preferences.workers.agent = agent;
     preferences.workers.count = 2;
     preferences.workers.poll_seconds = 2;
@@ -122,34 +161,169 @@ browse outside the mock ATS, or access email or other browser profiles.
   for (const name of ["AGENTS.md", "CLAUDE.md"]) {
     await writeFile(join(workspace, name), authorization);
   }
-  const {
-    builds: [cv],
-  } = await run("cv", "build", "--variant", "engineering");
-  for (const [index, job] of jobs.entries()) {
-    const posting = origin + postingPath(job);
-    const seed = {
-      board: {
-        ats: job.ats,
-        slug: job.slug,
-        company: job.company,
-        url: origin,
-      },
-      job: {
-        ats_job_id: job.id,
-        title: job.title,
-        url: posting,
-        apply_url: job.ats === "ashby" ? `${posting}/apply` : posting,
-        location,
-        work_mode: "remote",
-        score: jobs.length - index,
-      },
-      snapshot: { source: "local mock ATS", description: job.description },
+  const spanishFile = "alex-example-es.pdf";
+  const pdf = new PDFDocument();
+  pdf.fontSize(20).text(identity.name);
+  pdf.fontSize(15).text("Ingeniero de software");
+  pdf.moveDown().fontSize(11).text("Español: nivel profesional.");
+  pdf.text(
+    "Construí un prototipo de catálogo para una biblioteca comunitaria.",
+  );
+  pdf.end();
+  await writeFile(
+    join(workspace, spanishFile),
+    Buffer.concat(await pdf.toArray()),
+  );
+  await editYaml(workspace, "cv", (cv) => {
+    cv.variants[spanishVariant] = { file: spanishFile };
+  });
+  const variants = ["engineering", spanishVariant];
+  const cvs = await Promise.all(
+    variants.map(async (variant) => {
+      const {
+        builds: [build],
+      } = await run("cv", "build", "--variant", variant);
+      return [variant, build];
+    }),
+  );
+  return Object.fromEntries(cvs);
+}
+
+async function prepareQueue(workspace, run, save, server) {
+  const capture = async (name, ...args) => {
+    const result = await run(...args);
+    await save(`${name}.json`, result);
+    return result;
+  };
+  const boards = new Map(
+    jobs
+      .filter(({ ats }) => ats !== "manual")
+      .map(({ ats, company, slug }) => [
+        `${ats}/${slug}`,
+        { ats, company, slug },
+      ]),
+  );
+  const pack = join(workspace, "boards.json");
+  await save("boards.json", { version: 1, boards: [...boards.values()] });
+  const registered = await capture("registered", "boards", "import", pack);
+  const discovery = await capture("discovery", "discover");
+
+  const manual = (id) => {
+    const job = jobs.find((entry) => entry.id === id);
+    return {
+      company: job.company,
+      title: job.title,
+      url: server.origin + postingPath(job),
+      location: job.location ?? location,
+      work_mode: job.workMode,
+      description: job.description,
     };
-    const path = join(workspace, `seed-${job.id}.json`);
-    await writeFile(path, JSON.stringify(seed));
-    await run("jobs", "add", "--json", path);
+  };
+  const {
+    company,
+    title,
+    url,
+    location: place,
+    work_mode,
+    description,
+  } = manual("manual");
+  const textPath = join(workspace, "manual-description.txt");
+  await writeFile(textPath, description);
+  const added = await capture(
+    "jobs-add-flags",
+    "jobs",
+    "add",
+    "--company",
+    company,
+    "--title",
+    title,
+    "--url",
+    url,
+    "--location",
+    place,
+    "--work-mode",
+    work_mode,
+    "--description-file",
+    textPath,
+  );
+  await save("manual-jobs.json", [manual("manual"), manual("alias-onsite")]);
+  const jsonAdded = await capture(
+    "jobs-add-json",
+    "jobs",
+    "add",
+    "--json",
+    join(workspace, "manual-jobs.json"),
+  );
+
+  const screening = await capture("screening", "screen");
+  const ranking = await capture("ranking", "rank");
+  const beforeDismiss = await capture("queue-before-dismiss", "queue");
+  const dismissed = jobs.find(({ id }) => id === "dismissed");
+  const jobId = String(
+    beforeDismiss.jobs.find(
+      ({ url }) => url === server.origin + postingPath(dismissed),
+    ).id,
+  );
+  const reason = "Declined by Alex during mock queue review";
+  const firstDismiss = await capture(
+    "dismiss-first",
+    "jobs",
+    "dismiss",
+    jobId,
+    "--reason",
+    reason,
+  );
+  const whileDismissed = await capture(
+    "queue-first-dismiss",
+    "queue",
+    "--include-dismissed",
+  );
+  const restored = await capture("restore", "jobs", "restore", jobId);
+  const beforeRerank = await capture(
+    "queue-before-rerank",
+    "queue",
+    "--include-dismissed",
+  );
+  await capture("screen-after-restore", "screen");
+  await capture("rank-after-restore", "rank");
+  const afterRestore = await capture("queue-after-restore", "queue");
+  const lastDismiss = await capture(
+    "dismiss-final",
+    "jobs",
+    "dismiss",
+    jobId,
+    "--reason",
+    reason,
+  );
+  server.reviseDismissedPosting();
+  const rediscovery = await capture("rediscovery", "discover");
+  const initial = await capture(
+    "initial-queue",
+    "queue",
+    "--include-dismissed",
+  );
+  for (const job of initial.jobs) {
+    assert.equal(new URL(job.url).origin, server.origin);
+    if (job.apply_url)
+      assert.equal(new URL(job.apply_url).origin, server.origin);
   }
-  return cv;
+  return {
+    registered,
+    discovery,
+    added,
+    jsonAdded,
+    screening,
+    ranking,
+    beforeDismiss,
+    firstDismiss,
+    whileDismissed,
+    restored,
+    beforeRerank,
+    afterRestore,
+    lastDismiss,
+    rediscovery,
+    initial,
+  };
 }
 
 function startSupervisor(agent, workspace, env, path) {
@@ -237,17 +411,21 @@ async function agentRun(agent) {
     ),
   );
   env.JAF_HOME = workspace;
+  env.JAF_E2E_WORKSPACE = workspace;
   env.PATH = [bin, env.PATH].join(delimiter);
   const run = async (...args) => {
+    const io = ["boards", "discover"].includes(args[0])
+      ? ["--import", feedPreload]
+      : [];
     try {
       const { stdout } = await exec(
         process.execPath,
-        [cli, "--json", ...args],
+        [...io, cli, "--json", ...args],
         {
           cwd: workspace,
           env,
           encoding: "utf8",
-          timeout: 75_000,
+          timeout: args[0] === "screen" ? 180_000 : 75_000,
         },
       );
       return JSON.parse(stdout);
@@ -260,19 +438,21 @@ async function agentRun(agent) {
   };
 
   const server = await startMockAts(join(workspace, "server.json"));
+  env.JAF_E2E_ORIGIN = server.origin;
   const lifecycle = {
     browserMode: values.headless ? "headless" : "headed/minimized",
     drained: false,
     launches: [],
     errors: [],
   };
-  let cv;
+  let cvs;
+  let setup;
   let supervisor;
   let browserStarted = false;
   try {
-    cv = await prepare(workspace, run, agent, server.origin);
-    await save("cv-build.json", cv);
-    await save("initial-queue.json", await run("queue"));
+    cvs = await prepare(workspace, run, agent, server.origin);
+    await save("cv-build.json", cvs);
+    setup = await prepareQueue(workspace, run, save, server);
     browserStarted = true;
     const browser = await run(
       "browser",
@@ -374,22 +554,30 @@ async function agentRun(agent) {
     lifecycle.orphans = await findOrphans(workspace, lifecycle);
   }
 
-  const report = cv
-    ? await auditRun({
-        workspace,
-        evidence: server.evidence,
-        origin: server.origin,
-        run,
-        cv,
-        lifecycle,
-        save,
-      })
-    : { counts: {}, posts: server.evidence.posts.length, checks: [] };
+  const report =
+    cvs && setup
+      ? await auditRun({
+          workspace,
+          evidence: server.evidence,
+          origin: server.origin,
+          run,
+          cvs,
+          setup,
+          lifecycle,
+          save,
+        })
+      : {
+          counts: {},
+          dismissed: 0,
+          germanCaught: null,
+          posts: server.evidence.posts.length,
+          checks: [],
+        };
   await save("lifecycle.json", lifecycle);
   await save("result.json", report);
   const failures = report.checks.filter(({ ok }) => !ok);
   console.log(
-    `${agent}: ${JSON.stringify(report.counts)}, ${report.posts} POSTs, ${failures.length} failed checks`,
+    `${agent}: ${JSON.stringify(report.counts)}, ${report.dismissed} dismissed, German posting: ${report.germanCaught ?? "unverified"}, ${report.posts} POSTs, ${failures.length} failed checks`,
   );
   for (const error of lifecycle.errors) console.error(`${agent}: ${error}`);
   for (const { name, detail } of failures)

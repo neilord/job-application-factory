@@ -146,6 +146,171 @@ describe("Store", () => {
     expect(store.stats()).toEqual([]);
   });
 
+  it("adds a new manual job when the only fingerprint match is closed", () => {
+    const input = seed("closed-feed");
+    const closed = store.addJob({
+      ...input,
+      job: { ...input.job, closed_at: "2026-01-01T00:00:00Z" },
+    }).job;
+    const posting = {
+      company: input.board.company,
+      title: input.job.title,
+      url: "https://example.test/new-posting",
+      description: "Maintain the fictional catalog.",
+    };
+    const {
+      jobs: [added],
+    } = store.addManualJobs([posting]);
+    if (!added) throw new Error("Expected a manual job.");
+    expect(added).toEqual({ job_id: expect.any(Number), duplicate: false });
+    expect(added.job_id).not.toBe(closed.id);
+    expect(store.getJob(closed.id)?.closed_at).toBe(closed.closed_at);
+    expect(store.getJob(added.job_id)).toMatchObject({
+      status: "new",
+      closed_at: null,
+    });
+    expect(store.getLatestSnapshot(added.job_id)).toMatchObject({
+      description: posting.description,
+      source: "manual",
+    });
+    expect(
+      store.addManualJobs([{ ...posting, url: "https://example.test/mirror" }]),
+    ).toEqual({
+      jobs: [{ job_id: added.job_id, duplicate: true }],
+    });
+  });
+
+  it("reopens the same manual URL with fresh text when it is closed", () => {
+    const posting = {
+      company: "Example Company",
+      title: "Software Engineer",
+      url: "https://example.test/catalog",
+      description: "Maintain the fictional catalog.",
+    };
+    const original = store.addManualJobs([posting]).jobs[0];
+    if (!original) throw new Error("Expected a manual job.");
+    inspect((db) =>
+      db
+        .prepare(
+          "UPDATE jobs SET closed_at = ?, status = 'parked' WHERE id = ?",
+        )
+        .run("2026-01-01T00:00:00Z", original.job_id),
+    );
+    const revision = {
+      ...posting,
+      title: "Catalog Engineer",
+      description: "Maintain the fictional archive.",
+    };
+    expect(store.addManualJobs([revision])).toEqual({
+      jobs: [{ job_id: original.job_id, duplicate: false }],
+    });
+    expect(store.getJob(original.job_id)).toMatchObject({
+      title: revision.title,
+      status: "new",
+      closed_at: null,
+    });
+    expect(store.getLatestSnapshot(original.job_id)?.description).toBe(
+      revision.description,
+    );
+    expect(store.addManualJobs([revision]).jobs).toEqual([
+      { job_id: original.job_id, duplicate: true },
+    ]);
+  });
+
+  it.each([false, true])(
+    "dismisses and restores a fingerprint through either sibling (reverse: %s)",
+    (reverse) => {
+      const first = store.addJob(seed("first")).job;
+      const second = store.addJob(seed("second", { ats: "lever" })).job;
+      const [dismiss, restore] = reverse ? [second, first] : [first, second];
+      store.dismissJob(dismiss.id, "Fictional dismissal");
+      expect(store.previewQueue(caps, 10, true)).toMatchObject({
+        jobs: [],
+        dismissed: [{ id: dismiss.id, reason: "Fictional dismissal" }],
+      });
+      expect(() => store.dismissJob(restore.id, null)).toThrow(
+        /already dismissed/u,
+      );
+      expect(store.restoreJob(restore.id)).toEqual({
+        job_id: restore.id,
+        status: "new",
+      });
+      expect(store.previewQueue(caps, 10, true)).toMatchObject({
+        jobs: [],
+        dismissed: [],
+      });
+      expect([first, second].map(({ id }) => store.getJob(id)?.status)).toEqual(
+        ["new", "new"],
+      );
+    },
+  );
+
+  it.each([false, true])(
+    "clears legacy duplicate dismissals when restoring either sibling (newer: %s)",
+    (newer) => {
+      const first = store.addJob(seed("first")).job;
+      const second = store.addJob(seed("second", { ats: "lever" })).job;
+      inspect((db) => {
+        const event = db.prepare(
+          "INSERT INTO events (at, actor, kind, ref, payload) VALUES (?, 'fixture', 'job.dismissed', ?, '{}')",
+        );
+        event.run("2026-01-01T00:00:00Z", String(first.id));
+        event.run("2026-01-01T00:00:01Z", String(second.id));
+      });
+      store.restoreJob(newer ? second.id : first.id);
+      expect(store.previewQueue(caps, 10, true).dismissed).toEqual([]);
+      expect(
+        store.screenJobs(() => ({
+          findings: [
+            { gate: "fixture", result: "pass", evidence: "Fictional" },
+          ],
+        })),
+      ).toHaveLength(2);
+      expect(
+        store.rankJobs(() => ({ score: 1, score_breakdown: {} })).ranked,
+      ).toBe(2);
+    },
+  );
+
+  it("keeps a dismissal with its fingerprint when the original posting changes title", () => {
+    const original = seed("first");
+    const first = store.addJob({
+      ...original,
+      job: { ...original.job, status: "new" },
+    }).job;
+    const second = store.addJob(seed("second", { ats: "lever" })).job;
+    const screen = () =>
+      store.screenJobs(() => ({
+        findings: [{ gate: "fixture", result: "pass", evidence: "Fictional" }],
+      }));
+    screen();
+    store.dismissJob(first.id, "Fictional dismissal");
+    const board = store.getBoard("ashby", "example-company");
+    if (!board) throw new Error("Expected a fixture board.");
+    store.refreshBoard(
+      board,
+      [
+        {
+          ats_job_id: first.ats_job_id,
+          url: first.url,
+          title: "Catalog Engineer",
+          description: "Maintain the fictional archive.",
+          apply_url: null,
+          location: null,
+          work_mode: null,
+          posted_at: null,
+        },
+      ],
+      "fixture",
+    );
+    expect(store.previewQueue(caps, 10, true).dismissed).toMatchObject([
+      { id: second.id, reason: "Fictional dismissal" },
+    ]);
+    expect(screen().map(({ job_id }) => job_id)).toEqual([first.id]);
+    store.restoreJob(second.id);
+    expect(store.previewQueue(caps, 10, true).dismissed).toEqual([]);
+  });
+
   it("opens a WAL database with the complete migration", () => {
     expect(Store.check(temp.workspace)).toEqual({
       schema_version: migrations.length,

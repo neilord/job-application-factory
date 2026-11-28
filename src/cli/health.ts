@@ -128,32 +128,48 @@ export function readConfiguredAgent(workspace: WorkspacePaths) {
     ?.workers?.agent;
 }
 
-export function validateRoleVariants(
+export function cvVariantReferences({
+  role_families,
+  cv_language_variants,
+  allow_unmatched_roles,
+}: PreferencesConfig) {
+  return [
+    ...role_families.map(({ cv_variant }, index) => ({
+      path: `role_families.${index}.cv_variant`,
+      variant: cv_variant,
+    })),
+    ...Object.entries(cv_language_variants).map(([language, variant]) => ({
+      path: `cv_language_variants.${language}`,
+      variant,
+    })),
+    ...(allow_unmatched_roles
+      ? [{ path: "allow_unmatched_roles", variant: "default" }]
+      : []),
+  ];
+}
+
+export function validateCVVariants(
   workspace: WorkspacePaths,
-  { role_families, allow_unmatched_roles }: PreferencesConfig,
+  preferences: PreferencesConfig,
   cv: CanonicalCV,
 ): void {
   const available = cvVariantNames(cv);
   const issues: ConfigIssue[] = [];
-  for (const [index, { cv_variant }] of role_families.entries()) {
-    if (available.includes(cv_variant)) continue;
+  for (const { path, variant } of cvVariantReferences(preferences)) {
+    if (available.includes(variant)) continue;
     issues.push({
       file: workspace.preferences,
-      path: `role_families.${index}.cv_variant`,
-      message: `Unknown CV variant "${cv_variant}". Available variants: ${available.join(", ")}.`,
-    });
-  }
-  if (allow_unmatched_roles && !available.includes("default")) {
-    issues.push({
-      file: workspace.preferences,
-      path: "allow_unmatched_roles",
-      message: 'Unmatched roles require a "default" CV variant.',
+      path,
+      message:
+        path === "allow_unmatched_roles"
+          ? 'Unmatched roles require a "default" CV variant.'
+          : `Unknown CV variant "${variant}". Available variants: ${available.join(", ")}.`,
     });
   }
   if (issues.length) {
     throw new JafError(
       "INVALID_CONFIG",
-      "Role families reference unknown CV variants.",
+      "Preferences reference unknown CV variants.",
       issues,
     );
   }
@@ -200,7 +216,7 @@ export async function checkWorkspace(
 
   const config = await runCheck(() => {
     const { profile, preferences } = loadConfig(workspace);
-    validateRoleVariants(
+    validateCVVariants(
       workspace,
       preferences,
       loadCVSource(workspace, profile).cv,

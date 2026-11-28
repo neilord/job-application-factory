@@ -13,17 +13,24 @@ below use `jaf`. From a checkout, substitute `node dist/cli/index.js` after
 building.
 
 1. Start the dedicated Chrome with `jaf browser start`. Run
-   `jaf browser close-tabs --worker "$JAF_WORKER"` before claiming. Run
-   `jaf next --claim --worker "$JAF_WORKER" --json`. Stop if the queue is
-   empty or the workspace is stopped. Save the `attempt_id`, `claim_token`,
-   job, description snapshot, and suggested CV variant. Pass
+   `jaf browser close-tabs --worker "$JAF_WORKER"` before claiming. In a
+   separate shell call, run `jaf next --claim --worker "$JAF_WORKER" --json`
+   so its JSON response can be read on its own. Stop if the queue is empty
+   or the workspace is stopped. Keep the `attempt_id`, `claim_token`, job,
+   description snapshot, `language`, `answer_language`, and suggested CV
+   variant until the attempt is recorded. If the claim includes
+   `language_guess`, check the language on the live posting and follow the
+   claim's `answer_language` and suggested CV. If you lose the claim response,
+   end the session so the supervisor can recover the attempt. Pass
    `--claim-token <token>` or set `JAF_CLAIM_TOKEN` for this claim whenever
    calling `mark-click`, `record`, `skip`, or `form submit`. Avoid sharing or
    recording the token.
 2. Read the candidate's profile, standing answers, and preferences in the
    workspace. Review [eligibility](references/eligibility.md) and
    [safety](references/safety.md). Compare the live posting against the claimed
-   job and pinned description before entering information. Use
+   job and pinned description before entering information. Review the full
+   live requirements, including anything a partial agent review may have
+   missed, and verify any screening evidence against this posting. Use
    `jaf skip <attempt> --claim-token <token> --reason <code> --note <evidence>`
    when the posting supports a skip reason.
 3. Open the claim's `apply_url`, or its `url` when no application link was
@@ -40,9 +47,15 @@ building.
    visible native submit controls. Follow the [form guide](references/forms.md)
    to fill supported controls and attach a candidate-approved CV. Read the
    entire visible application again, including conditional fields, consent,
-   and disclosures. Use the [writing guide](references/writing.md) for open
-   questions. Save the actual questions and final accepted answers in a file
-   in the workspace, outside the repository.
+   and disclosures. Write free-text answers in `answer_language`. Translate
+   standing answers faithfully, preserving names, numbers, links, and every
+   factual claim. Claim proficiency only when supported by the profile.
+   If the candidate does not know that language and the form or posting
+   permits their primary language, use it. Follow the
+   [writing guide](references/writing.md) for open questions. Save the final
+   accepted values for all populated application fields in a file in the
+   workspace, outside the repository. Include contact and profile fields
+   such as name, email, phone, and links, including values the site prefilled.
 5. Confirm that the candidate authorized submission of this application.
    Use the appropriate selector from `submit_controls` with
    `jaf form submit <attempt> --claim-token <token> --tab <id> --url <current-url> --selector <submit-css>`.
@@ -90,11 +103,13 @@ jaf record <attempt> --claim-token <token> --status SUBMITTED --answers <answers
 ```
 
 The answers file contains an array of objects with `question`, `answer`, and
-`field_type`. Record the question as displayed and the value the form accepted.
-Use an empty array for an attempt with no answers. Keep transient edit and
-answer files in the workspace and remove them after recording.
+`field_type`. Use the displayed field label or question and the value the form
+accepted. Omit security codes and verification links. Record the CV with the
+CV options on `jaf record`. Use an empty array only when no application fields
+were populated. Keep transient edit and answer files in the workspace and
+remove them after recording.
 
-If the candidate uses CV generation, build the suggested variant if it exists.
+Use the suggested CV variant when it exists and the candidate has approved it.
 For a null or unknown suggestion, match the role title against the role families
 in `preferences.yaml`. Prefer an exact normalized title or synonym, then a
 whole-phrase match. Use configuration order to break ties. If no configured

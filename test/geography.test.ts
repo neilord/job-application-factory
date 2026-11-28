@@ -61,7 +61,7 @@ function geographyScore(
   return rankJob(
     { ...baseJob, location, work_mode },
     description,
-    { ...defaults, ranking_weights: { geography: 2 }, ...preferences },
+    { ...defaults, ...preferences, ranking_weights: { geography: 2 } },
     now,
   ).score;
 }
@@ -151,7 +151,7 @@ describe("geography aliases and cities", () => {
     ).toEqual(["MX"]);
     expect(locationCountries("Lisbon", geography_aliases)).toEqual(["ES"]);
     expect(locationCountries("Lisbon, Portugal", geography_aliases)).toEqual([
-      "PT",
+      "ES",
     ]);
     expect(
       geographyScore("Brazil", {
@@ -177,6 +177,84 @@ describe("geography aliases and cities", () => {
         geographies: ["Bay Area"],
       }),
     ).toBe(2);
+  });
+
+  it("keeps aliases with state and country qualifiers in postings and preferences", () => {
+    const geography_aliases = { "Bay Area": ["US"] };
+    expect(locationCountries("Bay Area, CA", geography_aliases)).toEqual([
+      "US",
+    ]);
+    expect(locationCountries("Iberia, Portugal")).toEqual(["ES", "PT"]);
+    expect(
+      geographyScore("Remote - Bay Area, CA", {
+        geography_aliases,
+        remote_geographies: ["US"],
+      }),
+    ).toBe(2);
+    expect(
+      geographyScore("United States", {
+        geography_aliases,
+        geographies: ["Bay Area, CA"],
+      }),
+    ).toBe(2);
+  });
+
+  it.each([
+    // Country results captured from main before phase 2 (5733cbe).
+    "Springfield, IL",
+    "Boise, ID",
+    "San Jose, CA",
+    "Mobile, AL",
+    "Wilmington, DE",
+    "Dublin, CA",
+    "Athens, GA",
+    "Rome, GA",
+    "Paris, TN",
+    "Moscow, ID",
+    "Berlin, MD",
+    "Boston, MA",
+    "New York, NY",
+    "Washington, DC",
+    "Seattle, WA",
+  ])("matches pre-phase-2 main's US country for %s", (location) => {
+    expect(locationCountries(location)).toEqual(["US"]);
+  });
+
+  it.each([
+    ["Paris, France", ["FR"]],
+    ["Dublin, Ireland", ["IE"]],
+    ["Toronto, ON", ["CA"]],
+    ["Ottawa, ON, CA", ["CA"]],
+    ["Amsterdam, NL", ["NL"]],
+    ["Tel Aviv, IL", ["IL"]],
+    ["Jakarta, ID", ["ID"]],
+    ["Germany or Austria", ["DE", "AT"]],
+    ["Spain and Portugal", ["ES", "PT"]],
+    ["Berlin or Vienna", ["DE", "AT"]],
+    ["Berlin, Germany or Vienna, Austria", ["DE", "AT"]],
+    ["Bosnia and Herzegovina and Trinidad and Tobago", ["BA", "TT"]],
+    ["Remote - Trinidad and Tobago or Germany", ["TT", "DE"]],
+  ] as const)(
+    "resolves country qualifiers and all named alternatives in %s",
+    (name, codes) => {
+      expect(locationCountries(name)).toEqual(codes);
+    },
+  );
+
+  it("matches UN M49 Europe and lets the user override its membership", () => {
+    const countries = locationCountries("Remote - Europe");
+    expect(countries).toHaveLength(51);
+    expect(countries).toEqual(
+      expect.arrayContaining(["GB", "CH", "NO", "UA", "AX", "RU"]),
+    );
+    expect(countries).not.toContain("CY");
+    expect(countries).not.toContain("US");
+    expect(
+      geographyScore("Remote - Europe", { remote_geographies: ["NO"] }),
+    ).toBe(2);
+    expect(locationCountries("Remote - Europe", { Europe: ["GB"] })).toEqual([
+      "GB",
+    ]);
   });
 
   it.each([
@@ -238,7 +316,7 @@ describe.each(["rank", "require"] as const)(
       ["Remote Spain", "hybrid", ["ES"], true],
       ["Madrid (Remote)", null, ["ES"], true],
       ["Remote - Iberia", "remote", ["PT"], true],
-      ["Remote; Madrid, Spain", "remote", ["anywhere"], false],
+      ["Remote; Madrid, Spain", "remote", ["anywhere"], true],
       ["Remote - EMEA", "remote", ["ES"], true],
       ["TBD", "remote", ["anywhere", "ES"], false],
       ["Remote", null, ["anywhere"], true],
@@ -288,6 +366,98 @@ describe("authorization and remote scope", () => {
       ES: { authorized: false, requires_sponsorship: true },
     },
   };
+
+  it.each(["rank", "require"] as const)(
+    "matches and authorizes mixed segments in %s mode",
+    (geography_mode) => {
+      const job = {
+        ...baseJob,
+        location: "Berlin, Germany; Remote",
+        work_mode: "remote" as const,
+      };
+      const mode = {
+        ...preferences,
+        geography_mode,
+        geographies: ["Berlin"],
+        remote_geographies: [],
+      };
+      const germany = { ...profile, work_authorization: { DE: authorized } };
+      expect(
+        screenJob(job, description, { profile: germany, preferences: mode }),
+      ).toMatchObject([{ gate: "eligibility", result: "pass" }]);
+      expect(geographyScore(job.location, mode, job.work_mode)).toBe(2);
+      expect(
+        screenJob(job, description, { profile, preferences: mode }),
+      ).toMatchObject([{ gate: "authorization", result: "fail" }]);
+      const anywhere = {
+        ...mode,
+        geographies: ["PT"],
+        remote_geographies: ["anywhere"],
+      };
+      expect(
+        screenJob(job, description, { profile, preferences: anywhere }),
+      ).toMatchObject([{ gate: "eligibility", result: "pass" }]);
+      expect(geographyScore(job.location, anywhere, job.work_mode)).toBe(2);
+      const noMatch = {
+        ...mode,
+        geographies: ["PT"],
+        remote_geographies: ["DE"],
+      };
+      expect(geographyScore(job.location, noMatch, job.work_mode)).toBe(0);
+      if (geography_mode === "require") {
+        expect(
+          screenJob(job, description, {
+            profile: germany,
+            preferences: noMatch,
+          }),
+        ).toMatchObject([{ gate: "geography", result: "fail" }]);
+      }
+    },
+  );
+
+  it("checks authorization against the matching segment of a mixed scoped posting", () => {
+    const job = {
+      ...baseJob,
+      location: "Berlin, Germany; Remote - Spain",
+      work_mode: "hybrid" as const,
+    };
+    const selected = {
+      ...preferences,
+      geographies: ["PT"],
+      remote_geographies: ["ES"],
+    };
+    expect(
+      screenJob(job, description, {
+        profile: { ...profile, work_authorization: { DE: authorized } },
+        preferences: selected,
+      }),
+    ).toMatchObject([{ gate: "authorization", result: "fail" }]);
+    expect(
+      screenJob(job, description, { profile, preferences: selected }),
+    ).toMatchObject([{ gate: "eligibility", result: "pass" }]);
+    expect(geographyScore(job.location, selected, job.work_mode)).toBe(2);
+  });
+
+  it.each(["Germany or Austria", "Berlin or Vienna"])(
+    "matches and authorizes the second remote alternative in %s",
+    (location) => {
+      const job = { ...baseJob, location: `Remote - ${location}` };
+      const selected = { ...preferences, remote_geographies: ["AT"] };
+      const austria = { ...profile, work_authorization: { AT: authorized } };
+      expect(
+        screenJob(job, description, {
+          profile: austria,
+          preferences: selected,
+        }),
+      ).toMatchObject([{ gate: "eligibility", result: "pass" }]);
+      expect(geographyScore(job.location, selected)).toBe(2);
+      expect(
+        geographyScore("Remote - Portugal", {
+          remote_geographies: ["Spain and Portugal"],
+        }),
+      ).toBe(2);
+    },
+  );
 
   it("checks country authorization independently of remote preferences", () => {
     const job = {

@@ -79,6 +79,57 @@ export const addJobSchema = z.strictObject({
     .optional(),
 });
 
+const postingUrl = z
+  .url({ protocol: /^https?$/, normalize: true })
+  .refine((value) => {
+    const url = URL.parse(value);
+    return url !== null && !url.username && !url.password;
+  }, "Expected an HTTP(S) URL without credentials");
+const postingDate = z.union([
+  z.iso.date().transform((value) => `${value}T00:00:00.000Z`),
+  timestamp,
+]);
+
+export const manualJobSchema = z.strictObject({
+  company: text,
+  title: text,
+  url: postingUrl,
+  apply_url: postingUrl.nullish(),
+  location: text.nullish(),
+  work_mode: z.enum(["remote", "hybrid", "onsite"]).nullish(),
+  description: text,
+  posted_at: postingDate.nullish(),
+});
+
+// Accept existing seed files, carrying forward only the posting's facts.
+const nestedManualJobSchema = addJobSchema
+  .extend({
+    board: addJobSchema.shape.board.extend({ url: postingUrl }),
+    job: addJobSchema.shape.job.extend(
+      manualJobSchema.omit({ company: true, description: true }).shape,
+    ),
+    snapshot: addJobSchema.shape.snapshot
+      .unwrap()
+      .extend({ description: text }),
+  })
+  .transform(({ board, job, snapshot }) => ({
+    company: board.company,
+    title: job.title,
+    url: job.url,
+    apply_url: job.apply_url,
+    location: job.location,
+    work_mode: job.work_mode,
+    posted_at: job.posted_at,
+    description: snapshot.description,
+  }));
+
+export const manualJobsSchema = z
+  .array(z.union([manualJobSchema, nestedManualJobSchema]))
+  .min(1);
+
+export type ManualJob = z.output<typeof manualJobSchema>;
+export type ManualJobResult = { job_id: number; duplicate: boolean };
+
 export const answerSchema = z.strictObject({
   question: z.string().min(1),
   answer: z.json(),

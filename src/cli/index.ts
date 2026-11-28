@@ -54,7 +54,7 @@ function splitArgs(
       const next = raw[index + 1];
       if (
         !(
-          command.jsonFileArgument &&
+          raw[0] === command.jsonFileArgument &&
           next !== undefined &&
           !next.startsWith("-")
         )

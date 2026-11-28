@@ -1,11 +1,15 @@
 import { z } from "zod";
 import { isCountryCode } from "../geography/countries.js";
+import { isLanguageCode } from "./language.js";
 
 const text = z.string().trim().min(1);
 const country = z
   .string()
   .regex(/^[A-Z]{2}$/, "Expected a two-letter uppercase country code");
 const workMode = z.enum(["remote", "hybrid", "onsite"]);
+const languageCode = z
+  .string()
+  .refine(isLanguageCode, "Expected a lowercase ISO 639-1 code");
 export const seniorityLevels = [
   "intern",
   "junior",
@@ -38,6 +42,7 @@ export const profileSchema = z.strictObject({
     work_modes: z.array(workMode),
   }),
   security_clearances: z.array(text).default([]),
+  primary_language: languageCode.optional(),
   languages: z.array(z.strictObject({ language: text, level: text })),
   education: z.array(
     z.strictObject({
@@ -147,6 +152,12 @@ export const preferencesSchema = z.strictObject({
       cv_variant: text,
     }),
   ),
+  cv_language_variants: z.record(languageCode, text).default({}),
+  writing: z
+    .strictObject({
+      answer_language: z.enum(["posting", "profile"]).default("posting"),
+    })
+    .prefault({}),
   exclusions: z.strictObject({
     titles: z.array(text),
     companies: z.array(text),

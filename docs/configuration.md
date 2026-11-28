@@ -14,13 +14,14 @@ Replace the fictional profile, answers, and CV with your own information.
 An `example.com` profile email blocks `jaf next --claim` and `jaf form submit`.
 Run `jaf doctor` after editing. It reports placeholder identities and YAML or
 validation errors with the affected file and field path. It also validates the
-canonical CV at `canonical_cv_source` and every role family's CV variant.
+canonical CV at `canonical_cv_source` and the variants referenced by role
+families and language mappings.
 
 Run `jaf setup status` for the next setup step. With `--json`, the report
 includes the step states and the next command when one is available. Setup
 requires a personalized profile, valid standing answers that differ from the
 shipped template, usable PDFs for the required variants, and a customized
-role family. It also checks board registration, discovery, queue history,
+role family. It also checks posting sources, posting and queue history,
 the dedicated browser profile, and a submit outcome. Email and workers
 are optional. See the [setup status contract](CONTRACTS.md#setup-status).
 
@@ -52,7 +53,8 @@ country codes such as `US`, and the work modes `remote`, `hybrid`, and `onsite`.
 | `availability.willing_to_relocate`                  | Boolean.                                                                                    |
 | `availability.work_modes`                           | List of work modes the candidate can accept.                                                |
 | `security_clearances`                               | List of current clearances. Defaults to `[]`.                                               |
-| `languages[].language`                              | Language name.                                                                              |
+| `primary_language`                                  | Optional lowercase ISO 639-1 answer language, such as `en` or `de`.                         |
+| `languages[].language`                              | Language name or code.                                                                      |
 | `languages[].level`                                 | Proficiency string, such as `fluent`.                                                       |
 | `education[].institution`                           | School or institution.                                                                      |
 | `education[].qualification`                         | Qualification or degree.                                                                    |
@@ -98,6 +100,8 @@ are `intern`, `junior`, `mid`, `senior`, `staff`, `principal`, `lead`, `manager`
 | `role_families[].titles`              | List of at least one preferred title.                                                                                                     |
 | `role_families[].synonyms`            | List of alternate title phrases.                                                                                                          |
 | `role_families[].cv_variant`          | Name of the CV variant to suggest for a match.                                                                                            |
+| `cv_language_variants.<language>`     | CV variant for a confident lowercase ISO 639-1 posting language. Defaults to `{}`. Overrides the role-family suggestion.                  |
+| `writing.answer_language`             | `posting` (default) uses the posting language when confidently detected. `profile` uses the candidate's primary language.                 |
 | `exclusions.titles`                   | List of title phrases to exclude.                                                                                                         |
 | `exclusions.companies`                | List of employers to exclude.                                                                                                             |
 | `exclusions.specialties`              | List of specialty phrases to exclude.                                                                                                     |
@@ -146,10 +150,45 @@ Unknown ranking weights are configuration errors.
 [scoring contract](CONTRACTS.md#m3-prescreen-and-rank). A cap of zero blocks
 claims under that cap. An omitted `workers` object gets all worker defaults.
 
+### Application language and CVs
+
+Ask which language to use for free-text answers when targeting non-English
+markets. Set `profile.primary_language` explicitly when possible. If omitted,
+jaf uses the first listed profile language when it recognizes the code,
+English name, or native name. With `writing.answer_language: posting`, that
+profile language is the fallback when detection is unavailable or below the
+screening confidence threshold. The claim reports a low-confidence detected
+code as `language_guess` and uses the role-family CV suggestion.
+
+Collect and approve language-specific CVs during the setup CV step. In the
+preferences step, map each approved language to its variant name in
+`preferences.yaml`.
+
+```yaml
+cv_language_variants:
+  de: german
+```
+
+Define `variants.german.file` in `cv.yaml` to use the candidate's translated
+PDF. For a generated variant, add translated section headings and entries in
+`cv.yaml` with unique IDs, then select those IDs in `variants.german.include`.
+Set a translated variant headline and keep any shared summary suitable for all
+selected variants, or omit the shared summary. The implicit generated default
+includes every entry. To keep two languages in separate PDFs, use named
+variants that select their own entries, or set `variants.default.file` to your
+approved general PDF.
+
+Run `jaf cv build --variant german` for the language variant and review the
+PDF. If the embedded fonts cannot render the translation, use a supplied PDF.
+Setup checks that every mapped variant is usable.
+
 ### Screening by authorization, geography, role, and seniority
 
-When a posting lists countries, screening checks for work authorization in at
-least one of them. Declare each country where you are authorized to work.
+When a posting has a matching location segment, screening checks for work
+authorization in at least one country from the matching segments. A scoped
+segment can offer several countries. In `rank` mode, if none of the locations
+match, screening still checks authorization across the posting's locations.
+Declare each country where you are authorized to work.
 With a populated authorization map, an unlisted country is treated as requiring
 sponsorship. A missing authorization history or an unclear sponsorship status
 for a known country is flagged for review. This applies to country-restricted
@@ -166,23 +205,28 @@ previously screened postings are reevaluated.
 ### Location preferences and remote work
 
 Use uppercase ISO country codes, country names, city names, or the aliases below.
-A posting with remote work mode or a remote location label uses
-`remote_geographies`. The default `null` reuses `geographies`. Unrestricted
+Jaf evaluates semicolon-separated location segments individually. For example,
+`Berlin, Germany; Remote` checks Berlin as a local option and Remote as a
+worldwide option. When a multi-location label gives explicit work modes,
+unlabeled segments are local. When all segments are unlabeled, they inherit the
+posting's work mode. Remote segments use `remote_geographies`. The default
+`null` reuses `geographies`. Unrestricted
 remote labels such as `Remote`, `Worldwide`, or `Anywhere` match only when
 the effective remote list includes `anywhere`. For a scoped remote posting,
 at least one posting country must occur in the effective list after expanding
 names and aliases. For example, `remote_geographies: [ES, anywhere]` matches a
 remote role listed in Madrid, Spain, and a worldwide role.
 
-Onsite and hybrid postings use `geographies`. An empty `geographies` list
+Onsite and hybrid segments use `geographies`. An empty `geographies` list
 imposes no onsite or hybrid geography requirement. A city preference such as
 `Lisbon` can match the city itself for onsite and hybrid work and resolves to
 Portugal for remote country matching. A country or region preference matches
-any of its resolved countries.
+any of its resolved countries. Lists joined by `or` or `and` resolve all named
+alternatives. Complete place names such as `Trinidad and Tobago` stay intact.
 
-In `require` mode, geography mismatches park jobs. An effective remote list
-of `[]` parks every remote job in this mode. In `rank` mode, the same
-mismatches contribute zero geography points.
+In `require` mode, at least one segment must meet its geography settings.
+An effective remote list of `[]` rules out remote segments. In `rank` mode,
+at least one matching segment earns the geography points.
 
 #### Built-in region aliases
 
@@ -191,6 +235,7 @@ mismatches contribute zero geography points.
 | EU, European Union                                    | The 27 EU member countries.                                                                                                                                                   |
 | EEA, European Economic Area                           | The EU plus Iceland, Liechtenstein and Norway. [Council of the EU](https://www.consilium.europa.eu/en/policies/eu-eea-relations/)                                             |
 | Schengen, Schengen Area                               | The EU except Cyprus and Ireland, plus Iceland, Liechtenstein, Norway and Switzerland. [Council of the EU](https://www.consilium.europa.eu/policies/schengen-area/)           |
+| Europe                                                | UN M49 geographic Europe, including GB, CH, NO, UA and its other ISO-coded members. [UN M49](https://unstats.un.org/unsd/methodology/m49/overview/)                           |
 | DACH                                                  | DE, AT, CH                                                                                                                                                                    |
 | Benelux                                               | BE, NL, LU                                                                                                                                                                    |
 | Nordics                                               | DK, FI, IS, NO, SE                                                                                                                                                            |
@@ -210,7 +255,8 @@ Posting labels such as `Remote - EMEA` and `DACH region` resolve to their
 members. Set `geography_aliases` to add local names or replace the members of
 a built-in alias and its alternate spellings. Alias names are matched
 case-insensitively, with accents and common punctuation normalized. Use current,
-uppercase ISO codes as values.
+uppercase ISO codes as values. A qualified alias such as `Bay Area, CA` uses
+its alias membership and ignores the state or country qualifier.
 
 ```yaml
 geographies: [Lisbon]
@@ -221,8 +267,11 @@ geography_aliases:
 remote_geographies: [Iberia, Bay Area, anywhere]
 ```
 
-Country information from the feed takes precedence over city inference. For
-bare places, the [city table](../src/geography/cities.ts) lists national
+Country information from the feed takes precedence over city inference unless
+a configured alias supplies the countries. A US state or DC abbreviation after
+a city resolves to the US unless the table recognizes the city in the country
+with that same code. Canadian province abbreviations, such as `Toronto, ON`,
+still resolve to Canada. For bare places, the [city table](../src/geography/cities.ts) lists national
 capitals and large metro areas, with selected local spellings. It includes a
 shared name only when one city is clearly dominant, such as bare `Paris`
 for France. Names shared by major cities, such as `Santiago` or `San José`,
@@ -251,7 +300,11 @@ include `Júnior`, `Sênior`, and `Sénior`. Record any actual clearances in
 
 Agent review uses `workers.agent`, `workers.model`, and `workers.effort` and
 counts toward the configured agent's usage. Each batch sends excerpts from
-the postings and the candidate facts needed to check eligibility. Run
+the postings and the candidate facts needed to check eligibility. For long
+descriptions jaf sends the first 6,000 characters unbroken and adds up to
+4,000 characters from later requirement and qualification sections. Partial reviews and unverifiable
+quotes are flagged. Flagged jobs can rank and queue, and the worker checks
+the live posting. Run
 `jaf screen --no-agent` to use local rules and any applicable cached reviews
 without a new agent call. Jobs still requiring agent review stay out of the
 queue. See the [screening contract](CONTRACTS.md#m3-prescreen-and-rank).

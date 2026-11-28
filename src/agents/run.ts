@@ -105,7 +105,7 @@ export function runAgent(o: RunAgentOptions): AgentRun {
                 "dontAsk",
                 "--allowedTools",
                 "Bash(jaf *)",
-                "Write(./**)",
+                "Edit(./**)",
               ]
             : []),
           ...(unattended ? ["--dangerously-skip-permissions"] : []),

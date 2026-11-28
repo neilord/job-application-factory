@@ -78,6 +78,38 @@ describe("configuration", () => {
       decline_answer: "Decline to answer",
     });
     expect(preferences.caps).toEqual({ per_company: 3, daily: null });
+    expect(preferences.writing).toEqual({ answer_language: "posting" });
+    expect(preferences.cv_language_variants).toEqual({});
+  });
+
+  it("requires lowercase ISO 639-1 codes for primary and CV languages", () => {
+    const { profile, preferences } = loadConfig(temp.workspace);
+    expect(
+      profileSchema.safeParse({ ...profile, primary_language: "fr" }).success,
+    ).toBe(true);
+    expect(
+      profileSchema.safeParse({ ...profile, primary_language: "zz" }).success,
+    ).toBe(false);
+    expect(
+      preferencesSchema.safeParse({
+        ...preferences,
+        cv_language_variants: { de: "german" },
+      }).success,
+    ).toBe(true);
+    for (const language of ["DE", "deu", "zz"]) {
+      expect(
+        preferencesSchema.safeParse({
+          ...preferences,
+          cv_language_variants: { [language]: "german" },
+        }).success,
+      ).toBe(false);
+    }
+    expect(
+      preferencesSchema.safeParse({
+        ...preferences,
+        writing: { answer_language: "english" },
+      }).success,
+    ).toBe(false);
   });
 
   it("defaults missing or partial worker preferences in older workspaces", () => {
