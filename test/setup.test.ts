@@ -283,6 +283,39 @@ describe("setup status", () => {
     expect((await checkStep("preferences")).status).toBe("todo");
   });
 
+  it("validates and checks language CVs even when no role family uses them", async () => {
+    personalize();
+    const { preferences, root } = temp.workspace;
+    edit(
+      preferences,
+      "cv_language_variants: {}",
+      "cv_language_variants: { de: german }",
+    );
+    await buildCVs(temp.workspace, "engineering");
+    expect(await checkStep("preferences")).toMatchObject({
+      status: "todo",
+      detail: expect.stringContaining("cv_language_variants.de"),
+    });
+    expect(await checkStep("cv")).toMatchObject({
+      status: "todo",
+      detail: expect.stringContaining("german: Unknown variant"),
+    });
+    writeFileSync(
+      cvSource,
+      `${readFileSync(cvSource, "utf8")}  german: { file: german.pdf }\n`,
+    );
+    expect((await checkStep("preferences")).status).toBe("done");
+    expect(await checkStep("cv")).toMatchObject({
+      status: "todo",
+      detail: expect.stringContaining("PDF file is missing: german.pdf"),
+    });
+    writeFileSync(join(root, "german.pdf"), "%PDF-1.7\n");
+    expect(await checkStep("cv")).toMatchObject({
+      status: "done",
+      detail: expect.stringContaining("engineering, german"),
+    });
+  });
+
   it("requires an unmatched-role default and offers a build for unbuilt or stale generated PDFs", async () => {
     personalize();
     const { preferences, profile } = temp.workspace;

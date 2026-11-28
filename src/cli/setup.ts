@@ -18,10 +18,11 @@ import type { ClaimCaps } from "../store/types.js";
 import {
   checkPassed,
   checkPrerequisites,
+  cvVariantReferences,
   describeIssue,
   inspect,
   readConfiguredAgent,
-  validateRoleVariants,
+  validateCVVariants,
 } from "./health.js";
 
 interface Step {
@@ -139,10 +140,9 @@ async function cvStep(
   const available = cvVariantNames(source.cv);
   const required = preferences
     ? [
-        ...new Set([
-          ...preferences.role_families.map(({ cv_variant }) => cv_variant),
-          ...(preferences.allow_unmatched_roles ? ["default"] : []),
-        ]),
+        ...new Set(
+          cvVariantReferences(preferences).map(({ variant }) => variant),
+        ),
       ]
     : available;
   const check = async (name: string) => {
@@ -241,7 +241,7 @@ export async function setupStatus(workspace: WorkspacePaths) {
   const preferenceCheck =
     configured && cvSource
       ? inspect(() => {
-          validateRoleVariants(workspace, configured, cvSource.cv);
+          validateCVVariants(workspace, configured, cvSource.cv);
           return configured.role_families.some(
             (family) => !isTemplateFamily(family),
           );

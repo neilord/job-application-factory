@@ -345,6 +345,16 @@ describe("compiled jaf CLI", () => {
       ),
     );
     expect(run(["doctor"], 0, env).checks.config.status).toBe("ok");
+    const original = readFileSync(preferences, "utf8");
+    writeFileSync(
+      preferences,
+      original.replace(
+        "cv_language_variants: {}",
+        "cv_language_variants: { de: german }",
+      ),
+    );
+    cvError(preferences, "cv_language_variants.de");
+    writeFileSync(preferences, original);
     writeFileSync(custom, "variants:\n  supplied: { file: supplied.pdf }\n");
     cvError(preferences, "role_families.0.cv_variant");
     writeFileSync(custom, "variants:\n  default: { file: supplied.pdf }\n");
@@ -861,6 +871,126 @@ describe("compiled jaf CLI", () => {
       store.close();
     }
   });
+
+  it.each([
+    {
+      name: "posting language",
+      mode: "posting",
+      primary: "fr",
+      listed: "English",
+      text: postings.de,
+      language: "de",
+      answer: "de",
+      variant: "german",
+    },
+    {
+      name: "profile override",
+      mode: "profile",
+      primary: "fr",
+      listed: "English",
+      text: postings.de,
+      language: "de",
+      answer: "fr",
+      variant: "german",
+    },
+    {
+      name: "primary fallback",
+      mode: "posting",
+      primary: "fr",
+      listed: "English",
+      text: "Build a catalog.",
+      language: null,
+      answer: "fr",
+      variant: "engineering",
+    },
+    {
+      name: "legacy profile",
+      mode: "profile",
+      primary: null,
+      listed: "Deutsch",
+      text: postings.en,
+      language: "en",
+      answer: "de",
+      variant: "engineering",
+    },
+    {
+      name: "missing language",
+      mode: "posting",
+      primary: null,
+      listed: null,
+      text: "Build a catalog.",
+      language: null,
+      answer: null,
+      variant: "engineering",
+    },
+  ])(
+    "resolves answer and CV languages for $name",
+    ({ mode, primary, listed, text, language, answer, variant }) => {
+      run(["init"]);
+      configureCandidate();
+      const { profile, preferences, root } = temp.workspace;
+      const original = readFileSync(profile, "utf8");
+      writeFileSync(
+        profile,
+        original.replace(
+          "languages:\n  - language: English\n    level: fluent",
+          (primary ? `primary_language: ${primary}\n` : "") +
+            (listed
+              ? `languages:\n  - language: ${listed}\n    level: fluent`
+              : "languages: []"),
+        ),
+      );
+      writeFileSync(
+        preferences,
+        readFileSync(preferences, "utf8")
+          .replace(
+            "cv_language_variants: {}",
+            "cv_language_variants: { de: german }",
+          )
+          .replace("answer_language: posting", `answer_language: ${mode}`)
+          .replace("non_english: agent", "non_english: queue"),
+      );
+      const cv = join(root, "cv.yaml");
+      writeFileSync(
+        cv,
+        `${readFileSync(cv, "utf8")}  german: { include: [library-catalog] }\n`,
+      );
+      run(
+        [
+          "jobs",
+          "add",
+          "--company",
+          "Example Co",
+          "--title",
+          "Software Engineer",
+          "--url",
+          "https://example.test/job",
+          "--description-stdin",
+        ],
+        0,
+        temp.env,
+        text,
+      );
+      run(["screen"]);
+      run(["rank"]);
+      expect(run(["next", "--claim", "--worker", "fixture"])).toMatchObject({
+        snapshot: { language },
+        language,
+        answer_language: answer,
+        suggested_cv_variant: variant,
+      });
+      expect(run(["next", "--claim", "--worker", "fixture"])).toEqual({
+        ok: true,
+        job: null,
+        snapshot: null,
+        attempt_id: null,
+        claim_token: null,
+        language: null,
+        answer_language: null,
+        suggested_cv_variant: null,
+      });
+    },
+  );
 
   it("initializes, doctors, seeds, claims, marks, records, and reports stats", () => {
     expect(run(["init"])).toMatchObject({

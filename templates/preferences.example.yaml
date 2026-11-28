@@ -3,6 +3,9 @@ role_families:
     titles: [Software Engineer]
     synonyms: [Software Developer]
     cv_variant: engineering
+cv_language_variants: {} # Example: { de: german }, with german defined in cv.yaml.
+writing:
+  answer_language: posting # Use profile to always prefer the profile language.
 exclusions:
   titles: []
   companies: []
