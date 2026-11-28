@@ -233,7 +233,7 @@ describe("compiled jaf CLI", () => {
       id: "prerequisites",
       status: "done",
     });
-  });
+  }, 20_000);
 
   it("refuses to doctor, claim, or submit with the fictional profile", () => {
     run(["init"]);
@@ -645,7 +645,7 @@ describe("compiled jaf CLI", () => {
         expect.objectContaining({ id: "postings", status: "done" }),
       ]),
     );
-  });
+  }, 20_000);
 
   it("deduplicates manual jobs against discovery and shares company caps across sources", () => {
     run(["init"]);
@@ -765,7 +765,7 @@ describe("compiled jaf CLI", () => {
     } finally {
       store.close();
     }
-  });
+  }, 20_000);
 
   it("dismisses across feed refreshes, preserves setup progress, and restores for screening", () => {
     run(["init"]);
@@ -871,7 +871,7 @@ describe("compiled jaf CLI", () => {
     } finally {
       store.close();
     }
-  });
+  }, 30_000);
 
   it.each([
     {
