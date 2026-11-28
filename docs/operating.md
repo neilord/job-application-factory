@@ -138,6 +138,11 @@ the shipped template. If you stopped the workspace, setup reports
 - **Stop.** `jaf stop` stops workers, new claims, and unmarked submit clicks
   across the workspace. `jaf resume` clears it. `jaf workers stop`
   drains only the worker pool.
+- **Rehearse.** `jaf rehearse on` lets workers fill applications completely
+  without submitting, so you can measure speed and reliability with
+  `jaf stats --timing --mode rehearsal`. Stop the workers, then run
+  `jaf rehearse off` to return to real applications; rehearsal drafts go
+  back in the queue. See [rehearsal benchmark](workers.md#rehearsal-benchmark).
 
 See [how it works](how-it-works.md) for the pipeline and
 [CLI and Store contracts](CONTRACTS.md) for output formats.

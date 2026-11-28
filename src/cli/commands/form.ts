@@ -146,6 +146,8 @@ export const command: CommandDefinition = {
             "The worker or claim token does not match the attempt.",
           );
         if (attempt.released_at || attempt.click_marker_at) throw conflict();
+        // Refuse before touching the page, not only inside the marker callback.
+        store.assertSubmitAllowed(number);
         let marked = false;
         try {
           return await submitForm(

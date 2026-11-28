@@ -391,6 +391,10 @@ Do one supervised application yourself, following
    or `ALREADY`. If a claim ends in a skip, `MANUAL`, or `NEEDS_USER`, review
    the result with the user and claim another job with their permission.
 
+Rehearsal outcomes never complete this step. If `setup status` reports
+`rehearsal: true`, tell the user and ask whether to turn it off before the
+supervised application.
+
 ## email
 
 Optional. If the user wants the agent to retrieve verification messages
@@ -432,6 +436,31 @@ Review the first outcomes with the user before raising `-n` or
 `workers.count`. `jaf workers stop` drains workers and is fine to run when
 the user asks. See [worker setup, permissions, and recovery](../../docs/workers.md).
 
+## Rehearsal benchmark
+
+Use rehearsal to measure how fast and reliably workers fill applications
+without submitting any, for example before trusting workers with real
+submissions or after a change. Explain that workers will open real postings
+and fill forms with the candidate's facts but stop before the final submit,
+and that jaf refuses every submit while rehearsal is on. Ask before starting
+workers, as always.
+
+1. `jaf rehearse on --json`. Confirm `jaf rehearse status --json`.
+2. With the user's consent, `jaf workers start -n <count>`. Note the start
+   time for `--since`.
+3. Watch `jaf workers status` and `jaf stats --timing --mode rehearsal --since <start> --json`.
+   Report attempts per hour, median and p90 time per attempt, and outcome
+   counts. Review `DRAFTED` evidence and screenshots for required fields left
+   empty, and treat `NEEDS_USER`, `MANUAL`, and `BLOCKED` reasons as the
+   reliability gaps to fix.
+4. `jaf workers stop`, then wait until `jaf workers status` reports
+   `running: false`.
+5. Run `jaf rehearse off --json` only when the user asks: it re-enables real
+   submissions. It re-queues the rehearsal `DRAFTED` jobs, listed in
+   `requeued_jobs`, so real applications can follow.
+
+Rehearsal never touches `STOP`. Turning it on is always safe.
+
 ## stopped
 
 Tell the user setup is paused because they ran `jaf stop`. Ask whether they
@@ -452,6 +481,10 @@ want to resume. Run `jaf resume` only when they explicitly ask, then check
 - **Interview prep.** `jaf export attempt:<id>`, `jaf export job:<id>`, or
   `jaf export "<Company>"`, optionally with `--out <dir>`. Packs contain the
   recorded answers, the pinned job description, and the hash-checked CV.
+- **Rehearsal.** `jaf rehearse on` is safe at any time. Run
+  `jaf rehearse off` only when the user asks, because it re-enables real
+  submissions; it refuses while workers run. See
+  [rehearsal benchmark](#rehearsal-benchmark).
 - **Kill switch.** `jaf stop` and `jaf resume` belong to the user. Tell them
   the commands; run one only when the user explicitly asks you to. Never
   create or delete the workspace `STOP` file yourself.

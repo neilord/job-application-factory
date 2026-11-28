@@ -17,8 +17,9 @@ building.
    separate shell call, run `jaf next --claim --worker "$JAF_WORKER" --json`
    so its JSON response can be read on its own. Stop if the queue is empty
    or the workspace is stopped. Keep the `attempt_id`, `claim_token`, job,
-   description snapshot, `language`, `answer_language`, and suggested CV
-   variant until the attempt is recorded. If the claim includes
+   description snapshot, `language`, `answer_language`, suggested CV
+   variant, and `rehearsal` flag until the attempt is recorded. When
+   `rehearsal` is true, follow [Rehearsal](#rehearsal) for this claim. If the claim includes
    `language_guess`, check the language on the live posting and follow the
    claim's `answer_language` and suggested CV. If you lose the claim response,
    end the session so the supervisor can recover the attempt. Pass
@@ -56,7 +57,8 @@ building.
    accepted values for all populated application fields in a file in the
    workspace, outside the repository. Include contact and profile fields
    such as name, email, phone, and links, including values the site prefilled.
-5. Confirm that the candidate authorized submission of this application.
+5. In a rehearsal claim, stop here and follow [Rehearsal](#rehearsal).
+   Otherwise, confirm that the candidate authorized submission of this application.
    Use the appropriate selector from `submit_controls` with
    `jaf form submit <attempt> --claim-token <token> --tab <id> --url <current-url> --selector <submit-css>`.
    Include `--fields <edits.json>` when you have reviewed edits for that form.
@@ -84,6 +86,34 @@ building.
    for a pre-click `AWAITING_CODE` wait. Clean up those tabs before your next
    claim as in step 1. When STOP is present, stop browser activity. You can
    still record an outcome using the evidence you already have.
+
+## Rehearsal
+
+A claim with `rehearsal: true` is a benchmark run: do the whole application
+as in steps 2 to 4, but never submit it. jaf refuses `mark-click`,
+`form submit`, and `SUBMITTED` or `SUBMIT_UNCERTAIN` records with
+`REHEARSAL`; treat that as expected and never work around it.
+
+1. Fill every field, attach the CV with `jaf form attach`, and answer every
+   question, exactly as for a real application. Run `jaf form check` to
+   confirm the accepted values.
+2. Stop before the final submit. Never click a submit, send, or finish
+   control, including custom buttons with `jaf browser click`, and never
+   send or save an email. For an email-only posting, record `DRAFTED` with
+   the recipient and a summary of the prepared message as evidence.
+3. Take a screenshot of the completed form with
+   `jaf browser screenshot --tab <id> --out <new-png-path>` under the workspace.
+4. Record `DRAFTED` with `--screenshot <png>`, the answers file, the CV
+   options, and evidence that says the form was complete before the final
+   submit. Name any required fields left empty and why, or say none remain.
+   Record `NEEDS_USER`, `MANUAL`, `BLOCKED`, or skip for the usual reasons
+   instead, with the same evidence.
+
+```sh
+jaf record <attempt> --claim-token <token> --status DRAFTED --answers <answers.json> \
+  --screenshot '<png>' --cv-path '<file>' --cv-variant '<variant>' \
+  --evidence 'Rehearsal: form complete before the final submit. Required fields left empty: none.'
+```
 
 You can use these browser commands with shell access alone. If you have your
 own CDP browser tool, attach it to `JAF_CDP_URL`. For an interactive session,

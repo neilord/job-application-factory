@@ -6,6 +6,7 @@ export interface WorkspacePaths {
   root: string;
   db: string;
   stop: string;
+  rehearsal: string;
   profile: string;
   answers: string;
   preferences: string;
@@ -23,6 +24,7 @@ export function resolveWorkspace(
     root,
     db: join(root, "jaf.db"),
     stop: join(root, "STOP"),
+    rehearsal: join(root, "REHEARSAL"),
     profile: join(root, "profile.yaml"),
     answers: join(root, "answers.yaml"),
     preferences: join(root, "preferences.yaml"),
