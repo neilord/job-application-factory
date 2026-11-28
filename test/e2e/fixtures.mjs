@@ -167,7 +167,7 @@ export const jobs = [
     location: "Remote - Iberia",
     workMode: "remote",
     description:
-      "Build search and catalog tools that help people discover publications and browse community library collections.",
+      "Build search and catalog tools that help people discover publications and browse community library collections. The team is in Iberia, and remote employees may work from the United States. No relocation is required.",
     outcome: "SUBMITTED",
   },
   {

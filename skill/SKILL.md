@@ -13,11 +13,13 @@ below use `jaf`. From a checkout, substitute `node dist/cli/index.js` after
 building.
 
 1. Start the dedicated Chrome with `jaf browser start`. Run
-   `jaf browser close-tabs --worker "$JAF_WORKER"` before claiming. Run
-   `jaf next --claim --worker "$JAF_WORKER" --json`. Stop if the queue is
-   empty or the workspace is stopped. Save the `attempt_id`, `claim_token`,
-   job, description snapshot, `language`, `answer_language`, and suggested
-   CV variant. Pass
+   `jaf browser close-tabs --worker "$JAF_WORKER"` before claiming. In a
+   separate shell call, run `jaf next --claim --worker "$JAF_WORKER" --json`
+   so its JSON response can be read on its own. Stop if the queue is empty
+   or the workspace is stopped. Keep the `attempt_id`, `claim_token`, job,
+   description snapshot, `language`, `answer_language`, and suggested CV
+   variant until the attempt is recorded. If you lose the claim response,
+   end the session so the supervisor can recover the attempt. Pass
    `--claim-token <token>` or set `JAF_CLAIM_TOKEN` for this claim whenever
    calling `mark-click`, `record`, `skip`, or `form submit`. Avoid sharing or
    recording the token.
