@@ -100,8 +100,8 @@ are `intern`, `junior`, `mid`, `senior`, `staff`, `principal`, `lead`, `manager`
 | `role_families[].titles`              | List of at least one preferred title.                                                                                                     |
 | `role_families[].synonyms`            | List of alternate title phrases.                                                                                                          |
 | `role_families[].cv_variant`          | Name of the CV variant to suggest for a match.                                                                                            |
-| `cv_language_variants.<language>`     | CV variant name for a confidently detected posting language as a lowercase ISO 639-1 code. Defaults to `{}`. A match overrides the role-family suggestion. |
-| `writing.answer_language`             | `posting` (default) uses the posting language when confidently detected. `profile` uses the candidate's primary language. |
+| `cv_language_variants.<language>`     | CV variant for a confident lowercase ISO 639-1 posting language. Defaults to `{}`. Overrides the role-family suggestion.                  |
+| `writing.answer_language`             | `posting` (default) uses the posting language when confidently detected. `profile` uses the candidate's primary language.                 |
 | `exclusions.titles`                   | List of title phrases to exclude.                                                                                                         |
 | `exclusions.companies`                | List of employers to exclude.                                                                                                             |
 | `exclusions.specialties`              | List of specialty phrases to exclude.                                                                                                     |
@@ -235,7 +235,7 @@ at least one matching segment earns the geography points.
 | EU, European Union                                    | The 27 EU member countries.                                                                                                                                                   |
 | EEA, European Economic Area                           | The EU plus Iceland, Liechtenstein and Norway. [Council of the EU](https://www.consilium.europa.eu/en/policies/eu-eea-relations/)                                             |
 | Schengen, Schengen Area                               | The EU except Cyprus and Ireland, plus Iceland, Liechtenstein, Norway and Switzerland. [Council of the EU](https://www.consilium.europa.eu/policies/schengen-area/)           |
-| Europe                                                | Geographic UN M49 Europe, including GB, CH, NO, UA and the other ISO-coded countries and territories in the region. [UN M49](https://unstats.un.org/unsd/methodology/m49/overview/) |
+| Europe                                                | UN M49 geographic Europe, including GB, CH, NO, UA and its other ISO-coded members. [UN M49](https://unstats.un.org/unsd/methodology/m49/overview/)                           |
 | DACH                                                  | DE, AT, CH                                                                                                                                                                    |
 | Benelux                                               | BE, NL, LU                                                                                                                                                                    |
 | Nordics                                               | DK, FI, IS, NO, SE                                                                                                                                                            |
