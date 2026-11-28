@@ -10,14 +10,29 @@ const secretField = new RegExp(
   "i",
 );
 const separator =
-  /["'`]*(?:\s*(?:(?:is|was)\b\s*[:=]?|[:=])\s*|\s+(?=["'`*]*\d))/.source;
+  /["'`]*(?:[ \t]*(?:(?:is|was)\b(?:[ \t]*[:=])?|[:=])[ \t]*|[ \t]+(?=["'`*]*\d))/
+    .source;
 const secretValue =
   /["'`*]*[\p{L}\p{N}#%+/_.=-][^\s"'<>;,`*)]*(?:[ -]\d{2,4}\b)?["'`*]*/u.source;
-const assignment = /["'`]*\s*[:=]\s*/.source;
+const quotedValue =
+  /"(?:\\[^\r\n]|[^"\\\r\n])*"|'(?:\\[^\r\n]|[^'\\\r\n])*'|`(?:\\[^\r\n]|[^`\\\r\n])*`/
+    .source;
 const labeledSecret = new RegExp(
-  `(\\b(?:(?:${credential}|(?:your|the|use|enter|paste) (?:\\d[- ]digit )?code)\\b${separator}|(?:token|password|(?:[a-z0-9]+[-_ ])*api[-_ ]key)\\b${assignment}))${secretValue}`,
+  `(\\b(?:${credential}|(?:your|the|use|enter|paste) (?:\\d[- ]digit )?code)\\b${separator})(?:${quotedValue}|${secretValue})`,
   "giu",
 );
+const assignment = /["'`]*[ \t]*[:=][ \t]*/.source;
+// Try each identifier once and match a bounded suffix before the assignment.
+const assignedSecret = new RegExp(
+  `((?<![\\w.-])(?:[\\w.-]*[_-])?(?:token|password|secret|api[-_ ]key(?:[ \\t]+provided)?)\\b${assignment})(?!\\[redacted verification data\\])(?:${quotedValue}|[^\\s"'<>;,\\x60]+)`,
+  "gi",
+);
+const cookieHeader = new RegExp(
+  `(\\b(?:set-cookie|cookie)\\b${assignment})(?:${quotedValue}|[^\\r\\n]+)`,
+  "gi",
+);
+const providerKey =
+  /(?<![a-zA-Z\d])(?:sk-(?:ant-)?[\w-]{6,}|ghp_[\w-]{6,}|xox[bp]-[\w-]{6,}|AKIA[A-Z0-9]{16}\b)/g;
 const urlPattern = /https?:\/\/[^\s<>"'`()[\]]+/gi;
 const verificationPath =
   /(?:^|[/._-])(?:verify(?:email|account)?|verification|confirm(?:email|account)?|confirmation|activat(?:e|ion)|authenticate|otp|token|magic[-_]?link|sign[-_]?in|reset)(?:[/._-]|$)/i;
@@ -53,15 +68,20 @@ function publicUrl(raw: string, posting = false): string {
 export function scrubText(text: string): string {
   return text
     .replace(
-      /(\b(?:proxy-)?authorization["'`]*\s*[:=]\s*["'`]*\s*(?:bearer|basic)\s+)[^\s"'\x60,;]+/gi,
+      /(\b(?:proxy-)?authorization["'`]*[ \t]*[:=][ \t]*(?:["'`]+[ \t]*)?(?:bearer|basic)[ \t]+)[^\s"'`,;]+/gi,
       (_, label) => `${label}${redacted}`,
     )
+    .replace(cookieHeader, (_, label) => `${label}${redacted}`)
     .replace(
       /^(?=.*https?:\/\/).*(?:\b(?:e[-_ ]?mail|security|verification|confirmation|activation|one[-_ ]?time|magic)[-_ ]*(?:link|url)\b|\b(?:verify|confirm) your (?:e-mail|email|account)\b).*$/gim,
       redacted,
     )
-    .replace(urlPattern, (url) => publicUrl(url))
     .replace(labeledSecret, (_, label) => `${label}${redacted}`)
+    .replace(assignedSecret, (_, label) => `${label}${redacted}`)
+    .replace(urlPattern, (url) =>
+      url.search(providerKey) === -1 ? publicUrl(url) : redacted,
+    )
+    .replace(providerKey, redacted)
     .replace(
       /\b((?:\d[ -]?){4,10})(?=\s+(?:is|was) your (?:[\w-]+ ){0,2}(?:code|passcode)\b)/gi,
       redacted,

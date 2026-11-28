@@ -3,7 +3,57 @@ import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { parse } from "yaml";
+import { scrubText } from "../src/export/privacy.js";
 import { temporaryWorkspace } from "./workspace.js";
+
+const redacted = "[redacted verification data]";
+
+it.each([
+  ["SERVICE_TOKEN=", "fictional-token"],
+  ["SERVICE_SECRET=", '"fictional secret with spaces"'],
+  ["access_token: ", '"fictional access token"'],
+  ['"refresh_token":', '"fictional-refresh"'],
+  ["client_secret=", "fictional-client-secret"],
+  ["Cookie: ", "session=fictional; theme=light"],
+  ["Set-Cookie: ", "session=fictional; Path=/; HttpOnly"],
+  ["Authorization: Bearer ", "fictional-bearer"],
+  ["OPENAI_API_KEY=", "fictional-key"],
+  ["Incorrect API key provided: ", "fictional-key"],
+  ["Verification code: ", "123 456"],
+])("redacts the value after %s", (label, value) => {
+  expect(scrubText(label + value)).toBe(label + redacted);
+});
+
+it.each([
+  ["sk-", "fictional_fixture"],
+  ["sk-ant-", "fictional-fixture"],
+  ["ghp_", "fictionalfixture"],
+  ["xoxb-", "fictional-fixture"],
+  ["xoxp-", "fictional-fixture"],
+  ["AKIA", "FICTIONALEXAMPLE"],
+])("redacts a bare %s key in diagnostic text", (prefix, suffix) => {
+  expect(scrubText(`Incorrect credential (${prefix}${suffix}).`)).toBe(
+    `Incorrect credential (${redacted}).`,
+  );
+});
+
+it("redacts a cookie header without swallowing the next stderr line", () => {
+  expect(
+    scrubText("Set-Cookie: session=fictional; Secure\nFictional diagnostic"),
+  ).toBe(`Set-Cookie: ${redacted}\nFictional diagnostic`);
+});
+
+it.each([" ", "_", "-"])(
+  "scrubs a 64 KiB line of words joined by %j in under 100 ms",
+  (joiner) => {
+    const line = `example${joiner}`.repeat(8_192);
+    const start = performance.now();
+    const output = scrubText(line);
+    const elapsed = performance.now() - start;
+    expect(output).toBe(line);
+    expect(elapsed).toBeLessThan(100);
+  },
+);
 
 it.skipIf(process.platform === "win32")(
   "rejects a denylist match deleted from a reachable branch without printing it",
