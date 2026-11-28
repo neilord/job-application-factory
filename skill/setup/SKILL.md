@@ -201,7 +201,10 @@ Ask, grouped:
 
 1. **Target roles.** Role families, each with titles and synonyms in the
    languages used in the user's target countries. For example, ask for German
-   titles such as "Pflegefachkraft" when the search includes Germany. Use the
+   titles such as "Pflegefachkraft" when the search includes Germany. Include
+   short core phrases such as "Backend Engineer" and "Backend Developer" as
+   synonyms: matching allows up to two extra words inside a term but never
+   swaps one word for another. Use the
    variant names from the [cv](#cv)
    step for `role_families[].cv_variant`. If they allow unmatched roles, make
    sure the CV step has a usable `default`.
