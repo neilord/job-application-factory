@@ -13,7 +13,12 @@ import {
   profileSchema,
   type WorkspacePaths,
 } from "../config/index.js";
-import { checkCVVariant, cvVariantNames, loadCVSource } from "../cv/index.js";
+import {
+  checkCVVariant,
+  cvVariantNames,
+  loadCVSource,
+  templateCVContent,
+} from "../cv/index.js";
 import type { ClaimCaps } from "../store/types.js";
 import {
   checkPassed,
@@ -137,6 +142,14 @@ async function cvStep(
   source: ReturnType<typeof loadCVSource>,
   preferences?: PreferencesConfig,
 ): Promise<Step> {
+  const example = templateCVContent(source.cv);
+  if (example.length)
+    return step(
+      "cv",
+      false,
+      "",
+      `cv.yaml still contains the shipped example (${example.join(", ")}). Replace it with the candidate's CV, then run jaf cv build.`,
+    );
   const available = cvVariantNames(source.cv);
   const required = preferences
     ? [

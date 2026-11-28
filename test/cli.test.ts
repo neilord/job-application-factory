@@ -9,6 +9,7 @@ import { createHash } from "node:crypto";
 import { once } from "node:events";
 import {
   existsSync,
+  mkdirSync,
   readdirSync,
   readFileSync,
   rmSync,
@@ -16,7 +17,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -98,6 +99,13 @@ describe("compiled jaf CLI", () => {
     writeFileSync(
       profile,
       source.replace("alex@example.com", "fixture@example.test"),
+    );
+    const cv = join(temp.workspace.root, "cv.yaml");
+    writeFileSync(
+      cv,
+      readFileSync(cv, "utf8")
+        .replace("I build tools", "Alex Fixture builds tools")
+        .replaceAll(/(Community|Neighborhood) /g, "Fixture "),
     );
   }
 
@@ -398,7 +406,7 @@ describe("compiled jaf CLI", () => {
     );
     expect(workers(["stop"])).toMatchObject({ running: false });
 
-    configureWorkerProfile();
+    configureCandidate();
     const store = Store.open(temp.workspace);
     try {
       store.addJob(seed("one", { company: "Example One" }));
@@ -462,17 +470,6 @@ describe("compiled jaf CLI", () => {
     expect(workers(["start"], 4)).toMatchObject({ error: { code: "STOPPED" } });
   }, 30_000);
 
-  function configureWorkerProfile() {
-    const profile = temp.workspace.profile;
-    writeFileSync(
-      profile,
-      readFileSync(profile, "utf8").replace(
-        "alex@example.com",
-        "fixture@example.test",
-      ),
-    );
-  }
-
   it.each([
     { mode: "detached", flags: [] },
     { mode: "foreground", flags: ["--foreground"] },
@@ -492,11 +489,45 @@ describe("compiled jaf CLI", () => {
     },
   );
 
+  it("rejects the template CV before claiming or starting workers", () => {
+    run(["init"]);
+    const profile = temp.workspace.profile;
+    writeFileSync(
+      profile,
+      readFileSync(profile, "utf8").replace(
+        "alex@example.com",
+        "fixture@example.test",
+      ),
+    );
+    const cv = join(temp.workspace.root, "cv.yaml");
+    writeFileSync(
+      cv,
+      readFileSync(cv, "utf8").replace("Community Library", "Fixture Library"),
+    );
+    const rejected = {
+      error: {
+        code: "INVALID_CONFIG",
+        message: expect.stringContaining("fictional example in cv.yaml"),
+        details: [
+          expect.objectContaining({ path: "summary" }),
+          expect.objectContaining({ path: "sections.0.entries.1" }),
+        ],
+      },
+    };
+    expect(run(["next", "--claim", "--worker", "operator"], 2)).toMatchObject(
+      rejected,
+    );
+    expect(
+      run(["workers", "start", "--foreground"], 2, { ...temp.env, PATH: "" }),
+    ).toMatchObject(rejected);
+    expect(existsSync(join(temp.workspace.logs, "workers.pid"))).toBe(false);
+  });
+
   it.skipIf(process.platform === "win32").each(["SIGHUP", "SIGKILL"] as const)(
     "cleans up registered agents after supervisor %s",
     async (signal) => {
       run(["init"]);
-      configureWorkerProfile();
+      configureCandidate();
       const store = Store.open(temp.workspace);
       const fake = fakeAgents(temp.workspace.root);
       const env = { ...temp.env, ...fake.env, JAF_TEST_AGENT_MODE: "hold" };
@@ -1568,19 +1599,60 @@ describe("compiled jaf CLI", () => {
     });
   }, 20_000);
 
-  it("preserves previous CVs across revisions and validates variant selections", () => {
+  it("removes superseded CV renders unless an attempt records or may still use them", async () => {
     run(["init"]);
-    const [original] = run(["cv", "build", "--variant", "engineering"]).builds;
-    const pdf = readFileSync(original.path);
     const source = join(temp.workspace.root, "cv.yaml");
     const yaml = readFileSync(source, "utf8");
-    writeFileSync(
-      source,
-      yaml.replace("Software Engineer", "Application Developer"),
-    );
-    const [revised] = run(["cv", "build", "--variant", "engineering"]).builds;
-    expect(revised.path).not.toBe(original.path);
-    expect(readFileSync(original.path)).toEqual(pdf);
+    const revise = (headline: string) =>
+      writeFileSync(source, yaml.replace("Software Engineer", headline));
+    const files = () => readdirSync(temp.workspace.cv).sort();
+    const names = (builds: { path: string }[]) =>
+      builds.map(({ path }) => basename(path)).sort();
+    const [original] = run(["cv", "build", "--variant", "engineering"]).builds;
+    const pdf = readFileSync(original.path);
+    const [fallback] = run(["cv", "build", "--variant", "default"]).builds;
+
+    const store = Store.open(temp.workspace);
+    try {
+      store.addJob(seed("fictional-cv", { score: 10 }));
+      const owner = { worker: "fixture" };
+      const claim = store.claimNext({ ...owner, caps: { per_company: 3 } });
+      if (!claim) throw new Error("Expected a fixture claim.");
+      revise("Application Developer");
+      const inFlight = run(["cv", "build", "--variant", "engineering"]);
+      const [revised] = inFlight.builds;
+      expect(revised.path).not.toBe(original.path);
+      expect(inFlight.removed).toEqual([]);
+      expect(readFileSync(original.path)).toEqual(pdf);
+
+      await store.record(
+        claim.attempt_id,
+        {
+          status: "SUBMITTED",
+          answers: [],
+          evidence: "Fictional confirmation",
+          cv_variant: "engineering",
+          cv_path: original.path,
+        },
+        owner,
+      );
+      revise("Catalog Developer");
+      const rebuilt = run(["cv", "build", "--variant", "engineering"]);
+      expect(rebuilt.removed).toEqual([revised.path]);
+      expect(readFileSync(original.path)).toEqual(pdf);
+      expect(files()).toEqual(names([original, fallback, ...rebuilt.builds]));
+    } finally {
+      store.close();
+    }
+
+    writeFileSync(source, yaml.replace(/variants:[\s\S]*/, "variants: {}\n"));
+    const { builds, removed } = run(["cv", "build", "--variant", "default"]);
+    expect(builds).toEqual([fallback]);
+    expect(removed).toEqual([expect.stringMatching(/cv-engineering-/)]);
+    expect(files()).toEqual(names([original, fallback]));
+    expect(run(["cv", "list"]).variants).toEqual([fallback]);
+
+    writeFileSync(source, yaml);
     expect(run(["cv", "build", "--variant", "../missing"], 3)).toMatchObject({
       ok: false,
       error: { code: "NOT_FOUND" },
@@ -1595,6 +1667,21 @@ describe("compiled jaf CLI", () => {
         code: "INVALID_CONFIG",
         details: [{ path: "variants.engineering.include.0" }],
       },
+    });
+
+    writeFileSync(source, yaml);
+    const occupied = join(
+      temp.workspace.cv,
+      `cv-default-${"0".repeat(64)}.pdf`,
+    );
+    mkdirSync(occupied);
+    expect(run(["cv", "build", "--variant", "default"]).removed).toEqual([]);
+    expect(existsSync(occupied)).toBe(true);
+    writeFileSync(temp.workspace.db, "Not a fixture database");
+    expect(run(["cv", "build", "--variant", "default"])).toMatchObject({
+      builds: [fallback],
+      removed: [],
+      warnings: [expect.stringContaining("Superseded CV renders were kept")],
     });
   }, 20_000);
 

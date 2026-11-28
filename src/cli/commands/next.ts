@@ -1,5 +1,6 @@
 import { assertRealProfile, loadConfig } from "../../config/index.js";
 import { listedLanguageCode } from "../../config/language.js";
+import { assertRealCV } from "../../cv/index.js";
 import { JafError } from "../../errors.js";
 import { confidentLanguage } from "../../prescreen/language.js";
 import { roleFamily } from "../../rank/index.js";
@@ -27,6 +28,7 @@ export const command: CommandDefinition = {
       },
     } = loadConfig(workspace);
     assertRealProfile(workspace, profile);
+    assertRealCV(workspace, profile);
     const claim = await withStore((store) => {
       store.requeueAwaitingCode(
         workers.awaiting_code_retry_minutes,

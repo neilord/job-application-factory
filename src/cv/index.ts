@@ -10,7 +10,8 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   type ConfigIssue,
   loadYamlConfig,
@@ -37,6 +38,51 @@ export function loadCVSource(
 ) {
   const source = resolve(workspace.root, profile.canonical_cv_source);
   return { source, cv: loadYamlConfig(source, cvSchema) };
+}
+
+const templateCV = fileURLToPath(
+  new URL("../../templates/cv.example.yaml", import.meta.url),
+);
+
+// Any fictional entry or summary left from the template would be rendered
+// into the candidate's PDFs, so a partial edit still counts as the example.
+export function templateCVContent(
+  cv: CanonicalCV,
+  template = loadYamlConfig(templateCV, cvSchema),
+): string[] {
+  const titles = new Set(
+    template.sections.flatMap(({ entries }) =>
+      entries.map(({ title }) => title),
+    ),
+  );
+  return [
+    ...(template.summary !== undefined && cv.summary === template.summary
+      ? ["summary"]
+      : []),
+    ...cv.sections.flatMap(({ entries }, section) =>
+      entries.flatMap(({ title }, entry) =>
+        titles.has(title) ? [`sections.${section}.entries.${entry}`] : [],
+      ),
+    ),
+  ];
+}
+
+export function assertRealCV(
+  workspace: WorkspacePaths,
+  profile: ProfileConfig,
+): void {
+  const { source, cv } = loadCVSource(workspace, profile);
+  const example = templateCVContent(cv);
+  if (example.length)
+    throw new JafError(
+      "INVALID_CONFIG",
+      "Replace the fictional example in cv.yaml with your own CV, then run jaf cv build.",
+      example.map((path) => ({
+        file: source,
+        path,
+        message: "This is the shipped example content.",
+      })) satisfies ConfigIssue[],
+    );
 }
 
 export function cvVariantNames({ sections, variants }: CanonicalCV): string[] {
@@ -257,4 +303,92 @@ export async function buildCVs(
   } finally {
     if (temporary) await rm(temporary, { recursive: true, force: true });
   }
+}
+
+export interface CVReferences {
+  sha256: ReadonlySet<string>;
+  paths: ReadonlySet<string>;
+}
+
+const renderFile = /^cv-([a-z0-9]+(?:-[a-z0-9]+)*)-([a-f0-9]{64})\.pdf$/;
+
+/**
+ * Picks generated renders that no current input produces: older renders of
+ * rebuilt variants and renders of variants the CV source no longer generates.
+ * Renders referenced by an attempt stay as evidence of what was submitted.
+ */
+export function supersededRenders(
+  files: string[],
+  {
+    rebuilt,
+    generated,
+    current,
+    references,
+  }: {
+    rebuilt: readonly string[];
+    generated: readonly string[];
+    current: ReadonlySet<string>;
+    references: CVReferences;
+  },
+): string[] {
+  return files.filter((file) => {
+    const match = renderFile.exec(file);
+    if (!match || current.has(file)) return false;
+    const [, variant = "", sha256 = ""] = match;
+    if (references.sha256.has(sha256) || references.paths.has(file))
+      return false;
+    return rebuilt.includes(variant) || !generated.includes(variant);
+  });
+}
+
+/** Removes generated renders that `jaf cv list` can never return. */
+export async function pruneCVs(
+  workspace: WorkspacePaths,
+  builds: CVBuild[],
+  references: CVReferences,
+  onlyVariant?: string,
+): Promise<string[]> {
+  const profile = loadYamlConfig(workspace.profile, profileSchema);
+  const { cv } = loadCVSource(workspace, profile);
+  const generated = cvVariantNames(cv).filter((name) => {
+    const variant = cv.variants[name];
+    return !(variant && "file" in variant);
+  });
+  const root = resolve(workspace.cv);
+  const local = (path: string) =>
+    dirname(resolve(path)) === root
+      ? [resolve(path).slice(root.length + 1)]
+      : [];
+  const supplied = Object.values(cv.variants).flatMap((variant) =>
+    "file" in variant ? [resolve(workspace.root, variant.file)] : [],
+  );
+  const files = await readdir(root).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  });
+  const stale = supersededRenders(files, {
+    rebuilt: onlyVariant === undefined ? generated : [onlyVariant],
+    generated,
+    current: new Set(
+      [...builds.map(({ path }) => path), ...supplied].flatMap(local),
+    ),
+    references: {
+      sha256: references.sha256,
+      paths: new Set([...references.paths].flatMap(local)),
+    },
+  });
+  const removed: string[] = [];
+  for (const file of stale) {
+    const path = join(root, file);
+    if (!(await lstat(path).catch(() => null))?.isFile()) continue;
+    // A viewer may hold an old render open; it can go on the next build.
+    if (
+      await rm(path).then(
+        () => true,
+        () => false,
+      )
+    )
+      removed.push(path);
+  }
+  return removed;
 }

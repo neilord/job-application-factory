@@ -959,6 +959,36 @@ export class Store {
     }));
   }
 
+  /** CV files recorded on attempts, and whether an application is in flight. */
+  cvReferences(): { active: boolean; sha256: Set<string>; paths: Set<string> } {
+    const rows = this.db
+      .prepare(`
+        SELECT released_at, cv_sha256, cv_path, cv_attachment_path FROM attempts
+        WHERE released_at IS NULL OR cv_sha256 IS NOT NULL
+          OR cv_path IS NOT NULL OR cv_attachment_path IS NOT NULL
+      `)
+      .all() as {
+      released_at: string | null;
+      cv_sha256: string | null;
+      cv_path: string | null;
+      cv_attachment_path: string | null;
+    }[];
+    const present = (values: (string | null)[]) =>
+      values.filter((value): value is string => value !== null);
+    return {
+      active: rows.some(({ released_at }) => released_at === null),
+      sha256: new Set(present(rows.map(({ cv_sha256 }) => cv_sha256))),
+      paths: new Set(
+        present(
+          rows.flatMap(({ cv_path, cv_attachment_path }) => [
+            cv_path,
+            cv_attachment_path,
+          ]),
+        ),
+      ),
+    };
+  }
+
   setupProgress(caps?: ClaimCaps) {
     return transaction(
       this.db,

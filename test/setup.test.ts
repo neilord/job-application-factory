@@ -63,6 +63,9 @@ describe("setup status", () => {
     edit(profile, "alex@example.com", "alex@fictional.example.test");
     writeFileSync(answers, "answers: []\n");
     edit(preferences, "software-engineering", "catalog-engineering");
+    edit(cvSource, "Community Library", "Fictional Library");
+    edit(cvSource, "Neighborhood Trail", "Fictional Trail");
+    edit(cvSource, "I build tools", "Alex Fictional builds tools");
   }
   async function checkStep(id: string) {
     const result = (await status()).steps.find((step) => step.id === id);
@@ -145,6 +148,25 @@ describe("setup status", () => {
     writeFileSync(answers, "answers: []");
     expect((await status()).next).toMatchObject({ step: "cv" });
     expect((await checkStep("answers")).status).toBe("done");
+  });
+
+  it("keeps the CV step open while cv.yaml holds any shipped example content", async () => {
+    personalize();
+    const source = readFileSync(cvSource, "utf8");
+    edit(cvSource, "Fictional Trail", "Neighborhood Trail");
+    expect((await status()).next).toEqual({
+      step: "cv",
+      detail:
+        "cv.yaml still contains the shipped example (sections.0.entries.1). Replace it with the candidate's CV, then run jaf cv build.",
+    });
+    writeFileSync(cvSource, source);
+    edit(cvSource, "Alex Fictional builds tools", "I build tools");
+    expect((await status()).next?.detail).toContain("example (summary)");
+    writeFileSync(cvSource, source);
+    expect((await status()).next).toMatchObject({
+      step: "cv",
+      command: "jaf cv build",
+    });
   });
 
   it("reports unchanged fields and template role families without blocking", async () => {

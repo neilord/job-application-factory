@@ -175,6 +175,10 @@ browse outside the mock ATS, or access email or other browser profiles.
     Buffer.concat(await pdf.toArray()),
   );
   await editYaml(workspace, "cv", (cv) => {
+    // jaf refuses to claim jobs while the shipped example content remains.
+    cv.summary = "Alex Example builds tools for finding public information.";
+    for (const { entries } of cv.sections)
+      for (const entry of entries) entry.title = `${entry.title} (fixture)`;
     cv.variants[spanishVariant] = { file: spanishFile };
   });
   const variants = ["engineering", spanishVariant];
