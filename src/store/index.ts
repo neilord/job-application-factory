@@ -1348,7 +1348,8 @@ export class Store {
     return {
       attempt_id: attempt.id,
       claim_token: attempt.claim_token,
-      rehearsal: Boolean(attempt.rehearsal),
+      // Effective flag: rehearsal turned on after the claim also applies.
+      rehearsal: this.rehearsalAttempt(attempt),
       resumed: true,
       job: unwrapJob(row),
       snapshot:

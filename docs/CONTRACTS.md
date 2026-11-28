@@ -438,8 +438,9 @@ interface StatsSummary {
 - Claiming is idempotent for a lost token. After STOP, drain, and stale
   reclaim, if the same `worker` with the same `worker_session` (both unset
   for an interactive claim) holds an open attempt with no click marker,
-  `claimNext` returns that attempt, its original `claim_token`, snapshot, and
-  `rehearsal` flag with `resumed: true`. With `job_id`, only an attempt on
+  `claimNext` returns that attempt, its original `claim_token`, and snapshot
+  with `resumed: true`. `rehearsal` is the effective flag: true if the attempt
+  was claimed in rehearsal or rehearsal mode is on now. With `job_id`, only an attempt on
   that job counts; otherwise the newest held attempt is returned. Nothing is
   reserved and no attempt is created; an `attempt.claim_resumed` event is
   logged. A different worker or session still gets `CONFLICT` (`not_ready`,

@@ -890,6 +890,13 @@ describe("Store", () => {
       ).toThrow(expect.objectContaining({ code: "CONFLICT" }));
     });
 
+    it("reports rehearsal on a resumed claim when rehearsal began after the claim", () => {
+      store.addJob(seed("first"));
+      expect(claim()).toMatchObject({ rehearsal: false });
+      store.setRehearsal(true);
+      expect(claim()).toMatchObject({ resumed: true, rehearsal: true });
+    });
+
     it("claims a different chosen job normally while holding another", () => {
       store.addJob(seed("first", { score: 9 }));
       const second = store.addJob(
