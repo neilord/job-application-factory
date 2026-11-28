@@ -5,6 +5,7 @@
 // Chrome against local fixtures with fictional data.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -28,6 +29,7 @@ const env = {
 };
 const paths = resolveWorkspace(workspace);
 const submissions = [];
+const uploads = [];
 const confirmation = "Fictional application received";
 
 const server = createServer(async (request, response) => {
@@ -35,7 +37,14 @@ const server = createServer(async (request, response) => {
   if (request.method === "POST") {
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
-    submissions.push(Buffer.concat(chunks).toString());
+    const body = Buffer.concat(chunks).toString();
+    if (request.url === "/upload") {
+      uploads.push(body);
+      await setTimeout(200);
+      response.writeHead(201).end();
+      return;
+    }
+    submissions.push(body);
     response.end(
       `<!doctype html><title>${confirmation}</title>${confirmation}`,
     );
@@ -658,6 +667,57 @@ try {
     ["Job board", "Friend or colleague", "Company website"],
   );
   assert.equal(byLabel(ghInspect.choices, "I consent").kind, "checkbox");
+  assert.deepEqual(
+    byLabel(ghInspect.choices, "Which tools have you used?").options,
+    ["Catalogs", "Archives"],
+  );
+  // A checked box of the same name in another form cannot satisfy this group.
+  assert.equal(
+    ghInspect.fields.find(({ id }) => id === "archives").valid,
+    false,
+  );
+  const unchecked = await editsFile("unchecked", [
+    { selector: "#archives", value: false },
+  ]);
+  assert.equal(
+    (await run(["form", "check", ...ghTarget, "--fields", unchecked])).verified,
+    false,
+  );
+
+  const cvName = "Alex Example.pdf";
+  const cv = join(workspace, cvName);
+  const cvContent = "%PDF-1.7\nFictional CV for smoke testing.\n";
+  await writeFile(cv, cvContent);
+  const attach = [
+    "form",
+    "attach",
+    ...ghTarget,
+    "--selector",
+    "#resume",
+    "--file",
+    cv,
+  ];
+  await inPage(
+    ghTab,
+    `document.querySelector('#upload-status').textContent = ${JSON.stringify(cvName)}`,
+  );
+  const staleUpload = await run(attach);
+  assert.equal(staleUpload.verified, false);
+  assert.equal(staleUpload.mode, null);
+  assert.equal(staleUpload.sha256, null);
+  await inPage(ghTab, "document.title = 'Reloading'; location.reload()");
+  await waitForTitle(ghTab, "Greenhouse-style application");
+  const attached = await run(attach);
+  assert.equal(attached.verified, true);
+  assert.equal(attached.mode, "uploaded");
+  assert.equal(attached.attempt_id, attempt_id);
+  assert.deepEqual(attached.files, [cvName]);
+  assert.equal(
+    attached.sha256,
+    createHash("sha256").update(cvContent).digest("hex"),
+  );
+  assert.equal(uploads.at(-1), cvContent);
+  assert.equal(await inPage(ghTab, "!document.querySelector('#resume')"), true);
 
   const ghChoices = [
     {
@@ -670,6 +730,8 @@ try {
     },
     { label: "How did you hear about this job?", choose: "company website" },
     { label: "I consent to the processing", choose: true },
+    { label: "Which tools have you used?", choose: ["Catalogs"] },
+    { label: "Which shifts can you work?", choose: ["Mornings"] },
   ];
   const ghEdits = await editsFile("greenhouse", [
     { selector: "#first_name", value: "Sam Example" },
@@ -683,6 +745,27 @@ try {
     ghEdits,
   ]);
   assert.equal(ghFilled.verified, true, JSON.stringify(ghFilled));
+  assert.equal(
+    (await run(["form", "check", ...ghTarget, "--fields", ghEdits])).verified,
+    true,
+  );
+  assert.equal(
+    (await run(["form", "fill", ...ghTarget, "--fields", unchecked])).verified,
+    true,
+  );
+  assert.equal(
+    await inPage(
+      ghTab,
+      "document.querySelector('#archives').validity.valueMissing",
+    ),
+    true,
+  );
+  assert.equal(
+    (await run(["form", "inspect", ...ghTarget])).fields.find(
+      ({ id }) => id === "archives",
+    ).valid,
+    true,
+  );
   assert.deepEqual(
     await inPage(
       ghTab,
@@ -706,6 +789,41 @@ try {
     "--claim-token",
     claim_token,
   ];
+  for (const [mutate, restore] of [
+    [
+      "document.querySelector('#consent').checked = false",
+      "document.querySelector('#consent').checked = true",
+    ],
+    [
+      "document.querySelector('#catalogs').checked = false",
+      "document.querySelector('#catalogs').checked = true",
+    ],
+    [
+      "document.querySelector('#archives').setCustomValidity('Unavailable')",
+      "document.querySelector('#archives').setCustomValidity('')",
+    ],
+  ]) {
+    await inPage(ghTab, mutate);
+    assert.match((await run(submit, 7)).error.message, /native validation/);
+    await inPage(ghTab, restore);
+  }
+  for (const [mutate, restore] of [
+    [
+      "document.querySelector('#upload-status').hidden = true",
+      "document.querySelector('#upload-status').hidden = false",
+    ],
+    [
+      "document.querySelector('#other_form').append(document.querySelector('#upload-status'))",
+      "document.querySelector('#application_form').append(document.querySelector('#upload-status'))",
+    ],
+  ]) {
+    await inPage(ghTab, mutate);
+    assert.match(
+      (await run(submit, 7)).error.message,
+      /does not show the CV uploaded/,
+    );
+    await inPage(ghTab, restore);
+  }
   const mismatched = await editsFile("mismatched", [
     {
       label: "Will you now or in the future require visa sponsorship?",
@@ -721,6 +839,12 @@ try {
 
   const submitted = await run([...submit, "--fields", ghEdits]);
   assert.equal(submitted.clicked, true);
+  assert.equal(submitted.attempt.cv_attachment_mode, "uploaded");
+  assert.equal(submitted.attempt.cv_sha256, attached.sha256);
+  assert.equal(
+    await readFile(submitted.attempt.cv_attachment_path, "utf8"),
+    cvContent,
+  );
   await waitForTitle(ghTab, confirmation);
   assert.equal(submissions.length, 1);
   const body = new URLSearchParams(submissions[0]);
@@ -729,6 +853,10 @@ try {
   assert.equal(body.get("cards[0][field0]"), "Yes");
   assert.equal(body.get("source"), "site");
   assert.equal(body.get("consent"), "on");
+  assert.deepEqual(body.getAll("tools"), ["catalogs"]);
+  assert.equal(body.get("mornings"), "on");
+  assert.equal(body.has("evenings"), false);
+  assert.equal(body.get("uploaded_resume"), "fixture-upload-id");
 
   // Greenhouse's hosted form: react-select comboboxes, reached through the
   // job's apply_url while its url is the employer's posting page.

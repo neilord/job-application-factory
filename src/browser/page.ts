@@ -27,6 +27,8 @@ export async function workerPage(
       "BROWSER",
       "No matching tab owned by this worker. Run jaf browser tabs.",
     );
+  if (page.url.startsWith("chrome-error:"))
+    throw new JafError("BROWSER", "The page failed to load.");
   if (!webUrl(page.url))
     throw new JafError("BROWSER", "The tab does not currently have a web URL.");
   return page;
@@ -69,6 +71,8 @@ type PageAction =
 
 // Runs in an isolated Chrome world with no module-scope dependencies.
 function pageAction(url: string, action: PageAction, limit: number) {
+  if (location.protocol === "chrome-error:")
+    return { error: "The page failed to load." };
   if (location.href !== url)
     return { error: "The tab URL changed. Read it again before continuing." };
   if (action.kind === "text") {

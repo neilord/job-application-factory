@@ -54,6 +54,7 @@ import {
   type ClaimCaps,
   type ClaimOptions,
   type ClaimOwner,
+  type CvAttachmentMode,
   type DiscoveredJob,
   type Job,
   type JobRanking,
@@ -93,6 +94,7 @@ type ActiveAttempt = AttemptState & { company_norm: string };
 interface CvAttachment {
   path: string;
   sha256: string;
+  mode: CvAttachmentMode;
 }
 
 interface Completion {
@@ -1508,7 +1510,8 @@ export class Store {
     });
 
     const finish = this.db.prepare(`
-      UPDATE attempts SET cv_attachment_pending = 0, cv_path = ?, cv_sha256 = ?, cv_attachment_path = ?
+      UPDATE attempts
+      SET cv_attachment_pending = 0, cv_path = ?, cv_sha256 = ?, cv_attachment_path = ?, cv_attachment_mode = ?
       WHERE id = ? AND released_at IS NULL
     `);
     const clearPending = this.db.prepare(
@@ -1523,7 +1526,13 @@ export class Store {
     }
     const { attachment } = result;
     const { changes } = attachment
-      ? finish.run(file, attachment.sha256, attachment.path, id)
+      ? finish.run(
+          file,
+          attachment.sha256,
+          attachment.path,
+          attachment.mode,
+          id,
+        )
       : clearPending.run(id);
     if (changes !== 1)
       throw new JafError(

@@ -1609,7 +1609,9 @@ describe("compiled jaf CLI", () => {
         built.path,
         async (path) => {
           expect(readFileSync(path)).toEqual(original);
-          return { attachment: { path: staged, sha256: built.sha256 } };
+          return {
+            attachment: { path: staged, sha256: built.sha256, mode: "input" },
+          };
         },
         first,
       );

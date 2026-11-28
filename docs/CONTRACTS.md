@@ -1197,7 +1197,9 @@ installed to test against local fixtures.
 All `form` subcommands require a tab ID and its exact current HTTP(S) URL.
 They run against the main document. See the
 [form helper guide](../skill/references/forms.md) for the edit format and
-supported controls. Each selector must identify one element.
+supported controls. Each selector must identify one element. Chrome network
+error pages return `BROWSER` with “The page failed to load.” for `browser text`
+and form operations.
 
 `form inspect` returns `fields`, `choices`, and `submit_controls`. `choices`
 lists comboboxes (`role=combobox`, `aria-autocomplete` inputs, and
@@ -1290,7 +1292,11 @@ succeeding. Choice edits never click a control that would submit its form (a
 (options seen), `details.candidates` (control labels), `label`, or
 `selector`. Results list one entry per edit in order. A value edit reports
 `{selector, matches, valid}`. A choice edit reports
-`{selector | label, matches, valid, value}`.
+`{selector | label, matches, valid, value}`. For native required checkboxes
+in the same form, an enabled required checkbox satisfies the group when
+checked. Jaf groups them by their nearest fieldset or `role=group`, or by
+their shared nonempty name outside those containers. A standalone required
+checkbox must be checked. Custom validity errors still apply.
 
 `form attach --selector <css> --file <path>` associates the attachment with an
 active unmarked attempt whose posting or application URL matches the tab URL,
@@ -1299,18 +1305,29 @@ the same site, so fill a Greenhouse job on its `apply_url` (the hosted form).
 Use `--attempt <id>` if more than one active attempt
 matches. Chrome stages a private workspace copy with the original filename in
 a detached input. It assigns the copy only while the reviewed document, input,
-and form still match.
-A verified attachment stores its SHA-256, its copy path as
-`cv_attachment_path`, and its source path as `cv_path`. The copy stays in
+and form still match. The result includes `attempt_id`, `files`, `verified`,
+`sha256`, and `mode`. Mode `"input"` means the same input holds the staged
+File. When the widget removes the input, mode `"uploaded"` requires a new,
+visible label with the exact staged filename inside the original form. The
+helper waits up to eight seconds for that label after assignment. An
+unverified attachment returns null `mode` and `sha256` and leaves any prior
+attachment record intact.
+A verified attachment stores `cv_attachment_mode`, `cv_sha256`, the copy
+path as `cv_attachment_path`, and the source path as `cv_path`. Earlier
+verified attachments are migrated to mode `"input"`. The copy stays in
 `cv/.attachments/` for Chrome and the audit record. The attempt can be marked
 or finalized after the attachment operation finishes.
 
 `form submit <attempt>` requires an active unmarked attempt and a tab URL
 that matches its stored posting or application URL, ignoring the fragment.
 It pins the native submit control, form, destination, and field values. When
-the attempt has a verified CV attachment, the form must contain that staged
-copy. It checks form validity and persists the transactional click marker
-before rechecking the pinned state and invoking the control once. With
+the attempt has a verified CV attachment, mode `"input"` requires the staged
+File in a submittable control, and mode `"uploaded"` requires the visible
+filename label inside the submitting form. Jaf checks form validity and
+persists the transactional click marker before rechecking the pinned state
+and attachment evidence and invoking the control once. During the click it
+temporarily removes `required` from unchecked members of satisfied checkbox
+groups so native validation can proceed, then restores the attributes. With
 `--fields <edits.json>` it also verifies the reviewed values belong to that form
 and match immediately before marking and clicking. Choice edits are verified
 by committed value in the same operation as the click. A mismatched choice is

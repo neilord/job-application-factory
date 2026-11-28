@@ -9,13 +9,18 @@ export interface FieldEdit {
 
 export type FormEdit = FieldEdit | ChoiceEdit;
 
-type Request =
-  | { kind: "inspect" | "assign-file" }
+export type FormRequest =
+  | { kind: "inspect" | "assign-file" | "filename" }
   | { kind: "fill" | "verify"; edits: FieldEdit[] }
   | { kind: "choice"; edit: ChoiceEdit; step: ChoiceStep }
-  | { kind: "file" | "filename"; selector: string }
+  | { kind: "file"; selector: string }
   | { kind: "submission-file"; index: number }
-  | { kind: "check-submit" | "submit"; selector: string; edits: FormEdit[] };
+  | {
+      kind: "check-submit" | "submit";
+      selector: string;
+      edits: FormEdit[];
+      uploadedFilename?: string;
+    };
 
 type Field = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
 type Submitter = HTMLButtonElement | HTMLInputElement;
@@ -35,6 +40,7 @@ interface FormReview {
     form: HTMLFormElement | null;
     staging: HTMLInputElement;
     selector: string;
+    filenameWasVisible?: boolean;
   };
   submission?: {
     submitter: Submitter;
@@ -45,16 +51,46 @@ interface FormReview {
   };
 }
 
+// Serialized into the isolated world and shared by native and choice edits.
+export function satisfiedCheckbox(field: Element): field is HTMLInputElement {
+  if (
+    !(field instanceof HTMLInputElement) ||
+    field.type !== "checkbox" ||
+    !field.validity.valueMissing ||
+    field.validity.customError ||
+    field.closest(":disabled, [inert], [aria-disabled=true]")
+  )
+    return false;
+  const groupSelector = "fieldset, [role=group]";
+  const group = field.closest(groupSelector);
+  if (!group && !field.name) return false;
+  const selector = "input[type=checkbox][required]";
+  const candidates = (group ?? document).querySelectorAll<HTMLInputElement>(
+    group ? selector : `${selector}[name=${CSS.escape(field.name)}]`,
+  );
+  return Array.from(candidates).some(
+    (peer) =>
+      peer.checked &&
+      peer.form === field.form &&
+      peer.closest(groupSelector) === group &&
+      peer.willValidate &&
+      !peer.closest("[inert], [aria-disabled=true]"),
+  );
+}
+
 // Runs inside a page's isolated world. Keep all runtime dependencies inside
 // this function. The choice kit is built in the page and passed in.
 export function formAction(
   this: FormReview,
   url: string,
   kit: ChoiceKit,
-  request: Request,
+  satisfied: typeof satisfiedCheckbox,
+  request: FormRequest,
 ) {
   const review = this;
   function documentError() {
+    if (location.protocol === "chrome-error:")
+      return { error: "The page failed to load." };
     if (location.href !== url) return { error: "The tab URL changed." };
     if (
       review.document !== document ||
@@ -76,6 +112,26 @@ export function formAction(
       visibilityProperty: true,
       opacityProperty: true,
     });
+  }
+
+  function showsFilename(form: HTMLFormElement | null, filename: string) {
+    if (!form?.isConnected) return false;
+    const text = document.createTreeWalker(form, NodeFilter.SHOW_TEXT);
+    for (let node = text.nextNode(); node; node = text.nextNode()) {
+      const parent = node.parentElement;
+      if (
+        node.textContent?.trim() === filename &&
+        parent &&
+        !parent.closest("script, style") &&
+        visible(parent)
+      )
+        return true;
+    }
+    return false;
+  }
+
+  function fieldValid(field: Field): boolean {
+    return field.validity.valid || satisfied(field);
   }
 
   function fieldValue(field: Field): FieldValue {
@@ -191,6 +247,14 @@ export function formAction(
     return documentError();
   }
 
+  function formElements(form: HTMLFormElement): HTMLFormControlsCollection {
+    // A named control can shadow properties on HTMLFormElement.
+    return Object.getOwnPropertyDescriptor(
+      HTMLFormElement.prototype,
+      "elements",
+    )?.get?.call(form) as HTMLFormControlsCollection;
+  }
+
   function submissionState(
     submitter: Submitter,
     form: HTMLFormElement,
@@ -198,11 +262,6 @@ export function formAction(
   ) {
     const formAttribute = (name: string) =>
       Element.prototype.getAttribute.call(form, name);
-    // A named control can shadow properties on HTMLFormElement.
-    const elements = Object.getOwnPropertyDescriptor(
-      HTMLFormElement.prototype,
-      "elements",
-    )?.get?.call(form) as HTMLFormControlsCollection;
     return {
       submitter,
       form,
@@ -218,7 +277,7 @@ export function formAction(
         submitter.name,
         submitter.value,
       ]),
-      controls: Array.from(elements)
+      controls: Array.from(formElements(form))
         .filter(
           (field): field is Field =>
             field.matches(controls) && field !== submitter,
@@ -257,7 +316,7 @@ export function formAction(
       attachment.input.type !== "file" ||
       attachment.input.form !== attachment.form ||
       !enabled(attachment.input) ||
-      !attachment.staging.files?.length
+      !attachment.staging.files?.[0]
     )
       return {
         error:
@@ -265,8 +324,43 @@ export function formAction(
       };
     // CDP loaded the file into a detached input. Only this guarded evaluation
     // can assign it to the reviewed application control.
+    attachment.filenameWasVisible = showsFilename(
+      attachment.form,
+      attachment.staging.files[0].name,
+    );
     attachment.input.files = attachment.staging.files;
     return notify(attachment.input) ?? {};
+  }
+
+  if (request.kind === "filename") {
+    const attachment = review.attachment;
+    const staged = attachment?.staging.files?.[0];
+    if (!attachment || !staged)
+      return { error: "Chrome could not stage the attachment." };
+    const { input, form, selector, filenameWasVisible } = attachment;
+    if (!input.isConnected) {
+      const canVerifyUpload = filenameWasVisible === false && form?.isConnected;
+      const uploaded = canVerifyUpload && showsFilename(form, staged.name);
+      return {
+        files: uploaded ? [staged.name] : [],
+        mode: uploaded ? "uploaded" : null,
+        pending: Boolean(canVerifyUpload && !uploaded),
+      };
+    }
+    if (
+      select(selector) !== input ||
+      input.type !== "file" ||
+      input.form !== form ||
+      !enabled(input)
+    )
+      return {
+        error: "The file input changed. Inspect the form before continuing.",
+      };
+    return {
+      files: fieldValue(input),
+      mode:
+        input.files?.length === 1 && input.files[0] === staged ? "input" : null,
+    };
   }
 
   if (request.kind === "submission-file") {
@@ -329,7 +423,7 @@ export function formAction(
           required:
             field.required || field.getAttribute("aria-required") === "true",
           disabled: !enabled(field),
-          valid: field.validity.valid,
+          valid: fieldValid(field),
           value: fieldValue(field),
           ...(field instanceof HTMLSelectElement
             ? { options: options(field) }
@@ -404,7 +498,7 @@ export function formAction(
           {
             selector,
             matches: matchesValue(field, value),
-            valid: field.validity.valid,
+            valid: fieldValid(field),
           },
         ];
       }),
@@ -413,26 +507,13 @@ export function formAction(
 
   if (!("selector" in request)) return { error: "Expected a field selector." };
   const element = select(request.selector);
-  if (request.kind === "file" || request.kind === "filename") {
+  if (request.kind === "file") {
     if (
       !(element instanceof HTMLInputElement) ||
       element.type !== "file" ||
       !enabled(element)
     )
       return { error: "The selector must identify an enabled file input." };
-    if (request.kind === "filename") {
-      const attachment = review.attachment;
-      if (attachment?.input !== element || attachment.form !== element.form)
-        return {
-          error: "The file input changed. Inspect the form before continuing.",
-        };
-      return {
-        files: fieldValue(element),
-        matchesStaged:
-          element.files?.length === 1 &&
-          element.files[0] === attachment.staging.files?.[0],
-      };
-    }
     const staging = document.createElement("input");
     staging.type = "file";
     review.attachment = {
@@ -454,8 +535,27 @@ export function formAction(
       error:
         "The selector must identify a visible, enabled submit control with a form.",
     };
-  if (Element.prototype.matches.call(element.form, ":invalid"))
-    return { error: "At least one field fails the form's native validation." };
+  const satisfiedRequired: HTMLInputElement[] = [];
+  if (Element.prototype.matches.call(element.form, ":invalid")) {
+    for (const field of formElements(element.form)) {
+      // A fieldset reflects its descendants' validity and cannot block submit itself.
+      if (field instanceof HTMLFieldSetElement || !field.matches(":invalid"))
+        continue;
+      if (!satisfied(field))
+        return {
+          error: "At least one field fails the form's native validation.",
+        };
+      satisfiedRequired.push(field);
+    }
+  }
+  if (
+    "uploadedFilename" in request &&
+    request.uploadedFilename !== undefined &&
+    !showsFilename(element.form, request.uploadedFilename)
+  )
+    return {
+      error: "The form does not show the CV uploaded for this attempt.",
+    };
   if ("edits" in request) {
     const mismatches = request.edits
       .filter((edit) => {
@@ -511,6 +611,18 @@ export function formAction(
       error:
         "The reviewed submit control, form, destination, or field values changed.",
     };
-  element.click();
+  // Native submission would still reject the unchecked members. Suspend only
+  // their required constraints for this click, then restore the attributes.
+  const required = satisfiedRequired.map(
+    (field) => field.getAttribute("required") ?? "",
+  );
+  try {
+    for (const field of satisfiedRequired) field.required = false;
+    element.click();
+  } finally {
+    satisfiedRequired.forEach((field, index) => {
+      field.setAttribute("required", required[index] ?? "");
+    });
+  }
   return { clicked: true };
 }

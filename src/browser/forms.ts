@@ -5,7 +5,7 @@ import { basename, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { WorkspacePaths } from "../config/workspace.js";
 import { JafError } from "../errors.js";
-import type { Attempt } from "../store/types.js";
+import type { Attempt, CvAttachmentMode } from "../store/types.js";
 import {
   type ChoiceEdit,
   type ChoiceKind,
@@ -14,17 +14,22 @@ import {
   type Point,
   selectedButtons,
 } from "./choices.js";
-import { type FieldEdit, type FormEdit, formAction } from "./document.js";
+import {
+  type FieldEdit,
+  type FormEdit,
+  type FormRequest,
+  formAction,
+  satisfiedCheckbox,
+} from "./document.js";
 import { withBrowser } from "./index.js";
 import { workerPage } from "./page.js";
 import { browserWorker, requireBrowserActive } from "./tabs.js";
 
-type Request = Parameters<typeof formAction>[2];
 interface Evaluated {
   result: { objectId?: string; className?: string; value?: unknown };
   exceptionDetails?: unknown;
 }
-type Evaluate = (request: Request) => Promise<Evaluated["result"]>;
+type Evaluate = (request: FormRequest) => Promise<Evaluated["result"]>;
 // Trusted pointer and keyboard input for widgets that ignore scripted events.
 interface PageInput {
   focus: () => Promise<void>;
@@ -70,7 +75,12 @@ async function withForm<T>(
       { frameId: frame.id, worldName: "jaf-forms" },
     );
     const { result: action } = await send<Evaluated>("Runtime.evaluate", {
-      expression: `(${formAction.toString()}).bind({ document, root: document.documentElement }, ${JSON.stringify(url)}, (${choiceKit.toString()})(${matchOption.toString()}, ${selectedButtons.toString()}))`,
+      expression: `((satisfiedCheckbox) => (${formAction.toString()}).bind(
+        { document, root: document.documentElement },
+        ${JSON.stringify(url)},
+        (${choiceKit.toString()})(${matchOption.toString()}, ${selectedButtons.toString()}, satisfiedCheckbox),
+        satisfiedCheckbox,
+      ))(${satisfiedCheckbox.toString()})`,
       contextId: executionContextId,
     });
     const current = await mainFrame();
@@ -81,7 +91,7 @@ async function withForm<T>(
     )
       throw new JafError("BROWSER", "The tab document changed.");
 
-    const evaluate = async (request: Request) => {
+    const evaluate = async (request: FormRequest) => {
       if (request.kind !== "submit") requireBrowserActive(workspace);
       const evaluated = await send<Evaluated>("Runtime.callFunctionOn", {
         objectId: action.objectId,
@@ -178,6 +188,7 @@ const openTime = 1_000;
 const commitTimeout = 3_000;
 const pollInterval = 100;
 const settleTime = 2_000;
+const uploadTimeout = 8_000;
 
 function detailsOf(error: unknown): Record<string, unknown> | undefined {
   if (!(error instanceof JafError)) return undefined;
@@ -199,7 +210,9 @@ async function choose(
   edit: ChoiceEdit,
   attempt = 1,
 ): Promise<void> {
-  const step = async (phase: Extract<Request, { kind: "choice" }>["step"]) =>
+  const step = async (
+    phase: Extract<FormRequest, { kind: "choice" }>["step"],
+  ) =>
     (await evaluate({ kind: "choice", edit, step: phase })).value as StepResult;
   const failure = (message: string, details: object = {}) =>
     new JafError("BROWSER", message, { ...editKey(edit), ...details });
@@ -496,15 +509,25 @@ export async function attachFile(
             "Chrome did not return the file input.",
           );
         await setFile(objectId, staged);
-        const { files, matchesStaged } = (
-          await evaluate({ kind: "filename", selector })
-        ).value as { files: string[]; matchesStaged: boolean };
-        verified = matchesStaged && files[0] === basename(staged);
-        return {
-          files,
-          verified,
-          attachment: verified ? { path: staged, sha256 } : null,
-        };
+        const deadline = performance.now() + uploadTimeout;
+        for (;;) {
+          const { files, mode, pending } = (
+            await evaluate({ kind: "filename" })
+          ).value as {
+            files: string[];
+            mode: CvAttachmentMode | null;
+            pending?: boolean;
+          };
+          if (!pending || performance.now() >= deadline) {
+            const attachment =
+              mode && files[0] === basename(staged)
+                ? { path: staged, sha256, mode }
+                : null;
+            verified = attachment !== null;
+            return { files, verified, attachment };
+          }
+          await sleep(pollInterval);
+        }
       },
     );
   } finally {
@@ -519,7 +542,7 @@ export async function submitForm(
   selector: string,
   edits: FormEdit[],
   markClick: () => Attempt,
-  expectedAttachment: string | null = null,
+  expectedAttachment: { path: string; mode: CvAttachmentMode } | null = null,
   worker = browserWorker(),
 ) {
   return withForm(
@@ -528,8 +551,15 @@ export async function submitForm(
     url,
     worker,
     async (evaluate, _setFile, filePath) => {
-      await evaluate({ kind: "check-submit", selector, edits });
-      if (expectedAttachment !== null) {
+      const review = {
+        selector,
+        edits,
+        ...(expectedAttachment?.mode === "uploaded"
+          ? { uploadedFilename: basename(expectedAttachment.path) }
+          : {}),
+      };
+      await evaluate({ kind: "check-submit", ...review });
+      if (expectedAttachment?.mode === "input") {
         // Read paths from the pinned File objects, which are rechecked at click.
         for (let index = 0; ; index++) {
           const { objectId } = await evaluate({
@@ -541,12 +571,12 @@ export async function submitForm(
               "BROWSER",
               "The form does not contain the CV attached to this attempt.",
             );
-          if ((await filePath(objectId)) === expectedAttachment) break;
+          if ((await filePath(objectId)) === expectedAttachment.path) break;
         }
       }
       const attempt = markClick();
       try {
-        const { value } = await evaluate({ kind: "submit", selector, edits });
+        const { value } = await evaluate({ kind: "submit", ...review });
         if ((value as { clicked?: boolean } | undefined)?.clicked !== true)
           throw new JafError("BROWSER", "Chrome did not confirm the click.");
         return { attempt, clicked: true };

@@ -6,7 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { boardUrl } from "../src/registry/schema.js";
 import { Store } from "../src/store/index.js";
 import type { ClaimCaps } from "../src/store/types.js";
-import { migrations, seed, temporaryWorkspace } from "./workspace.js";
+import {
+  migrations,
+  seed,
+  seedLegacyDatabase,
+  temporaryWorkspace,
+} from "./workspace.js";
 
 const worker = "worker-a";
 const caps = { per_company: 1, daily: null };
@@ -651,6 +656,7 @@ describe("Store", () => {
     writeFileSync(original, "Original CV contents");
     const attachment = {
       path: join(temp.workspace.root, "attachment.pdf"),
+      mode: "uploaded" as const,
       sha256: createHash("sha256").update("Original CV contents").digest("hex"),
     };
     const upload = Promise.withResolvers<{ attachment: typeof attachment }>();
@@ -689,6 +695,7 @@ describe("Store", () => {
         cv_path: original,
         cv_sha256: attachment.sha256,
         cv_attachment_path: attachment.path,
+        cv_attachment_mode: "uploaded",
         warnings: [expect.stringContaining("source CV changed")],
       },
     );
@@ -1150,4 +1157,42 @@ describe("Store", () => {
       expect(store.getJob(other.id)?.status).toBe("ready");
     });
   });
+});
+
+it("keeps existing CV attachments in input mode when opening a legacy database", () => {
+  const temp = temporaryWorkspace();
+  try {
+    seedLegacyDatabase(temp.workspace.db, 8, (db) =>
+      db.exec(`
+        INSERT INTO boards (id, ats, slug, company, url, added_by)
+          VALUES (1, 'ashby', 'example', 'Example Company', 'https://example.com/board', 'test');
+        INSERT INTO jobs (id, board_id, ats, ats_job_id, company_norm, title, title_norm, fingerprint,
+            url, first_seen_at, score, score_breakdown, status)
+          VALUES (1, 1, 'ashby', 'legacy', 'example company', 'Software Engineer', 'software engineer',
+            '["example company","software engineer"]', 'https://example.com/legacy',
+            '2026-01-01T00:00:00.000Z', 1, '{}', 'claimed');
+        INSERT INTO attempts (id, job_id, worker, claim_token, claimed_at,
+            released_at, cv_attachment_path)
+          VALUES
+            (1, 1, 'worker-a', 'active-test-token', '2026-01-01T00:00:00.000Z', NULL, 'staged.pdf'),
+            (2, 1, 'worker-a', 'released-test-token', '2026-01-01T00:00:00.000Z',
+              '2026-01-01T00:05:00.000Z', NULL);
+      `),
+    );
+    const store = Store.open(temp.workspace);
+    try {
+      expect(store.getAttempt(1)).toMatchObject({
+        cv_attachment_path: "staged.pdf",
+        cv_attachment_mode: "input",
+      });
+      expect(store.getAttempt(2)).toMatchObject({
+        cv_attachment_path: null,
+        cv_attachment_mode: null,
+      });
+    } finally {
+      store.close();
+    }
+  } finally {
+    temp.cleanup();
+  }
 });

@@ -140,7 +140,11 @@ export const command: CommandDefinition = {
           (source) => attachFile(workspace, tab, url, control, source, worker),
           number,
         );
-        return { ...result, sha256: attachment?.sha256 ?? null };
+        return {
+          ...result,
+          sha256: attachment?.sha256 ?? null,
+          mode: attachment?.mode ?? null,
+        };
       });
     }
     if (subcommand === "submit") {
@@ -202,7 +206,12 @@ export const command: CommandDefinition = {
               marked = true;
               return markedAttempt;
             },
-            attempt.cv_attachment_path,
+            attempt.cv_attachment_path === null
+              ? null
+              : {
+                  path: attempt.cv_attachment_path,
+                  mode: attempt.cv_attachment_mode ?? "input",
+                },
             worker,
           );
         } catch (error) {

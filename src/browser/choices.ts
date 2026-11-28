@@ -178,6 +178,7 @@ export type ChoiceStep =
 export function choiceKit(
   match: typeof matchOption,
   selection: typeof selectedButtons,
+  satisfiedCheckbox: (field: Element) => boolean,
 ) {
   interface ChoiceOption {
     element: HTMLElement;
@@ -440,6 +441,7 @@ export function choiceKit(
       unknown,
       { container?: HTMLElement; items: HTMLElement[] }
     >();
+    const named = new Map<HTMLFormElement | null, Map<string, HTMLElement>>();
     for (const element of members) {
       const container =
         element.closest<HTMLElement>(
@@ -451,10 +453,14 @@ export function choiceKit(
         element instanceof HTMLInputElement && element.name
           ? `${kind}:${element.name}`
           : undefined;
-      const form =
-        element instanceof HTMLInputElement ? element.form : undefined;
-      let key: unknown = container ?? element;
-      if (!container && name) key = `${name}\u0000${form ? "form" : "doc"}`;
+      let key = container ?? element;
+      if (!container && name && element instanceof HTMLInputElement) {
+        const names = named.get(element.form) ?? new Map<string, HTMLElement>();
+        const first = names.get(name) ?? element;
+        names.set(name, first);
+        named.set(element.form, names);
+        key = first;
+      }
       if (
         !container &&
         !name &&
@@ -832,7 +838,9 @@ export function choiceKit(
             element instanceof HTMLInputElement ||
             element instanceof HTMLSelectElement ||
             element instanceof HTMLTextAreaElement
-          ) || element.validity.valid,
+          ) ||
+          element.validity.valid ||
+          satisfiedCheckbox(element),
       ) &&
       ![choice.element, choice.container, choice.input].some(
         (element) => element?.getAttribute("aria-invalid") === "true",
