@@ -384,8 +384,11 @@ export function formAction(
       };
     // CDP loaded the file into a detached input. Only this guarded evaluation
     // can assign it to the reviewed application control.
+    // A name already shown anywhere in the form (another uploader, a stale
+    // label) could not prove this upload, so such an attachment stays
+    // unverified. The new name must then appear in this uploader's scope.
     attachment.filenameWasVisible = showsFilename(
-      attachment.scope,
+      attachment.form,
       attachment.staging.files[0].name,
     );
     attachment.input.files = attachment.staging.files;

@@ -1399,7 +1399,8 @@ visible label with the exact staged filename inside the uploader's own
 container: the input's nearest `role=group`, fieldset, or `data-field-path`
 element that holds no other file input, else its largest ancestor below the
 form that holds no other file input. A filename shown by another uploader
-(the cover letter) does not count. The helper waits up to eight seconds for
+(the cover letter) does not count, and when the name already shows anywhere
+in the form before assignment the attachment stays unverified. The helper waits up to eight seconds for
 that label after assignment, and stores a selector for the container as
 `attempts.cv_attachment_scope`. The filename is the only evidence: jaf
 cannot see whether the site accepted the file's content or finished a
