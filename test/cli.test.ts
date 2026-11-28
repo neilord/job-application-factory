@@ -965,6 +965,44 @@ describe("compiled jaf CLI", () => {
     ]);
   });
 
+  it("disables and enables a board from the CLI", () => {
+    run(["init"]);
+    const store = Store.open(temp.workspace);
+    let job: number;
+    try {
+      // The fixture job registers its own board, ashby:fixture.
+      job = store.addJob(seed("one", { company: "Fixture" })).job.id;
+    } finally {
+      store.close();
+    }
+    expect(run(["boards", "disable", "ashby", "Fixture"])).toMatchObject({
+      ok: true,
+      board: { ats: "ashby", slug: "fixture", status: "disabled" },
+      changed: true,
+      open_jobs: 1,
+    });
+    expect(run(["boards", "list"]).boards).toEqual([
+      expect.objectContaining({ slug: "fixture", status: "disabled" }),
+    ]);
+    expect(run(["queue"]).jobs).toEqual([]);
+    expect(run(["boards", "disable", "ashby", "missing"], 3).error.code).toBe(
+      "NOT_FOUND",
+    );
+    expect(run(["boards", "disable", "ashby"], 2).error.code).toBe("USAGE");
+    const enabled = spawnSync(
+      process.execPath,
+      [cli, "boards", "enable", "ashby", "fixture"],
+      { cwd: temp.workspace.root, env: temp.env, encoding: "utf8" },
+    );
+    expect(enabled.status, enabled.stderr).toBe(0);
+    expect(enabled.stdout).toBe(
+      "Enabled ashby:fixture. Discovery includes it and its 1 open job(s) can be queued again.\n",
+    );
+    expect(run(["queue"]).jobs.map(({ id }: { id: number }) => id)).toEqual([
+      job,
+    ]);
+  });
+
   it("names every job a fingerprint dismissal covers and restores their status", () => {
     run(["init"]);
     const store = Store.open(temp.workspace);

@@ -75,7 +75,10 @@ the shipped template. If you stopped the workspace, setup reports
    board it can verify and reports failures with reasons. It aims for 100 new
    boards by default, asking the agent in up to 3 rounds and skipping boards
    already registered. Use `jaf scout --count 10` for a smaller first run
-   and review the results with `jaf boards list`. If scout fails due to
+   and review the results with `jaf boards list`. Stop using an off-target
+   board with `jaf boards disable <ats> <slug>`: discovery skips it and its
+   jobs leave the queue without being deleted (`jaf boards enable` undoes
+   it). If scout fails due to
    network or process restrictions in a sandboxed agent, grant the required
    permissions or run it from a normal terminal. You can also register known
    matches with `jaf boards add <ats> <slug> --company <name>`. ATS coverage

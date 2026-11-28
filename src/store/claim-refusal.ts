@@ -6,6 +6,7 @@ export const claimRefusalReasons = [
   "closed",
   "not_ready",
   "dismissed",
+  "board_disabled",
   "duplicate",
   "ats_hold",
   "company_cap",
@@ -20,6 +21,7 @@ export interface ClaimFacts {
   status: string;
   closed: boolean;
   dismissed: boolean;
+  board_disabled: boolean;
   duplicate: boolean;
   hold_until: string | null;
   company_used: number;
@@ -70,6 +72,11 @@ export function claimRefusal(facts: ClaimFacts): ClaimRefusal | null {
     return refuse(
       "dismissed",
       "it is dismissed. Restore it with jaf jobs restore first.",
+    );
+  if (facts.board_disabled)
+    return refuse(
+      "board_disabled",
+      "its board is disabled. Enable it with jaf boards enable first.",
     );
   if (facts.duplicate)
     return refuse(

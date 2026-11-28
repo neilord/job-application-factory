@@ -39,16 +39,20 @@ export const command: CommandDefinition = {
       throw new JafError("USAGE", "--limit must be a positive integer.");
     return context.withStore(async (store) => {
       const http = PublicHttp.forWorkspace(context.workspace);
-      const boards = store
+      const candidates = store
         .listBoards(ats)
         .filter(
-          (board) =>
-            board.ats !== "manual" &&
-            board.status === "active" &&
-            (!slug || board.slug === slug),
+          (board) => board.ats !== "manual" && (!slug || board.slug === slug),
         );
-      if (slug && !boards.length)
+      const boards = candidates.filter((board) => board.status === "active");
+      if (slug && !boards.length) {
+        if (ats && store.getBoard(ats, slug)?.status === "disabled")
+          throw new JafError(
+            "CONFLICT",
+            `Board is disabled. Run jaf boards enable ${ats} ${slug} first.`,
+          );
         throw new JafError("NOT_FOUND", "Active board is not registered.");
+      }
       const registered = slug
         ? boards
         : boards.filter((board) => registeredSpec(board));
@@ -96,6 +100,7 @@ export const command: CommandDefinition = {
           })),
         ),
         skipped: boards.length - registered.length,
+        disabled: candidates.length - boards.length,
         totals: {
           boards: selected.length,
           succeeded: results.length,

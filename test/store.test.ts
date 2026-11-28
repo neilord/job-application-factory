@@ -3,6 +3,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { boardUrl } from "../src/registry/schema.js";
 import { Store } from "../src/store/index.js";
 import type { ClaimCaps } from "../src/store/types.js";
 import { migrations, seed, temporaryWorkspace } from "./workspace.js";
@@ -773,6 +774,86 @@ describe("Store", () => {
       { key: "2025-01-02", status: "SUBMITTED", count: 1 },
       { key: "2025-01-03", status: "claimed", count: 1 },
     ]);
+  });
+
+  describe("disabling a board", () => {
+    const open = { per_company: 3, daily: null };
+
+    it("excludes its open jobs from the queue and claims without deleting them", () => {
+      const kept = store.addJob(seed("kept", { score: 1 })).job;
+      const off = store.addJob(
+        seed("off", { company: "Off Target Example", score: 9 }),
+      ).job;
+      const slug = "off-target-example";
+      expect(store.setBoardEnabled("ashby", slug, false)).toMatchObject({
+        board: { slug, status: "disabled" },
+        changed: true,
+        open_jobs: 1,
+        claimed_jobs: 0,
+      });
+      expect(store.setBoardEnabled("ashby", slug, false).changed).toBe(false);
+      expect(store.getBoard("ashby", slug)?.status).toBe("disabled");
+      expect(store.previewQueue(open, 10).jobs.map(({ id }) => id)).toEqual([
+        kept.id,
+      ]);
+      expect(store.claimableSlots(open, 10)).toBe(1);
+      expect(() =>
+        store.claimNext({ worker, caps: open, job_id: off.id }),
+      ).toThrow(
+        expect.objectContaining({
+          code: "CONFLICT",
+          details: { job_id: off.id, reason: "board_disabled" },
+        }),
+      );
+      expect(store.getJob(off.id)).toMatchObject({ status: "ready" });
+      expect(
+        store.screenJobs(() => ({ findings: [] })).map(({ job_id }) => job_id),
+      ).not.toContain(off.id);
+      expect(store.setBoardEnabled("ashby", slug, true)).toMatchObject({
+        board: { status: "active" },
+        changed: true,
+      });
+      expect(store.previewQueue(open, 10).jobs.map(({ id }) => id)).toEqual([
+        off.id,
+        kept.id,
+      ]);
+      expect(
+        inspect((db) =>
+          db
+            .prepare(
+              "SELECT kind FROM events WHERE kind LIKE 'board.%abled' ORDER BY id",
+            )
+            .all()
+            .map(({ kind }) => kind),
+        ),
+      ).toEqual(["board.disabled", "board.enabled"]);
+    });
+
+    it("leaves a live claim alone and reports it", () => {
+      store.addJob(seed("live"));
+      const held = claim();
+      expect(
+        store.setBoardEnabled("ashby", "example-company", false),
+      ).toMatchObject({ open_jobs: 1, claimed_jobs: 1 });
+      expect(store.getAttempt(held.attempt_id)?.released_at).toBeNull();
+      expect(() => store.setBoardEnabled("ashby", "missing", false)).toThrow(
+        expect.objectContaining({ code: "NOT_FOUND" }),
+      );
+    });
+
+    it("keeps a disabled board disabled when it is registered again", () => {
+      const spec = {
+        ats: "greenhouse",
+        slug: "example",
+        company: "Example Company",
+      } as const;
+      const board = { ...spec, url: boardUrl(spec), added_by: "test" };
+      store.registerBoard(board);
+      store.setBoardEnabled(spec.ats, spec.slug, false);
+      store.registerBoard(board);
+      expect(store.importBoards([board])).toMatchObject({ existing: 1 });
+      expect(store.getBoard(spec.ats, spec.slug)?.status).toBe("disabled");
+    });
   });
 
   describe("recovering a lost claim token", () => {

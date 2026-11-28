@@ -251,6 +251,16 @@ class Store {
 
   addJob(input: AddJobInput): { job: Job; snapshot: JobSnapshot | null };
   addManualJobs(postings: ManualJob[]): { jobs: ManualJobResult[] };
+  setBoardEnabled(
+    ats: string,
+    slug: string,
+    enabled: boolean,
+  ): {
+    board: Board;
+    changed: boolean;
+    open_jobs: number;
+    claimed_jobs: number;
+  };
   dismissJob(
     jobId: number,
     reason: string | null,
@@ -420,7 +430,7 @@ interface StatsSummary {
   `NOT_FOUND` and STOP returns `STOPPED`. Any other refusal returns
   `CONFLICT` with `details: { job_id, reason, ... }`, where `reason` is the
   first failing check in this order: `closed`, `not_ready` (with `status`),
-  `dismissed`, `duplicate`, `ats_hold` (with `until`), `company_cap` and
+  `dismissed`, `board_disabled`, `duplicate`, `ats_hold` (with `until`), `company_cap` and
   `daily_cap` (with `used` and `cap`), then `not_eligible` as a fallback.
   Unlike the default claim, a reached daily cap is a refusal rather than a
   null result. The `attempt.claimed` event payload adds `chosen: true`. `claimableSlots` is a dry run that counts
@@ -789,6 +799,8 @@ jaf boards list [--ats <ats>]
 jaf boards validate [<ats> <slug>]
 jaf boards import <pack.json|example>
 jaf boards import registry [--countries <ISO,...>] [--remote]
+jaf boards disable <ats> <slug>
+jaf boards enable <ats> <slug>
 jaf scout [--count <1–100>]
 jaf discover [--ats <ats> [--slug <slug>]]
 ```
@@ -819,8 +831,25 @@ boards and `matched` those that passed the filter.
 successful public feed read. Empty feeds are accepted. `boards validate`
 checks the feed again and reports its posting count. `discover` refreshes
 registered active boards. Untargeted discovery reports how many manually
-seeded or unsupported boards it skipped. Register a supported seed board by
-using the same ATS, slug, and company with `boards add`.
+seeded or unsupported boards it skipped in `skipped`, and disabled boards in
+`disabled`. Register a supported seed board by using the same ATS, slug, and
+company with `boards add`.
+
+`boards disable <ats> <slug>` stops using a registered board without deleting
+it, for example an off-target employer added by scout. The board's `status`
+becomes `disabled` (shown by `boards list`; the column has existed since
+migration 001, so no migration is involved). `discover` skips it, and
+`discover --ats <ats> --slug <slug>` on it returns `CONFLICT`. Its jobs stay
+stored but are excluded from `queue`, claims (`next --claim --job` refuses
+with reason `board_disabled`), and `screen`. A claim already in progress
+continues normally. `boards enable` restores `status: "active"`; its open
+jobs return to the queue, and the next `discover` refreshes the board and
+closes postings that disappeared meanwhile. Both return `{ board, changed,
+open_jobs, claimed_jobs }`, where `changed` is false when the board already
+had that state, and log `board.disabled` or `board.enabled`. An unknown board
+returns `NOT_FOUND`. Re-registering a board (`boards add`, `boards import`,
+`scout`) never re-enables it, and scout treats a disabled board as already
+registered, so it is not proposed again.
 
 Scout reads `preferences.yaml` and uses its configured Codex CLI or Claude
 Code agent. The prompt contains role, location, work mode, seniority, company,

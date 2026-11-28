@@ -191,9 +191,13 @@ const companyUsage = `COALESCE(c.reserved + c.submitted, 0) + (
   WHERE other.company_norm = j.company_norm AND ${possibleSubmission}
     AND a.status IS NOT 'SUBMITTED'
 )`;
+// Jobs from a disabled board stay stored but never reach the queue.
+const boardDisabled = (job: string) =>
+  `EXISTS (SELECT 1 FROM boards b WHERE b.id = ${job}.board_id AND b.status <> 'active')`;
 const readyJobFilter = `
   FROM jobs j LEFT JOIN company_caps c ON c.company_norm = j.company_norm
   WHERE j.status = 'ready' AND j.closed_at IS NULL
+    AND NOT ${boardDisabled("j")}
     AND ${companyUsage} < ?
     AND j.fingerprint NOT IN (SELECT fingerprint FROM (${dismissedFingerprints}))
     AND NOT EXISTS (SELECT 1 FROM ats_holds h WHERE h.ats = j.ats AND h.until_at > ?)
@@ -451,6 +455,45 @@ export class Store {
         ats: board.ats,
       });
       return saved;
+    });
+  }
+
+  /**
+   * Disables or re-enables a registered board. Discovery skips a disabled
+   * board and the queue excludes its jobs; nothing is deleted, and claims
+   * already made continue normally.
+   */
+  setBoardEnabled(ats: string, slug: string, enabled: boolean) {
+    return transaction(this.db, () => {
+      const board = this.getBoard(ats, slug);
+      if (!board) throw new JafError("NOT_FOUND", "Board is not registered.");
+      const status = enabled ? "active" : "disabled";
+      const changed = board.status !== status;
+      if (changed) {
+        this.db
+          .prepare("UPDATE boards SET status = ? WHERE id = ?")
+          .run(status, board.id);
+        this.event(
+          new Date().toISOString(),
+          enabled ? "boards enable" : "boards disable",
+          enabled ? "board.enabled" : "board.disabled",
+          board.id,
+          { ats, slug },
+        );
+      }
+      const counts = this.db
+        .prepare(`
+        SELECT count(*) FILTER (WHERE status <> 'done') AS open_jobs,
+          count(*) FILTER (WHERE status = 'claimed') AS claimed_jobs
+        FROM jobs WHERE board_id = ? AND closed_at IS NULL
+      `)
+        .get(board.id) as { open_jobs: number; claimed_jobs: number };
+      return {
+        board: { ...board, status },
+        changed,
+        open_jobs: Number(counts.open_jobs),
+        claimed_jobs: Number(counts.claimed_jobs),
+      };
     });
   }
 
@@ -836,7 +879,8 @@ export class Store {
       const rows = this.db
         .prepare(`
         SELECT * FROM jobs
-        WHERE fingerprint NOT IN (SELECT fingerprint FROM (${dismissedFingerprints})) AND (
+        WHERE fingerprint NOT IN (SELECT fingerprint FROM (${dismissedFingerprints}))
+          AND NOT ${boardDisabled("jobs")} AND (
           status IN ('new', 'screened') OR (status IN ('ready', 'parked') AND ${managed})
         )
         ORDER BY id
@@ -1332,6 +1376,7 @@ export class Store {
       .prepare(`
       SELECT j.status, j.closed_at IS NOT NULL AS closed,
         j.fingerprint IN (SELECT fingerprint FROM (${dismissedFingerprints})) AS dismissed,
+        ${boardDisabled("j")} AS board_disabled,
         (EXISTS (
           SELECT 1 FROM attempts a
           WHERE a.claim_fingerprint = j.fingerprint AND ${protectsDuplicate}
@@ -1349,6 +1394,7 @@ export class Store {
           status: string;
           closed: number;
           dismissed: number;
+          board_disabled: number;
           duplicate: number;
           hold_until: string | null;
           company_used: number;
@@ -1361,6 +1407,7 @@ export class Store {
         status: facts.status,
         closed: Boolean(facts.closed),
         dismissed: Boolean(facts.dismissed),
+        board_disabled: Boolean(facts.board_disabled),
         duplicate: Boolean(facts.duplicate),
         hold_until: facts.hold_until,
         company_used: Number(facts.company_used),

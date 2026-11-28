@@ -329,7 +329,9 @@ failed boards by reason; and boards flagged `postings: 0` registered but have
 no open jobs. With `--json`, read `rounds`, `failure_summary`, and
 `empty_boards`. Running scout again only adds employers not yet registered. Review the results with
 `jaf boards list` and confirm any proposed preference changes before scouting
-again.
+again. If the user rejects an employer, run `jaf boards disable <ats> <slug>`:
+discovery skips the board and its jobs leave the queue but stay stored, and
+scout does not propose it again. `jaf boards enable <ats> <slug>` undoes it.
 
 If scout fails, show the user the actual error. When the operator is itself
 running inside a sandboxed agent, such as Codex with workspace-write,
