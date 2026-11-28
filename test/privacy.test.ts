@@ -43,6 +43,12 @@ it("redacts a cookie header without swallowing the next stderr line", () => {
   ).toBe(`Set-Cookie: ${redacted}\nFictional diagnostic`);
 });
 
+it("cleans secrets from URL parameters without changing the public path", () => {
+  expect(scrubText("https://example.test/receipt?token=fictional")).toBe(
+    "https://example.test/receipt",
+  );
+});
+
 it.each([" ", "_", "-"])(
   "scrubs a 64 KiB line of words joined by %j in under 100 ms",
   (joiner) => {

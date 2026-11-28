@@ -76,11 +76,11 @@ export function scrubText(text: string): string {
       /^(?=.*https?:\/\/).*(?:\b(?:e[-_ ]?mail|security|verification|confirmation|activation|one[-_ ]?time|magic)[-_ ]*(?:link|url)\b|\b(?:verify|confirm) your (?:e-mail|email|account)\b).*$/gim,
       redacted,
     )
-    .replace(labeledSecret, (_, label) => `${label}${redacted}`)
-    .replace(assignedSecret, (_, label) => `${label}${redacted}`)
     .replace(urlPattern, (url) =>
       url.search(providerKey) === -1 ? publicUrl(url) : redacted,
     )
+    .replace(labeledSecret, (_, label) => `${label}${redacted}`)
+    .replace(assignedSecret, (_, label) => `${label}${redacted}`)
     .replace(providerKey, redacted)
     .replace(
       /\b((?:\d[ -]?){4,10})(?=\s+(?:is|was) your (?:[\w-]+ ){0,2}(?:code|passcode)\b)/gi,
