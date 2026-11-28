@@ -278,7 +278,7 @@ describe("geography aliases and cities", () => {
   it("can resolve each city table name to its own valid ISO code", () => {
     for (const [code, names] of Object.entries(citiesByCountry)) {
       expect(isCountryCode(code)).toBe(true);
-      for (const city of names.split("|")) {
+      for (const city of names.split(/[|=]/u)) {
         expect(locationCountries(city), city).toEqual([code]);
       }
     }

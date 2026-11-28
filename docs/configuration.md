@@ -276,7 +276,10 @@ a configured alias supplies the countries. A US state or DC abbreviation after
 a city resolves to the US unless the table recognizes the city in the country
 with that same code. Canadian province abbreviations, such as `Toronto, ON`,
 still resolve to Canada. For bare places, the [city table](../src/geography/cities.ts) lists national
-capitals and large metro areas, with selected local spellings. It includes a
+capitals and large metro areas, with selected local spellings. Alternate names
+of one city, such as `Lisbon` and `Lisboa` or `Munich`, `München` and
+`Muenchen`, count as the same place, so a city preference matches postings
+that use any of them. It includes a
 shared name only when one city is clearly dominant, such as bare `Paris`
 for France. Names shared by major cities, such as `Santiago` or `San José`,
 need a country or a configured alias. Unrecognized places have no inferred
