@@ -918,7 +918,9 @@ defines alias precedence, region membership and city inference.
 `screen` detects language locally and lazily fills `language` (an ISO 639-1
 code or `null`) and `language_confidence` (a heuristic score from 0 to 1)
 on the latest snapshot. Both fields start as `null` on a new or migrated
-snapshot. No posting is re-fetched for language detection.
+snapshot. No posting is re-fetched for language detection. Detection runs
+only for a posting that no rule gate fails; a parked posting keeps `null`
+until a later screen passes it.
 
 All rule gates still run. Rule gates skip clauses under preferred
 qualification headings unless the clause itself says it is required. The
