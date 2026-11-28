@@ -20,6 +20,9 @@ max_years_required: 5
 screening:
   # agent reviews non-English text using agent usage. queue flags it for the worker. park blocks it.
   non_english: agent
+  # Where you need sponsorship: queue keeps postings that do not mention it; park blocks them.
+  # Posting text that rules out sponsorship parks either way.
+  unknown_sponsorship: queue
   # Jobs per agent call (1–25) and maximum jobs sent per screen run (null for no cap).
   agent_batch_size: 10
   agent_limit: 50

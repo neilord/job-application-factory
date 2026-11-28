@@ -264,6 +264,39 @@ describe("setup status", () => {
     });
   });
 
+  it("warns when park mode would park every posting in the geographies", async () => {
+    personalize();
+    const { profile, preferences } = temp.workspace;
+    const warning = expect.stringContaining(
+      "screening.unknown_sponsorship is park",
+    );
+    const doctor = async () => (await checkWorkspace(temp.workspace)).screening;
+    const preferenceWarnings = async () =>
+      (await checkStep("preferences")).warnings;
+
+    // The template candidate is authorized in the US geography.
+    edit(
+      preferences,
+      "unknown_sponsorship: queue",
+      "unknown_sponsorship: park",
+    );
+    expect(await doctor()).toMatchObject({ status: "ok" });
+    expect(await preferenceWarnings()).not.toContainEqual(warning);
+
+    edit(profile, "authorized: true", "authorized: false");
+    edit(profile, "requires_sponsorship: false", "requires_sponsorship: true");
+    expect(await doctor()).toMatchObject({ status: "warn", detail: warning });
+    expect(await preferenceWarnings()).toContainEqual(warning);
+
+    edit(
+      preferences,
+      "unknown_sponsorship: park",
+      "unknown_sponsorship: queue",
+    );
+    expect(await doctor()).toMatchObject({ status: "ok" });
+    expect(await preferenceWarnings()).not.toContainEqual(warning);
+  });
+
   it("requires a CV source before checking preferences and reports read, parse, and schema reasons", async () => {
     personalize();
     rmSync(cvSource);

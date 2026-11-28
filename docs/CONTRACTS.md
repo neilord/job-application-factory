@@ -142,6 +142,7 @@ interface PreferencesConfig {
   max_years_required: number | null;
   screening: {
     non_english: "agent" | "queue" | "park";
+    unknown_sponsorship: "queue" | "park";
     agent_batch_size: number;
     agent_limit: number | null;
     seniority_terms: Partial<Record<Seniority, string[]>>;
@@ -700,9 +701,15 @@ missing paths. The detail also includes `required` when an agent is selected.
 Before init, the workspace check is
 `{ "status": "not_initialized", "fix": "jaf init" }`. Once workspace files
 exist, doctor checks `config`, `database`, and the dedicated `browser`.
-Configuration issues are reported in `detail.issues` when available. A stopped
-dedicated browser is a warning. Required check failures exit 5 with complete
-results in `error.details.checks`. On success, results are in `checks`.
+Configuration issues are reported in `detail.issues` when available. When the
+configuration is valid, doctor also reports `screening`: `warn` with a string
+`detail` when `screening.unknown_sponsorship` is `park`, `work_authorization`
+is populated, and the candidate is authorized in none of the countries named
+by `geographies`, since screening would park every posting located there;
+otherwise `ok`. A stopped dedicated browser is a warning. Required check
+failures exit 5 with complete results in `error.details.checks`. On success,
+results are in `checks`. `setup status` adds the same `screening` warning to
+the `preferences` step's `warnings`.
 
 Errors in JSON mode are written to stdout with this shape. The optional
 `details` is a JSON value. Without `--json`, errors are written to stderr.
@@ -989,6 +996,18 @@ to 4,000 more characters from later requirement and qualification passages,
 found by multilingual headings. When text is omitted, a `screening/partial_agent_review`
 flag records the number of original characters sent and the full length.
 Both flags allow ranking and queueing unless another finding fails a gate.
+
+Location-based authorization: when the candidate is authorized in none of the
+posting location's countries and needs sponsorship in all of them (listed with
+`requires_sponsorship: true`, or unlisted in a populated
+`work_authorization` map), `screening.unknown_sponsorship: queue` adds the
+flag `screening/unknown_sponsorship` and allows ranking, and `park` blocks
+with `authorization`. An empty map or a listed `authorized: false,
+requires_sponsorship: false` adds the flag `authorization`. Description
+clauses that rule out sponsorship or require existing work authorization
+block under `sponsorship` or `authorization` in both modes, treating an
+unlisted country in a populated map as unauthorized and needing sponsorship;
+such a block drops the `screening/unknown_sponsorship` flag.
 The worker rechecks the live posting. The cache key covers the full snapshot
 hash, the selected excerpt and its coverage, and review inputs including
 candidate facts. `--no-agent` skips new calls and can still use the cache.

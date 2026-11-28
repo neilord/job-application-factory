@@ -35,6 +35,11 @@ const preferences: PreferencesConfig = {
   geography_mode: "require",
   work_modes: ["remote", "hybrid", "onsite"],
   ranking_weights: { geography: 2 },
+  // park makes a missing authorization visible as a failed gate.
+  screening: {
+    ...preferencesSchema.parse(example("preferences")).screening,
+    unknown_sponsorship: "park",
+  },
 };
 
 const baseJob: Job = {

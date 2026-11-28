@@ -27,6 +27,7 @@ import {
   describeIssue,
   inspect,
   readConfiguredAgent,
+  sponsorshipWarning,
   validateCVVariants,
 } from "./health.js";
 
@@ -231,6 +232,10 @@ export async function setupStatus(workspace: WorkspacePaths) {
     ? inspect(() => loadYamlConfig(workspace.preferences, preferencesSchema))
     : undefined;
   const configured = preferences?.value;
+  const sponsorship =
+    candidate && configured
+      ? sponsorshipWarning(candidate, configured)
+      : undefined;
   const agent = hasDatabase
     ? (configured?.workers.agent ?? readConfiguredAgent(workspace))
     : undefined;
@@ -369,6 +374,7 @@ export async function setupStatus(workspace: WorkspacePaths) {
                   ]
                 : [],
             ),
+            ...(sponsorship ? [sponsorship] : []),
           ]
         : [],
     },

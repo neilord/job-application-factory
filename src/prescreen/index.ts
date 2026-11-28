@@ -469,6 +469,8 @@ function hasApplicationAiPolicy(
   );
 }
 
+const unknownSponsorship = "screening/unknown_sponsorship";
+
 export function screenJob(
   job: Job,
   description: string,
@@ -545,19 +547,34 @@ export function screenJob(
     },
   );
   const countriesAtLocation = geography.countries;
+  // With a populated map, an unlisted country requires sponsorship. With an
+  // empty map, nothing is known and the status stays undefined.
+  const hasAuthorizationDetails =
+    Object.keys(profile.work_authorization).length > 0;
   const authorizationFor = (country: string) =>
     profile.work_authorization[country] ??
-    (country === "GB" ? profile.work_authorization.UK : undefined);
+    (country === "GB" ? profile.work_authorization.UK : undefined) ??
+    (hasAuthorizationDetails
+      ? { authorized: false, requires_sponsorship: true }
+      : undefined);
   if (!geography.unrestricted && countriesAtLocation.length) {
     const statuses = countriesAtLocation.map(authorizationFor);
     if (!statuses.some((status) => status?.authorized)) {
       const evidence = `No work authorization on file for the posting location: ${location}.`;
-      const hasAuthorizationDetails =
-        Object.keys(profile.work_authorization).length > 0;
-      const canDetermineSponsorship =
+      const needsSponsorship =
         hasAuthorizationDetails &&
         statuses.every((status) => status?.requires_sponsorship !== false);
-      add("authorization", evidence, canDetermineSponsorship ? "fail" : "flag");
+      if (!needsSponsorship) add("authorization", evidence, "flag");
+      else if (preferences.screening.unknown_sponsorship === "park")
+        block("authorization", evidence);
+      // In queue mode, a posting that does not rule out sponsorship stays
+      // eligible; posting text that rules it out still parks below.
+      else
+        add(
+          unknownSponsorship,
+          `The candidate needs sponsorship in ${countriesAtLocation.join(", ")} and the posting does not rule it out. Confirm on the live posting.`,
+          "flag",
+        );
     }
   }
   if (
@@ -747,6 +764,15 @@ export function screenJob(
       }
     }
   }
+
+  // Posting text that blocks on sponsorship or authorization supersedes the
+  // note that the posting did not mention it.
+  if (
+    ["authorization", "sponsorship"].some(
+      (gate) => findings.get(gate)?.result === "fail",
+    )
+  )
+    findings.delete(unknownSponsorship);
 
   return findings.size
     ? [...findings.values()]

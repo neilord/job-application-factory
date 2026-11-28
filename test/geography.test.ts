@@ -360,10 +360,12 @@ describe.each(["rank", "require"] as const)(
 );
 
 describe("authorization and remote scope", () => {
+  // park makes a missing authorization visible as a failed gate.
   const preferences: PreferencesConfig = {
     ...defaults,
     geography_mode: "require",
     remote_geographies: ["ES", "anywhere"],
+    screening: { ...defaults.screening, unknown_sponsorship: "park" },
   };
   const portugalOnly = {
     ...profile,

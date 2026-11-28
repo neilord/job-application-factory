@@ -1781,6 +1781,14 @@ describe("compiled jaf CLI", () => {
         "work_authorization:\n  FR:\n    authorized: true\n    requires_sponsorship: false\n",
       ),
     );
+    // park turns the missing UK authorization into a parked posting.
+    writeFileSync(
+      temp.workspace.preferences,
+      readFileSync(temp.workspace.preferences, "utf8").replace(
+        "unknown_sponsorship: queue",
+        "unknown_sponsorship: park",
+      ),
+    );
     const spec = { ats: "ashby", slug: "example", company: "Example" } as const;
     const { jobs, source } = await fetchBoard(spec, {
       async json() {

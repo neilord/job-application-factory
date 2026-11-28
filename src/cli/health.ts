@@ -11,12 +11,14 @@ import {
   loadPreferences,
   loadYamlConfig,
   type PreferencesConfig,
+  type ProfileConfig,
   type WorkspacePaths,
   workerAgentSchema,
 } from "../config/index.js";
 import { cvVariantNames, loadCVSource } from "../cv/index.js";
 import type { CanonicalCV } from "../cv/schema.js";
 import { JafError } from "../errors.js";
+import { placeCountries } from "../geography/index.js";
 import { asJafError } from "./command.js";
 
 interface AgentCheck {
@@ -175,6 +177,37 @@ export function validateCVVariants(
   }
 }
 
+/**
+ * A warning when screening would park every posting in the configured
+ * geographies: park mode, a populated authorization map, and no geography
+ * country where the candidate is authorized.
+ */
+export function sponsorshipWarning(
+  profile: ProfileConfig,
+  preferences: PreferencesConfig,
+): string | undefined {
+  const authorizations = profile.work_authorization;
+  if (
+    preferences.screening.unknown_sponsorship !== "park" ||
+    !Object.keys(authorizations).length
+  )
+    return undefined;
+  const countries = [
+    ...new Set(
+      preferences.geographies.flatMap(
+        (place) => placeCountries(place, preferences.geography_aliases) ?? [],
+      ),
+    ),
+  ];
+  const authorized = (country: string) =>
+    (
+      authorizations[country] ??
+      (country === "GB" ? authorizations.UK : undefined)
+    )?.authorized === true;
+  if (!countries.length || countries.some(authorized)) return undefined;
+  return "screening.unknown_sponsorship is park and the candidate is authorized in none of the geographies, so screening will park every posting located in them. Use queue to keep postings that do not rule out sponsorship.";
+}
+
 async function runCheck(
   run: () => CheckDetail | Promise<CheckDetail>,
   fix: string,
@@ -214,6 +247,7 @@ export async function checkWorkspace(
     };
   }
 
+  let warning: string | undefined;
   const config = await runCheck(() => {
     const { profile, preferences } = loadConfig(workspace);
     validateCVVariants(
@@ -222,8 +256,22 @@ export async function checkWorkspace(
       loadCVSource(workspace, profile).cv,
     );
     assertRealProfile(workspace, profile);
+    warning = sponsorshipWarning(profile, preferences);
     return "Workspace configuration is valid.";
   }, "Correct the reported YAML files and run jaf doctor.");
+  const screening: Check | undefined =
+    config.status !== "ok"
+      ? undefined
+      : warning
+        ? {
+            status: "warn",
+            detail: warning,
+            fix: "Set screening.unknown_sponsorship to queue or add work_authorization for a geography, with the user's consent.",
+          }
+        : {
+            status: "ok",
+            detail: "Screening can pass postings in the geographies.",
+          };
   const database: Check = !hasDatabase
     ? { status: "missing", fix: "jaf init" }
     : checkPassed(prerequisites.node)
@@ -240,5 +288,11 @@ export async function checkWorkspace(
   const browser: Check = dedicated.running
     ? { status: "ok", detail: dedicated }
     : { status: "warn", detail: dedicated, fix: "jaf browser start" };
-  return { ...prerequisites, config, database, browser };
+  return {
+    ...prerequisites,
+    config,
+    ...(screening ? { screening } : {}),
+    database,
+    browser,
+  };
 }

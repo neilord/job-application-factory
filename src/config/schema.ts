@@ -135,6 +135,7 @@ export const workersSchema = z.strictObject({
 
 const screeningSchema = z.strictObject({
   non_english: z.enum(["agent", "queue", "park"]).default("agent"),
+  unknown_sponsorship: z.enum(["queue", "park"]).default("queue"),
   agent_batch_size: z.int().min(1).max(25).default(10),
   agent_limit: z.int().nonnegative().nullable().default(50),
   seniority_terms: z
