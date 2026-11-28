@@ -38,7 +38,9 @@
   "dependencies": {
     "dejavu-fonts-ttf": "2.37.3",
     "entities": "9.0.0",
+    "franc": "6.2.0",
     "html-to-text": "10.0.1",
+    "iso-639-3": "3.0.1",
     "pdfkit": "0.21.0",
     "yaml": "2.9.1",
     "zod": "4.6.7"

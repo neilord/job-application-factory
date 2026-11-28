@@ -13,6 +13,11 @@ import {
   normalizeIdentity,
   type ScreenFinding,
 } from "../store/types.js";
+import {
+  clearancePatterns,
+  hasClearance,
+  titleSeniority,
+} from "./vocabulary.js";
 
 const languageNames = [
   "Arabic",
@@ -188,20 +193,6 @@ function postingClauses(description: string) {
   return clauses;
 }
 
-const seniorityTokens: Record<(typeof seniorityLevels)[number], RegExp> = {
-  intern: /\bintern(?:ship)?\b/iu,
-  junior: /\b(?:junior|jr)\b/iu,
-  mid: /\bmid(?:[- ]level)?\b/iu,
-  senior: /\b(?:senior|sr)\b/iu,
-  staff: /\bstaff\b/iu,
-  principal: /\bprincipal\b/iu,
-  lead: /\blead\b/iu,
-  manager: /\bmanager\b/iu,
-  director: /\b(?:director|head\s+of)\b/iu,
-  executive:
-    /\b(?:executive|chief|(?:[es]vp|vp)|(?:vice[- ]president)|c[efimost]o|cto)\b/iu,
-};
-
 function yearsRequired(clause: string): number {
   if (
     organizationSubject.test(clause) &&
@@ -231,11 +222,8 @@ const sponsorshipPaperwork =
   /\b(?:sponsorship|visa) (?:documents?|paperwork|forms?|fees?|letters?)\b/iu;
 const authorization =
   /\b(?:must (?:be |have )(?:legally )?(?:authori[sz](?:ed|ation)|(?:the )?right to work)|(?:work autho(?:ri[sz]ation|risation)|right to work) (?:is )?required)\b/iu;
-const currentClearance =
-  /\b(?:(?:active|current|existing|valid) (?:[\w/-]+ ){0,4}(?:security )?clearance|(?:must (?:have|hold)|requires?) (?:an? )?(?:[\w/-]+ ){0,4}(?:security )?clearance|(?:security |secret |top secret |dv |sc )clearance (?:is )?(?:required|mandatory))\b/iu;
 const obtainClearance =
   /\b(?:(?:ability|able|eligible|willing) to|must) (?:obtain|acquire|pass|qualify for)\b/iu;
-const clearanceLevel = /\b(top secret(?:\/sci)?|secret|public trust|dv|sc)\b/iu;
 const residency =
   /\b(?:must (?:currently )?(?:reside|live|be (?:currently )?(?:based|located)) in|only (?:consider|accept) (?:applicants|candidates) (?:currently )?(?:based|located|residing) in|(?:current )?residency in)\s*/iu;
 const requiredRelocation =
@@ -344,8 +332,9 @@ export function screenJob(
   ) {
     block("work_mode", `Posting lists ${job.work_mode}.`);
   }
-  const level = seniorityLevels.findLast((candidate) =>
-    seniorityTokens[candidate].test(job.title),
+  const level = titleSeniority(
+    job.title,
+    preferences.screening.seniority_terms,
   );
   const { min, max } = preferences.seniority;
   const levelIndex = level === undefined ? -1 : seniorityLevels.indexOf(level);
@@ -402,6 +391,9 @@ export function screenJob(
       ].map((language) => [normalizeIdentity(language), language]),
     ).values(),
   ];
+  const clearanceRules = clearancePatterns(
+    preferences.screening.clearance_terms,
+  );
   for (const { text: clause, optional, applicationSection } of postingClauses(
     description,
   )) {
@@ -472,18 +464,19 @@ export function screenJob(
       }
     }
 
-    const clearance = currentClearance.exec(clause);
+    const clearanceText = clause.normalize("NFC");
+    const clearance = clearanceRules.current.exec(clearanceText);
     if (clearance) {
-      const obtain = obtainClearance.exec(clause);
+      const obtain = obtainClearance.exec(clearanceText);
       const obtainableAlternative =
         obtain &&
         (obtain.index < clearance.index + clearance[0].length ||
-          /\bor\b/iu.test(clause.slice(clearance.index, obtain.index)));
-      const requirement = clearanceLevel.exec(clearance[0])?.[0];
+          /\bor\b/iu.test(clearanceText.slice(clearance.index, obtain.index)));
+      const requirement = clearanceRules.level.exec(clearance[0])?.[0];
       if (
         !obtainableAlternative &&
         !profile.security_clearances.some(
-          (entry) => !requirement || hasPhrase(entry, requirement),
+          (entry) => !requirement || hasClearance(entry, requirement),
         )
       ) {
         block("clearance", clause);
