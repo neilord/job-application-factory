@@ -1,6 +1,7 @@
 import type { Config } from "../config/index.js";
 import { seniorityLevels } from "../config/schema.js";
 import {
+  effectiveWorkMode,
   hasPhrase,
   leadingCountry,
   postingGeography,
@@ -430,7 +431,14 @@ export function screenJob(
   }
 
   const location = job.location ?? "";
-  const geography = postingGeography(job, preferences);
+  // Geography reads the ATS work mode, or one inferred from explicit statements
+  // in the description when the feed gives none (Greenhouse never does).
+  const workMode = effectiveWorkMode(job, description);
+  const inferred = job.work_mode ? "" : workMode;
+  const geography = postingGeography(
+    { location: job.location, work_mode: workMode },
+    preferences,
+  );
   const countriesAtLocation = geography.countries;
   const authorizationFor = (country: string) =>
     profile.work_authorization[country] ??
@@ -454,7 +462,7 @@ export function screenJob(
   ) {
     block(
       "geography",
-      `Posting location does not match a required geography: ${location || "unspecified"}.`,
+      `Posting location does not match a required geography: ${location || "unspecified"}.${inferred ? ` Work mode inferred from the description: ${inferred}.` : ""}`,
     );
   }
 

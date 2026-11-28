@@ -1,6 +1,7 @@
 import type { PreferencesConfig } from "../config/index.js";
 import { JafError } from "../errors.js";
 import {
+  effectiveWorkMode,
   hasPhrase,
   postingGeography,
   roleFamily,
@@ -28,7 +29,15 @@ export function rankJob(
     day(now.getTime()) - day(Date.parse(job.posted_at ?? job.first_seen_at));
   const signals = {
     role_family: Number(Boolean(family)),
-    geography: Number(postingGeography(job, preferences).matches),
+    geography: Number(
+      postingGeography(
+        {
+          location: job.location,
+          work_mode: effectiveWorkMode(job, description),
+        },
+        preferences,
+      ).matches,
+    ),
     work_mode: Number(
       preferences.work_modes.some((mode) => mode === job.work_mode),
     ),
