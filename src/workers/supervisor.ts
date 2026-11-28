@@ -7,7 +7,7 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -254,6 +254,7 @@ export async function supervise({
           }
         : {}),
       permission: settings.permission,
+      readDirs: [dirname(skill)],
       prompt: [
         `Read and follow the packaged application skill at ${JSON.stringify(skill)}.`,
         `Use JAF_WORKER (${name}) for claims. JAF_HOME is ${JSON.stringify(workspace.root)}. Use the workspace browser at JAF_CDP_URL.`,

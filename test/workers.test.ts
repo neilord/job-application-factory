@@ -1,5 +1,5 @@
 import { readFileSync, statSync } from "node:fs";
-import { delimiter, isAbsolute, join } from "node:path";
+import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   type AgentRun,
@@ -206,6 +206,8 @@ it("restores the worker count and drains workers before restarting an overloaded
       },
     });
     expect(launch.mock.calls[1]?.[0].env?.JAF_WORKER).toBe("w2");
+    // The packaged skill sits outside the workspace cwd.
+    expect(launch.mock.calls[0]?.[0].readDirs).toEqual([dirname(skill)]);
     // Workers run `jaf` from PATH even when only a source build exists.
     expect(launch.mock.calls[0]?.[0].env?.PATH?.split(delimiter)[0]).toBe(
       join(temp.workspace.root, "bin"),

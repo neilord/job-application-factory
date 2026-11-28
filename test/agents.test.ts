@@ -77,6 +77,28 @@ it.each([
     expect(args).toEqual(["-p", "--model", "example model", flag]);
 });
 
+it("lets a scoped Claude agent read the given directories", async () => {
+  const result = await runAgent({
+    agent: "claude",
+    cwd: temp.workspace.root,
+    prompt: "Example",
+    permission: "scoped",
+    readDirs: ["/example/skill"],
+    env: fake.env,
+  }).done;
+  const { args } = JSON.parse(result.output);
+  expect(args).toEqual([
+    "-p",
+    "--add-dir",
+    "/example/skill",
+    "--permission-mode",
+    "dontAsk",
+    "--allowedTools",
+    "Bash(jaf *)",
+    "Edit(./**)",
+  ]);
+});
+
 it.each(["codex", "claude"] as const)(
   "detects %s usage limits from stderr",
   async (agent) => {

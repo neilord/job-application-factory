@@ -21,6 +21,8 @@ export interface RunAgentOptions {
   captureOutput?: boolean;
   onSpawn?(pid: number): void;
   extraArgs?: string[];
+  /** Directories outside cwd the agent must read, such as the packaged skill. */
+  readDirs?: string[];
 }
 export interface AgentRun {
   pid: number;
@@ -99,6 +101,8 @@ export function runAgent(o: RunAgentOptions): AgentRun {
       : [
           "-p",
           ...(o.model ? ["--model", o.model] : []),
+          // dontAsk denies reads outside the working directories.
+          ...(o.readDirs ?? []).flatMap((dir) => ["--add-dir", dir]),
           ...(scoped
             ? [
                 "--permission-mode",
