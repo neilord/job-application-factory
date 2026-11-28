@@ -80,7 +80,11 @@ export const command: CommandDefinition = {
             .listBoards(
               provider ? validate(atsSchema, provider, "ATS") : undefined,
             )
-            .filter((board) => !slug || board.slug === slug.toLowerCase());
+            .filter(
+              (board) =>
+                board.ats !== "manual" &&
+                (!slug || board.slug === slug.toLowerCase()),
+            );
           if (slug && !boards.length)
             throw new JafError("NOT_FOUND", "Board is not registered.");
           return requireSuccessfulBoards(

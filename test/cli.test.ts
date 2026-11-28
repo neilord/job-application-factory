@@ -34,6 +34,7 @@ import { boardUrl } from "../src/registry/schema.js";
 import { type JsonValue, Store } from "../src/store/index.js";
 import { processIdentity } from "../src/workers/identity.js";
 import { fakeAgents } from "./fake-agent.js";
+import { postings } from "./fixtures/posting-languages.js";
 import { migrations, seed, temporaryWorkspace } from "./workspace.js";
 
 const project = fileURLToPath(new URL("../", import.meta.url));
@@ -72,12 +73,18 @@ describe("compiled jaf CLI", () => {
 
   afterEach(() => temp.cleanup());
 
-  function run(args: string[], code = 0, env: NodeJS.ProcessEnv = temp.env) {
+  function run(
+    args: string[],
+    code = 0,
+    env: NodeJS.ProcessEnv = temp.env,
+    input?: string,
+  ) {
     const result = spawnSync(process.execPath, [cli, "--json", ...args], {
       cwd: temp.workspace.root,
       env,
       encoding: "utf8",
       timeout: 15_000,
+      input,
     });
     expect(result.error).toBeUndefined();
     expect(result.status, result.stderr || result.stdout).toBe(code);
@@ -555,6 +562,306 @@ describe("compiled jaf CLI", () => {
     25_000,
   );
 
+  it("validates manual flags and a whole JSON batch before adding postings", () => {
+    run(["init"]);
+    const path = join(temp.workspace.root, "posting.txt");
+    writeFileSync(path, "  \n");
+    const add = [
+      "jobs",
+      "add",
+      "--company",
+      "Example Co",
+      "--title",
+      "Software Engineer",
+    ];
+    const url = "https://example.test/jobs/1";
+    const file = ["--description-file", path];
+    for (const flags of [[], [...file, "--description-stdin"]]) {
+      expect(run([...add, "--url", url, ...flags], 2).error).toMatchObject({
+        code: "USAGE",
+      });
+    }
+    expect(run([...add, "--url", url, ...file], 2).error.code).toBe(
+      "INVALID_INPUT",
+    );
+    writeFileSync(path, postings.en);
+    for (const invalid of [
+      ["--url", "file:///job"],
+      ["--url", "https://fixture:password@example.test/job"],
+      ["--url", url, "--apply-url", "https://fixture@example.test/apply"],
+      ["--url", url, "--work-mode", "flexible"],
+      ["--url", url, "--posted-at", "2026-02-30"],
+    ]) {
+      expect(run([...add, ...file, ...invalid], 2).error.code).toBe(
+        "INVALID_INPUT",
+      );
+    }
+
+    const input = join(temp.workspace.root, "postings.json");
+    const job = {
+      company: "Example Co",
+      title: "Software Engineer",
+      url,
+      description: postings.en,
+    };
+    writeFileSync(input, JSON.stringify([job, { ...job, description: "" }]));
+    expect(run(["jobs", "add", "--json", input], 2).error.code).toBe(
+      "INVALID_INPUT",
+    );
+    expect(run(["screen"]).screened).toBe(0);
+
+    writeFileSync(
+      input,
+      JSON.stringify([job, { ...job, url: "https://example.test/other" }]),
+    );
+    const added = run(["jobs", "add", "--json", input]).jobs;
+    expect(added).toEqual([
+      { job_id: expect.any(Number), duplicate: false },
+      { job_id: added[0].job_id, duplicate: true },
+    ]);
+    expect(run(["boards", "validate"])).toMatchObject({
+      results: [],
+      failures: [],
+    });
+    expect(run(["discover"])).toMatchObject({
+      results: [],
+      failures: [],
+      skipped: 0,
+    });
+    expect(run(["setup", "status"]).steps).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: "boards", status: "done" }),
+        expect.objectContaining({ id: "postings", status: "done" }),
+      ]),
+    );
+  });
+
+  it("deduplicates manual jobs against discovery and shares company caps across sources", () => {
+    run(["init"]);
+    configureCandidate();
+    const preferences = temp.workspace.preferences;
+    writeFileSync(
+      preferences,
+      readFileSync(preferences, "utf8").replace(
+        "per_company: 3",
+        "per_company: 1",
+      ),
+    );
+    const spec = {
+      ats: "ashby",
+      slug: "fixture",
+      company: "Example, Inc.",
+    } as const;
+    const store = Store.open(temp.workspace);
+    try {
+      const board = store.registerBoard({
+        ...spec,
+        url: boardUrl(spec),
+        added_by: "fixture",
+      });
+      store.refreshBoard(
+        board,
+        [
+          {
+            ats_job_id: "feed-1",
+            title: "Software Engineer",
+            url: "https://example.test/feed",
+            apply_url: null,
+            location: null,
+            work_mode: null,
+            posted_at: null,
+            description: postings.en,
+          },
+        ],
+        board.url,
+      );
+      const base = [
+        "jobs",
+        "add",
+        "--company",
+        "Example GmbH",
+        "--description-stdin",
+      ];
+      const discovered = run(
+        [
+          ...base,
+          "--title",
+          "Software Engineer",
+          "--url",
+          "https://example.test/repost",
+        ],
+        0,
+        temp.env,
+        postings.en,
+      ).jobs;
+      expect(discovered).toEqual([{ job_id: 1, duplicate: true }]);
+      const description = join(temp.workspace.root, "description.txt");
+      writeFileSync(description, postings.de);
+      const added = run([
+        "jobs",
+        "add",
+        "--company",
+        "Example Ltd",
+        "--title",
+        "Software Developer",
+        "--url",
+        "https://example.test/careers",
+        "--apply-url",
+        "https://example.test/application",
+        "--location",
+        "Boston, MA, US",
+        "--work-mode",
+        "remote",
+        "--posted-at",
+        "2026-01-03",
+        "--description-file",
+        description,
+      ]).jobs;
+      const manual = added[0].job_id;
+      expect(store.getJob(manual)).toMatchObject({
+        ats: "manual",
+        company_norm: "example",
+        status: "new",
+        score: 0,
+        apply_url: "https://example.test/application",
+        posted_at: "2026-01-03T00:00:00.000Z",
+        work_mode: "remote",
+      });
+      expect(run(["rank"]).ranked).toBe(0);
+      expect(run(["screen", "--no-agent"])).toMatchObject({
+        screened: 1,
+        agent_remaining: 1,
+      });
+      const fake = fakeAgents(temp.workspace.root);
+      expect(
+        run(["screen"], 0, {
+          ...temp.env,
+          ...fake.env,
+          JAF_TEST_SCREEN_FINDINGS: "[]",
+        }),
+      ).toMatchObject({
+        screened: 2,
+        agent_screened: 1,
+      });
+      expect(run(["rank"]).ranked).toBe(2);
+      const claim = run(["next", "--claim", "--worker", "fixture"]);
+      expect(claim).toMatchObject({
+        job: { id: manual, score_breakdown: { geography: 2 } },
+        snapshot: { language: "de", source: "manual" },
+      });
+      expect(run(["queue"]).jobs).toEqual([]);
+      expect(run(["next", "--claim", "--worker", "other"]).job).toBeNull();
+    } finally {
+      store.close();
+    }
+  });
+
+  it("dismisses across feed refreshes, preserves setup progress, and restores for screening", () => {
+    run(["init"]);
+    configureCandidate();
+    const spec = {
+      ats: "ashby",
+      slug: "fixture",
+      company: "Example Inc.",
+    } as const;
+    const store = Store.open(temp.workspace);
+    try {
+      const board = store.registerBoard({
+        ...spec,
+        url: boardUrl(spec),
+        added_by: "fixture",
+      });
+      const posting = {
+        ats_job_id: "feed-1",
+        title: "Software Engineer",
+        url: "https://example.test/feed",
+        apply_url: null,
+        location: null,
+        work_mode: null,
+        posted_at: null,
+        description: postings.en,
+      };
+      store.refreshBoard(board, [posting], board.url);
+      run(["screen"]);
+      run(["rank"]);
+      const { id } = run(["queue"]).jobs[0];
+      expect(
+        run(["jobs", "dismiss", String(id), "--reason", "Declined in review"]),
+      ).toEqual({
+        ok: true,
+        job_id: id,
+        status: "dismissed",
+        reason: "Declined in review",
+      });
+      const refreshed = store.getBoard(board.ats, board.slug);
+      if (!refreshed) throw new Error("Expected a registered board.");
+      store.refreshBoard(
+        refreshed,
+        [
+          {
+            ...posting,
+            description: `${postings.en} We also maintain an archive.`,
+          },
+        ],
+        board.url,
+      );
+      const other = { ...spec, ats: "lever", company: "Example GmbH" } as const;
+      const mirror = store.registerBoard({
+        ...other,
+        url: boardUrl(other),
+        added_by: "fixture",
+      });
+      store.refreshBoard(mirror, [posting], mirror.url);
+      expect(run(["screen"]).screened).toBe(0);
+      expect(run(["rank"]).ranked).toBe(0);
+      expect(run(["queue"])).toEqual({ ok: true, stopped: false, jobs: [] });
+      expect(run(["queue", "--include-dismissed"])).toMatchObject({
+        jobs: [],
+        dismissed: [{ id, status: "dismissed", reason: "Declined in review" }],
+      });
+      expect(run(["setup", "status"]).steps).toContainEqual(
+        expect.objectContaining({
+          id: "queue",
+          status: "done",
+          detail: expect.stringContaining("0 claimable jobs"),
+        }),
+      );
+      expect(run(["next", "--claim", "--worker", "fixture"]).job).toBeNull();
+      expect(run(["jobs", "restore", String(id)])).toEqual({
+        ok: true,
+        job_id: id,
+        status: "new",
+      });
+      expect(run(["queue", "--include-dismissed"])).toMatchObject({
+        jobs: [],
+        dismissed: [],
+      });
+      expect(run(["rank"]).ranked).toBe(0);
+      expect(run(["screen"]).screened).toBe(2);
+      expect(run(["rank"]).ranked).toBe(2);
+      const claim = run(["next", "--claim", "--worker", "fixture"]);
+      expect(claim.job.id).toBe(id);
+      expect(run(["jobs", "dismiss", String(id)], 3).error.message).toContain(
+        "worker must skip",
+      );
+      run([
+        "skip",
+        String(claim.attempt_id),
+        "--worker",
+        "fixture",
+        "--reason",
+        "FIT",
+        "--note",
+        "Fixture",
+      ]);
+      expect(run(["jobs", "dismiss", String(id)], 3).error.message).toContain(
+        "Job is done",
+      );
+    } finally {
+      store.close();
+    }
+  });
+
   it("initializes, doctors, seeds, claims, marks, records, and reports stats", () => {
     expect(run(["init"])).toMatchObject({
       ok: true,
@@ -594,13 +901,16 @@ describe("compiled jaf CLI", () => {
       JSON.stringify(seed("cli")),
     );
     expect(run(["jobs", "add", "--json", "seed.json"])).toMatchObject({
-      job: { status: "ready" },
+      jobs: [{ job_id: expect.any(Number), duplicate: false }],
     });
+    expect(run(["rank"])).toMatchObject({ ranked: 0 });
+    expect(run(["screen"])).toMatchObject({ screened: 1 });
+    expect(run(["rank"])).toMatchObject({ ranked: 1 });
     const claim = run(["next", "--claim", "--worker", "cli-worker"]);
     expect(claim).toMatchObject({
       ok: true,
-      snapshot: { description: "Build a library catalog." },
-      job: { status: "claimed" },
+      snapshot: { description: "Build a library catalog.", source: "manual" },
+      job: { status: "claimed", ats: "manual" },
       attempt_id: expect.any(Number),
       suggested_cv_variant: "engineering",
     });
@@ -680,7 +990,7 @@ describe("compiled jaf CLI", () => {
     expect(run(["stats", "--by", "ats"])).toEqual({
       ok: true,
       by: "ats",
-      rows: [{ key: "ashby", status: "SUBMITTED", count: 1 }],
+      rows: [{ key: "manual", status: "SUBMITTED", count: 1 }],
       summary: {
         submitted: 1,
         uncertain: 0,

@@ -38,7 +38,9 @@ export const command: CommandDefinition = {
         .listBoards(ats)
         .filter(
           (board) =>
-            board.status === "active" && (!slug || board.slug === slug),
+            board.ats !== "manual" &&
+            board.status === "active" &&
+            (!slug || board.slug === slug),
         );
       if (slug && !boards.length)
         throw new JafError("NOT_FOUND", "Active board is not registered.");

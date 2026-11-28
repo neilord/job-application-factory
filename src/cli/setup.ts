@@ -362,14 +362,14 @@ export async function setupStatus(workspace: WorkspacePaths) {
     step(
       "boards",
       progress?.boards === true,
-      "A public ATS board is registered.",
+      "A public ATS board is registered or a posting was added manually.",
       "Find and register a public job board.",
       "jaf scout",
     ),
     step(
       "postings",
       progress?.postings === true,
-      "At least one posting has been discovered.",
+      "At least one posting has been discovered or added manually.",
       "Discover postings on the registered boards.",
       "jaf discover",
     ),

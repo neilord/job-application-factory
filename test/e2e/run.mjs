@@ -16,6 +16,8 @@ import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs, promisify } from "node:util";
 import { parse, stringify } from "yaml";
+import { resolveWorkspace } from "../../dist/config/workspace.js";
+import { Store } from "../../dist/store/index.js";
 import { auditRun } from "./audit.mjs";
 import {
   identity,
@@ -125,29 +127,31 @@ browse outside the mock ATS, or access email or other browser profiles.
   const {
     builds: [cv],
   } = await run("cv", "build", "--variant", "engineering");
-  for (const [index, job] of jobs.entries()) {
-    const posting = origin + postingPath(job);
-    const seed = {
-      board: {
-        ats: job.ats,
-        slug: job.slug,
-        company: job.company,
-        url: origin,
-      },
-      job: {
-        ats_job_id: job.id,
-        title: job.title,
-        url: posting,
-        apply_url: job.ats === "ashby" ? `${posting}/apply` : posting,
-        location,
-        work_mode: "remote",
-        score: jobs.length - index,
-      },
-      snapshot: { source: "local mock ATS", description: job.description },
-    };
-    const path = join(workspace, `seed-${job.id}.json`);
-    await writeFile(path, JSON.stringify(seed));
-    await run("jobs", "add", "--json", path);
+  const store = Store.open(resolveWorkspace(workspace));
+  try {
+    for (const [index, job] of jobs.entries()) {
+      const posting = origin + postingPath(job);
+      store.addJob({
+        board: {
+          ats: job.ats,
+          slug: job.slug,
+          company: job.company,
+          url: origin,
+        },
+        job: {
+          ats_job_id: job.id,
+          title: job.title,
+          url: posting,
+          apply_url: job.ats === "ashby" ? `${posting}/apply` : posting,
+          location,
+          work_mode: "remote",
+          score: jobs.length - index,
+        },
+        snapshot: { source: "local mock ATS", description: job.description },
+      });
+    }
+  } finally {
+    store.close();
   }
   return cv;
 }

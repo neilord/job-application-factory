@@ -13,7 +13,7 @@ export type CommandResult = Record<string, unknown> & {
 export interface CommandDefinition {
   summary: string;
   usage: string;
-  jsonFileArgument?: boolean;
+  jsonFileArgument?: string;
   run(
     args: string[],
     context: CommandContext,
@@ -64,13 +64,20 @@ export function required(value: string | undefined, name: string): string {
 }
 
 export function attemptId(positional: string | undefined): number {
+  return positiveId(positional, "attempt");
+}
+
+export function positiveId(
+  positional: string | undefined,
+  label: string,
+): number {
   const id = Number(positional);
   if (
     !positional ||
     !/^[1-9][0-9]*$/.test(positional) ||
     !Number.isSafeInteger(id)
   ) {
-    throw new JafError("USAGE", "Expected a positive integer attempt ID.");
+    throw new JafError("USAGE", `Expected a positive integer ${label} ID.`);
   }
   return id;
 }
