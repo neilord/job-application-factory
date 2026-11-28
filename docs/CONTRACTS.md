@@ -135,6 +135,13 @@ interface PreferencesConfig {
   work_modes: WorkMode[];
   seniority: { min: Seniority | null; max: Seniority | null };
   max_years_required: number | null;
+  screening: {
+    non_english: "agent" | "queue" | "park";
+    agent_batch_size: number;
+    agent_limit: number | null;
+    seniority_terms: Partial<Record<Seniority, string[]>>;
+    clearance_terms: string[];
+  };
   ranking_weights: Record<string, number>;
   ranking_terms: { stack: string[]; domain: string[] };
   favorites: string[];
@@ -656,7 +663,7 @@ persisted. A failed refresh leaves that board's prior jobs and timestamp intact.
 
 ```sh
 jaf discover
-jaf screen
+jaf screen [--no-agent] [--json]
 jaf rank
 jaf queue [--top <count>] [--json]
 ```
@@ -664,9 +671,9 @@ jaf queue [--top <count>] [--json]
 `screen` uses the latest description snapshot from discovery. It checks open
 and closed jobs with status `new` or `screened` and revisits jobs with
 previous screen results. Passing jobs become `screened` or keep their
-existing `ready` status. A blocked job becomes `parked`. The response
-contains a passing count and the parked job IDs with evidence. The
-`screens` table retains each changed result. A later pass allows a parked
+existing `ready` status. A blocked job becomes `parked`. A job awaiting
+agent review stays or returns to `new`. The `screens` table retains each
+changed result with source `rule` or `agent`. A later pass allows a parked
 job to be ranked.
 
 Gates check closure, description availability, configured title, company
@@ -693,6 +700,42 @@ authorization in at least one named country and skips unrestricted remote
 postings. Explicit authorization requirements in the description still apply.
 The [configuration guide](configuration.md#location-preferences-and-remote-work)
 defines alias precedence, region membership and city inference.
+
+`screen` detects language locally and lazily fills `language` (an ISO 639-1
+code or `null`) and `language_confidence` (a heuristic score from 0 to 1)
+on the latest snapshot. Both fields start as `null` on a new or migrated
+snapshot. No posting is re-fetched for language detection.
+
+All rule gates still run. English and low-confidence descriptions use the
+rule result. For confidently non-English descriptions with no rule failure,
+`screening.non_english: queue` adds the flag `screening/unscreened_language`
+and allows ranking, and `park` blocks with `screening/unsupported_language`.
+In the default `agent` mode, a structured review checks language proficiency,
+sponsorship, experience, clearance, residency, relocation, and application
+AI policy. Batches send up to 6,000 characters per posting. A finding must
+quote a substring of the excerpt verbatim after whitespace normalization.
+The cache reuses completed reviews for the same full description hash and
+review inputs, including relevant candidate facts. `--no-agent` skips new
+calls and can still use the cache.
+
+The JSON response includes these fields.
+
+| Field             | Meaning                                                                                    |
+| ----------------- | ------------------------------------------------------------------------------------------ |
+| `ok`              | `true` when local screening succeeded, including when an agent failed.                     |
+| `screened`        | Count of postings eligible for ranking, including flagged postings.                        |
+| `parked`          | Blocked postings and their findings.                                                       |
+| `flagged`         | Postings eligible for ranking with at least one flag, and their findings.                  |
+| `unscreened`      | Postings awaiting agent review, with a finding explaining the reason.                      |
+| `agent_screened`  | Count of newly completed agent reviews in this run, including failures found by the agent. |
+| `agent_remaining` | Count of jobs left awaiting agent review for any reason.                                   |
+| `agent_failed`    | Count of jobs in an agent batch that failed to return usable results.                      |
+| `warnings`        | Agent failures or reviews superseded by a concurrent update.                               |
+
+Rows in `parked`, `flagged`, and `unscreened` contain `job_id` and
+`findings`. Each finding has `gate`, `result`, `evidence`, and `source`.
+An unavailable agent, usage limit, or unusable batch response stops new
+agent calls for the run. Affected jobs remain outside the queue for retry.
 
 `rank` scores open screened jobs and updates already ranked jobs. It
 stores the sum and its components, then makes the jobs `ready`. Set

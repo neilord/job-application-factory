@@ -17,6 +17,15 @@ seniority:
   min: mid
   max: senior
 max_years_required: 5
+screening:
+  # agent reviews non-English text using agent usage. queue flags it for the worker. park blocks it.
+  non_english: agent
+  # Jobs per agent call (1–25) and maximum jobs sent per screen run (null for no cap).
+  agent_batch_size: 10
+  agent_limit: 50
+  # Add whole terms to the built-in vocabulary, e.g. { lead: [Leitung] }.
+  seniority_terms: {}
+  clearance_terms: []
 ranking_weights:
   role_family: 3
   geography: 2

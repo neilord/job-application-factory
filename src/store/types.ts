@@ -133,6 +133,8 @@ export interface JobSnapshot {
   source: string;
   hash: string;
   fetched_at: string;
+  language: string | null;
+  language_confidence: number | null;
 }
 
 export interface Attempt {
@@ -166,6 +168,19 @@ export interface ScreenFinding {
   gate: string;
   result: "pass" | "fail" | "flag";
   evidence: string;
+  source?: "rule" | "agent";
+}
+
+export interface ScreenDecision {
+  findings: ScreenFinding[];
+  pending?: "scheduled" | "deferred";
+}
+
+export interface ScreenedPosting {
+  job_id: number;
+  status: "new" | "parked" | "screened" | "ready";
+  findings: (ScreenFinding & { source: "rule" | "agent" })[];
+  at: string;
 }
 
 export type JobRanking = Pick<Job, "score" | "score_breakdown">;

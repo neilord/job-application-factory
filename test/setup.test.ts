@@ -6,7 +6,6 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { checkWorkspace } from "../src/cli/health.js";
 import { setupStatus } from "../src/cli/setup.js";
@@ -14,7 +13,7 @@ import { prepareWorkspace } from "../src/config/index.js";
 import { buildCVs } from "../src/cv/index.js";
 import { boardUrl } from "../src/registry/schema.js";
 import { Store } from "../src/store/index.js";
-import { seed, temporaryWorkspace } from "./workspace.js";
+import { seed, seedLegacyDatabase, temporaryWorkspace } from "./workspace.js";
 
 vi.mock("../src/agents/run.js", () => ({
   findAgentCli: (agent: string) =>
@@ -56,16 +55,16 @@ describe("setup status", () => {
     if (!result) throw new Error(`Missing setup step: ${id}`);
     return result;
   }
-  function discover(title = "Software Engineer") {
+  function discover(title = "Software Engineer", target = store) {
     const spec = { ats: "ashby", slug: "example", company: "Example" } as const;
     const board =
-      store.getBoard(spec.ats, spec.slug) ??
-      store.registerBoard({
+      target.getBoard(spec.ats, spec.slug) ??
+      target.registerBoard({
         ...spec,
         url: boardUrl(spec),
         added_by: "fixture",
       });
-    store.refreshBoard(
+    target.refreshBoard(
       board,
       [
         {
@@ -83,9 +82,9 @@ describe("setup status", () => {
     );
   }
   function rank() {
-    store.screenJobs(() => [
-      { gate: "fixture", result: "pass", evidence: "Fictional" },
-    ]);
+    store.screenJobs(() => ({
+      findings: [{ gate: "fixture", result: "pass", evidence: "Fictional" }],
+    }));
     store.rankJobs(() => ({ score: 0, score_breakdown: {} }));
   }
   function claim(atsJobId: string) {
@@ -386,18 +385,33 @@ describe("setup status", () => {
   });
 
   it("backfills previously ranked queue progress on upgrade", async () => {
-    discover();
-    rank();
-    const old = new DatabaseSync(temp.workspace.db);
-    old.exec(
-      "DELETE FROM events WHERE kind = 'queue.ranked'; PRAGMA user_version = 5",
+    const workspace = {
+      ...temp.workspace,
+      db: join(temp.workspace.root, "version-five.sqlite"),
+    };
+    seedLegacyDatabase(workspace.db, 5, (db) =>
+      db.exec(`
+      INSERT INTO boards (id, ats, slug, company, url, added_by)
+        VALUES (1, 'ashby', 'example', 'Example', 'https://jobs.ashbyhq.com/example', 'fixture');
+      INSERT INTO jobs (id, board_id, ats, ats_job_id, company_norm, title, title_norm, fingerprint,
+          url, first_seen_at, score, score_breakdown, status)
+        VALUES (1, 1, 'ashby', 'fictional-catalog', 'example', 'Software Engineer', 'software engineer',
+          'fixture', 'https://example.test/fictional-catalog', '2026-01-01T00:00:00.000Z', 3, '{}', 'ready');
+      INSERT INTO screens (job_id, gate, result, evidence, at)
+        VALUES (1, 'fixture', 'pass', 'Fictional', '2026-01-01T00:00:00.000Z');
+    `),
     );
-    old.close();
-    expect((await checkStep("queue")).status).toBe("done");
-    store.close();
-    store = Store.open(temp.workspace);
-    discover("Software Developer");
-    expect((await checkStep("queue")).status).toBe("done");
+    const queueStep = async () =>
+      (await setupStatus(workspace)).steps.find(({ id }) => id === "queue");
+    expect((await queueStep())?.status).toBe("done");
+    const upgraded = Store.open(workspace);
+    try {
+      discover("Software Developer", upgraded);
+      expect(upgraded.getJob(1)?.status).toBe("new");
+      expect((await queueStep())?.status).toBe("done");
+    } finally {
+      upgraded.close();
+    }
   });
 
   it.each(["MANUAL", "NEEDS_USER", "DRAFTED", "BLOCKED"] as const)(

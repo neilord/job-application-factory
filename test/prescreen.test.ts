@@ -50,6 +50,29 @@ const job: Job = {
   status: "new",
 };
 
+it("defaults and validates the optional screening preferences", () => {
+  expect(
+    preferencesSchema.parse({ ...preferences, screening: undefined }).screening,
+  ).toEqual({
+    non_english: "agent",
+    agent_batch_size: 10,
+    agent_limit: 50,
+    seniority_terms: {},
+    clearance_terms: [],
+  });
+  for (const screening of [
+    { non_english: "unknown" },
+    { agent_batch_size: 0 },
+    { agent_batch_size: 26 },
+    { agent_limit: -1 },
+    { seniority_terms: { unknown: ["example"] } },
+    { clearance_terms: [" "] },
+  ])
+    expect(
+      preferencesSchema.safeParse({ ...preferences, screening }).success,
+    ).toBe(false);
+});
+
 describe("prescreen gates", () => {
   it.each([
     ["Requirements:\n* Fluent Japanese and English", "language"],
@@ -173,6 +196,60 @@ describe("prescreen gates", () => {
       }),
     ).toMatchObject([{ gate: "seniority", result: "fail" }]);
   });
+
+  it.each(["JÚNIOR", "ŞEF", "責任者"])(
+    "recognizes whole title terms such as %s",
+    (title) => {
+      const config = {
+        profile: profiles,
+        preferences: {
+          ...preferences,
+          screening: {
+            ...preferences.screening,
+            seniority_terms: { lead: ["şef", "責任者"] },
+          },
+        },
+      };
+      expect(
+        screenJob(
+          { ...job, title: `Software Engineer (${title})` },
+          "Maintain the catalog.",
+          config,
+        ),
+      ).toMatchObject([{ gate: "seniority", result: "fail" }]);
+      expect(
+        screenJob(
+          { ...job, title: `Software Engineer (pré${title})` },
+          "Maintain the catalog.",
+          config,
+        ),
+      ).toMatchObject([{ gate: "eligibility", result: "pass" }]);
+    },
+  );
+
+  it.each(["Vérification Élevée", "特定秘密"])(
+    "evaluates the configured clearance %s",
+    (name) => {
+      const config = {
+        profile: { ...profiles, security_clearances: ["Secret"] },
+        preferences: {
+          ...preferences,
+          screening: { ...preferences.screening, clearance_terms: [name] },
+        },
+      };
+      const description = `You must hold active ${name.normalize("NFD")} clearance.`;
+      expect(screenJob(job, description, config)).toMatchObject([
+        { gate: "clearance", result: "fail" },
+      ]);
+      config.profile.security_clearances.push(name.toUpperCase());
+      expect(screenJob(job, description, config)).toMatchObject([
+        { gate: "eligibility", result: "pass" },
+      ]);
+      expect(
+        screenJob(job, "We require active Top Secret clearance.", config),
+      ).toMatchObject([{ gate: "clearance", result: "fail" }]);
+    },
+  );
 
   it("checks sponsorship and authorization against the country in the posting", () => {
     const profile = {

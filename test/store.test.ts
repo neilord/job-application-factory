@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Store } from "../src/store/index.js";
-import { seed, temporaryWorkspace } from "./workspace.js";
+import { migrations, seed, temporaryWorkspace } from "./workspace.js";
 
 const worker = "worker-a";
 const caps = { per_company: 1, daily: null };
@@ -147,7 +147,9 @@ describe("Store", () => {
   });
 
   it("opens a WAL database with the complete migration", () => {
-    expect(Store.check(temp.workspace)).toEqual({ schema_version: 6 });
+    expect(Store.check(temp.workspace)).toEqual({
+      schema_version: migrations.length,
+    });
     expect(
       inspect((db) => db.prepare("PRAGMA journal_mode").get()),
     ).toMatchObject({ journal_mode: "wal" });
@@ -160,6 +162,7 @@ describe("Store", () => {
           .all(),
       ).map((row) => row.name),
     ).toEqual([
+      "agent_screenings",
       "answers",
       "ats_holds",
       "attempts",

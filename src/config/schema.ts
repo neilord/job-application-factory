@@ -128,6 +128,16 @@ export const workersSchema = z.strictObject({
   max_pages: z.int().positive().default(45),
 });
 
+const screeningSchema = z.strictObject({
+  non_english: z.enum(["agent", "queue", "park"]).default("agent"),
+  agent_batch_size: z.int().min(1).max(25).default(10),
+  agent_limit: z.int().nonnegative().nullable().default(50),
+  seniority_terms: z
+    .partialRecord(z.enum(seniorityLevels), z.array(text))
+    .default({}),
+  clearance_terms: z.array(text).default([]),
+});
+
 export const preferencesSchema = z.strictObject({
   role_families: z.array(
     z.strictObject({
@@ -163,6 +173,7 @@ export const preferencesSchema = z.strictObject({
     max: z.enum(seniorityLevels).nullable(),
   }),
   max_years_required: z.int().nonnegative().nullable(),
+  screening: screeningSchema.prefault({}),
   ranking_weights: z.strictObject({
     role_family: z.number().optional(),
     geography: z.number().optional(),
