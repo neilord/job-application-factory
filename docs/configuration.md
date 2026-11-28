@@ -144,7 +144,11 @@ are `intern`, `junior`, `mid`, `senior`, `staff`, `principal`, `lead`, `manager`
 
 Ranking recognizes `role_family`, `geography`, `work_mode`, `stack`, `domain`,
 `favorite`, and `freshness`. Role families prefer exact title or synonym
-matches, then whole phrases, using configuration order for ties.
+matches, then whole phrases, then the term's words in order with at most two
+extra words inserted in total, using configuration order for ties. For
+example, "Senior Backend Python Developer" matches the synonym "Senior Backend
+Developer", but "Senior Data Engineer" does not match "Senior Backend
+Engineer". Title exclusions still apply to every match.
 Unknown ranking weights are configuration errors.
 `freshness` falls to zero over 30 UTC days. See the
 [scoring contract](CONTRACTS.md#m3-prescreen-and-rank). A cap of zero blocks

@@ -7,6 +7,7 @@ import {
   countryCode,
   countryName,
   locationCountries,
+  roleFamily,
 } from "../src/matching.js";
 import { screenJob } from "../src/prescreen/index.js";
 import { rankJob } from "../src/rank/index.js";
@@ -723,4 +724,76 @@ it.each([
   ["San Francisco, CA; Berlin, Germany", ["US", "DE"]],
 ])("resolves location country scope for %s", (location, expected) => {
   expect(locationCountries(location)).toEqual(expected);
+});
+
+describe("role-family title matching", () => {
+  const backend = {
+    name: "backend",
+    titles: [
+      "Senior Backend Engineer",
+      "Senior Software Engineer",
+      "Platform Engineer",
+      "Staff Backend Engineer",
+      "Staff Software Engineer",
+    ],
+    synonyms: [
+      "Senior Backend Developer",
+      "Senior Platform Engineer",
+      "Staff Platform Engineer",
+      "Backend Engineer",
+    ],
+    cv_variant: "engineering",
+  };
+
+  it.each([
+    "Senior Backend Python Developer",
+    "Senior Backend Python Engineer (APM Gateway)",
+    "Senior Python Backend Developer",
+    "Senior Software Engineer (GOlang, Engine)",
+  ])("matches %s with up to two inserted words", (title) => {
+    expect(roleFamily(title, [backend])?.name).toBe("backend");
+  });
+
+  it.each([
+    "Senior Backend Python Go Rust Developer",
+    "Frontend Engineer",
+    "Senior Data Engineer",
+    "Backend Engineering Manager",
+  ])("does not match %s", (title) => {
+    expect(roleFamily(title, [backend])).toBeUndefined();
+  });
+
+  it("prefers a contiguous match in a later family over a spaced one", () => {
+    const python = {
+      name: "python",
+      titles: ["Python Developer"],
+      synonyms: [],
+      cv_variant: "python",
+    };
+    expect(
+      roleFamily("Senior Backend Python Developer", [backend, python])?.name,
+    ).toBe("python");
+  });
+
+  it("screens spaced matches in and still applies title exclusions", () => {
+    const config = {
+      profile: profiles,
+      preferences: {
+        ...preferences,
+        role_families: [backend],
+        exclusions: { ...preferences.exclusions, titles: ["Manager"] },
+      },
+    };
+    const gates = (title: string) =>
+      screenJob({ ...job, title }, "Maintain the catalog.", config).map(
+        (finding) => finding.gate,
+      );
+    expect(gates("Senior Backend Python Developer")).not.toContain(
+      "FIT/no_role_family",
+    );
+    expect(gates("Backend Engineering Manager")).toContain("titles");
+    const excluded = gates("Senior Backend Python Engineer, Manager");
+    expect(excluded).toContain("titles");
+    expect(excluded).not.toContain("FIT/no_role_family");
+  });
 });
