@@ -8,6 +8,7 @@ import {
   countryName,
   locationCountries,
   roleFamily,
+  titleQualifiers,
 } from "../src/matching.js";
 import { screenJob } from "../src/prescreen/index.js";
 import { rankJob } from "../src/rank/index.js";
@@ -902,17 +903,36 @@ describe("role-family title matching", () => {
   });
 
   it.each([
-    "Senior Full Stack Backend Engineer",
-    "Senior Full-Stack Backend Engineer",
-    "Senior Backend Payments Engineer",
-    "Senior Platform Backend Developer",
     "Staff Cloud Platform Engineer",
     "Senior Backend Development Engineer",
-  ])("matches %s with non-role inserted words", (title) => {
+    "Senior Backend Java Engineer, Customer Platform",
+  ])("matches %s with built-in qualifiers", (title) => {
     expect(roleFamily(title, [backend])?.name).toBe("backend");
   });
 
-  describe("role-changing inserted words", () => {
+  it.each([
+    "Senior Backend Full Stack Developer",
+    "Senior Backend Full-Stack Developer",
+    "Senior Backend Payments Engineer",
+    "Senior Platform Backend Developer",
+  ])("matches %s only with the user's ranking terms", (title) => {
+    const qualifiers = ["Full Stack", "payments", "Platform"];
+    expect(roleFamily(title, [backend])).toBeUndefined();
+    expect(roleFamily(title, [backend], qualifiers)?.name).toBe("backend");
+  });
+
+  it("threads stack and domain ranking terms through titleQualifiers", () => {
+    const qualifiers = titleQualifiers({
+      ranking_terms: { stack: ["Full Stack"], domain: ["payments"] },
+    });
+    expect(qualifiers).toEqual(["Full Stack", "payments"]);
+    expect(
+      roleFamily("Senior Backend Payments Engineer", [backend], qualifiers)
+        ?.name,
+    ).toBe("backend");
+  });
+
+  describe("inserted-word allowlist", () => {
     const family = (name: string, title: string) => ({
       name,
       titles: [title],
@@ -924,8 +944,23 @@ describe("role-family title matching", () => {
     const data = family("data", "Data Engineer");
     const backendOnly = family("backend", "Backend Engineer");
     const account = family("account", "Account Executive");
+    const platform = family("platform", "Platform Engineer");
+    const analyst = family("analyst", "Data Analyst");
 
     it.each([
+      // Leaks found against real titles with the earlier stoplist.
+      ["Product Category Manager", product],
+      ["Product Merchandising Manager", product],
+      ["Account Payable Executive", account],
+      ["Account Collections Executive", account],
+      ["Data Storage Engineer", data],
+      ["Data Cabling Engineer", data],
+      ["Software Safety Engineer", software],
+      ["Platform Firmware Engineer", platform],
+      ["Data Privacy Analyst", analyst],
+      ["Product Development Manager", product],
+      ["Account Development Executive", account],
+      ["Software R&D Engineer", software],
       ["Software Quality Assurance Engineer", software],
       ["Software Test Engineer", software],
       ["Software Sales Engineer", software],
@@ -964,8 +999,11 @@ describe("role-family title matching", () => {
       ["Data Annotation Engineer", data],
       ["Data Labeling Engineer", data],
       ["Data Labelling Engineer", data],
-      // Known misses in the safe direction: often the same role, but
-      // "services" and "design" are listed.
+      ["Product Payments Manager", product],
+      ["Senior Data Platform Engineer", data],
+      ["Backend API Engineer", backendOnly],
+      // Often the same role, but not on the allowlist: add such titles as
+      // synonyms, or the word as a ranking term.
       ["Backend Services Engineer", backendOnly],
       ["Software Design Engineer", software],
     ])("does not match %s", (title, target) => {
@@ -977,19 +1015,42 @@ describe("role-family title matching", () => {
       ["Software Python Engineer", software],
       ["Software Golang Engineer", software],
       ["Senior Product Manager", product],
-      ["Product Payments Manager", product],
-      ["Senior Data Platform Engineer", data],
       ["Backend Java Engineer", backendOnly],
-      ["Backend API Engineer", backendOnly],
       ["Account Executive", account],
       ["Software Development Engineer", software],
       ["Senior Software Development Engineer (Payments)", software],
+      ["Software Development Engineer II", software],
       ["Software .NET Engineer", software],
+      ["Software C++ Engineer", software],
+      ["Software Objective-C Engineer", software],
       ["Backend Node.js Engineer", backendOnly],
-      // "development" stays insertable for "Software Development Engineer".
-      ["Account Development Executive", account],
+      ["Backend Software Engineer", backendOnly],
+      ["Senior Backend Software Engineer, Payments", backendOnly],
+      ["Frontend React Engineer", family("frontend", "Frontend Engineer")],
+      ["Platform Senior Engineer", platform],
+      ["Data Mid-Level Engineer", data],
     ])("still matches %s", (title, target) => {
       expect(roleFamily(title, [target])?.name).toBe(target.name);
+    });
+
+    it("allows the user's multi-word and domain terms as inserted words", () => {
+      expect(
+        roleFamily("Product Payments Manager", [product], ["Payments"])?.name,
+      ).toBe("product");
+      expect(
+        roleFamily("Senior Data Platform Engineer", [data], ["platform"])?.name,
+      ).toBe("data");
+      expect(
+        roleFamily(
+          "Software Machine Learning Engineer",
+          [software],
+          ["machine learning"],
+        )?.name,
+      ).toBe("software");
+      // A term the user chose still does not let a testing word through.
+      expect(
+        roleFamily("Software Test Engineer", [software], ["test"]),
+      ).toBeUndefined();
     });
 
     it("leaves exact and contiguous matches alone", () => {

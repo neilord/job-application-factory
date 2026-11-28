@@ -1,9 +1,14 @@
 import type { PreferencesConfig } from "../config/index.js";
 import { JafError } from "../errors.js";
-import { hasPhrase, postingGeography, roleFamily } from "../matching.js";
+import {
+  hasPhrase,
+  postingGeography,
+  roleFamily,
+  titleQualifiers,
+} from "../matching.js";
 import { type Job, normalizeIdentity } from "../store/types.js";
 
-export { roleFamily } from "../matching.js";
+export { roleFamily, titleQualifiers } from "../matching.js";
 
 const dayMs = 86_400_000;
 
@@ -13,7 +18,11 @@ export function rankJob(
   preferences: PreferencesConfig,
   now: Date,
 ) {
-  const family = roleFamily(job.title, preferences.role_families);
+  const family = roleFamily(
+    job.title,
+    preferences.role_families,
+    titleQualifiers(preferences),
+  );
   const day = (timestamp: number) => Math.floor(timestamp / dayMs);
   const age =
     day(now.getTime()) - day(Date.parse(job.posted_at ?? job.first_seen_at));

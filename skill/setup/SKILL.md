@@ -207,8 +207,9 @@ Ask, grouped:
    languages used in the user's target countries. For example, ask for German
    titles such as "Pflegefachkraft" when the search includes Germany. Include
    short core phrases such as "Backend Engineer" and "Backend Developer" as
-   synonyms: matching allows up to two extra words inside a term but never
-   swaps one word for another. Use the
+   synonyms: matching allows up to two qualifying words inside a term
+   (seniority, programming languages, cloud platforms, or the user's ranking
+   terms) but never other words, and never swaps one word for another. Use the
    variant names from the [cv](#cv)
    step for `role_families[].cv_variant`. If they allow unmatched roles, make
    sure the CV step has a usable `default`.
@@ -232,7 +233,9 @@ Ask, grouped:
    employers to rank higher.
 5. **Ranking terms.** Skills, tools, or domain terms that make a posting a
    better fit (`ranking_terms.stack`, `ranking_terms.domain`) with matching
-   `ranking_weights`.
+   `ranking_weights`. These terms also widen title matching: with domain
+   `payments`, "Senior Backend Payments Engineer" matches the role family
+   title "Senior Backend Engineer".
 6. **Application language.** When targeting non-English markets, ask if
    free-text answers should use the posting language by default or always
    use the profile's primary language. Set `writing.answer_language` to
