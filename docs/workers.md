@@ -2,7 +2,9 @@
 
 Workers are background agents that each follow the
 [application skill](../skill/SKILL.md). Finish setup first, including one
-supervised application claimed with `jaf next --claim --worker operator`.
+supervised application claimed with `jaf next --claim --worker operator`
+(optionally with `--job <id>` for a job the user picked; workers never pass
+`--job` and always claim the top of the queue).
 `jaf setup status` shows `first_application` as done after a `SUBMITTED`,
 `SUBMIT_UNCERTAIN`, or `ALREADY` outcome.
 The [setup skill](../skill/setup/SKILL.md) and the

@@ -358,9 +358,14 @@ themselves in the dedicated Chrome window.
 Do one supervised application yourself, following
 [the application skill](../SKILL.md) step by step.
 
-1. Ask the user's permission to claim a job. Set `JAF_WORKER=operator` for
-   the session, then run `jaf next --claim --worker operator --json`. If it
-   returns no job, check the [queue](#queue) detail in setup status.
+1. Show the user the top of the queue with `jaf queue --json` and ask which
+   job to apply to first, with their permission to claim it. Set
+   `JAF_WORKER=operator` for the session, then run
+   `jaf next --claim --worker operator --job <job_id> --json` with the job
+   they chose. Without a preference, omit `--job` to claim the top job. If a
+   chosen job is refused, `error.details.reason` says why (for example
+   `company_cap` or `ats_hold`); tell the user and let them pick another. If
+   the claim returns no job, check the [queue](#queue) detail in setup status.
 2. Prepare the application in the dedicated browser. Use only confirmed
    facts and standing answers. Ask the user when a required answer is
    missing.

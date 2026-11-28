@@ -813,6 +813,51 @@ describe("compiled jaf CLI", () => {
     }
   }, 20_000);
 
+  it("claims a chosen job with next --job and explains refusals", () => {
+    run(["init"]);
+    configureCandidate();
+    const store = Store.open(temp.workspace);
+    let top: number;
+    let chosen: number;
+    try {
+      top = store.addJob(seed("top", { score: 9 })).job.id;
+      chosen = store.addJob(
+        seed("chosen", { company: "Other Example", score: 1 }),
+      ).job.id;
+    } finally {
+      store.close();
+    }
+    const job = String(chosen);
+    expect(
+      run(["next", "--job", job, "--worker", "operator"], 2),
+    ).toMatchObject({ ok: false, error: { code: "USAGE" } });
+    expect(
+      run(["next", "--claim", "--job", "abc", "--worker", "operator"], 2),
+    ).toMatchObject({ ok: false, error: { code: "USAGE" } });
+    expect(
+      run(["next", "--claim", "--job", "999", "--worker", "operator"], 3),
+    ).toMatchObject({ ok: false, error: { code: "NOT_FOUND" } });
+    expect(
+      run(["next", "--claim", "--job", job, "--worker", "operator"]),
+    ).toMatchObject({
+      ok: true,
+      job: { id: chosen, status: "claimed" },
+      claim_token: expect.any(String),
+    });
+    expect(
+      run(["next", "--claim", "--job", job, "--worker", "operator"], 3),
+    ).toMatchObject({
+      ok: false,
+      error: {
+        code: "CONFLICT",
+        details: { job_id: chosen, reason: "not_ready", status: "claimed" },
+      },
+    });
+    expect(run(["queue"]).jobs.map((item: { id: number }) => item.id)).toEqual([
+      top,
+    ]);
+  });
+
   it("dismisses across feed refreshes, preserves setup progress, and restores for screening", () => {
     run(["init"]);
     configureCandidate();

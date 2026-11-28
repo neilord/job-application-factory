@@ -4,18 +4,27 @@ import { assertRealCV } from "../../cv/index.js";
 import { JafError } from "../../errors.js";
 import { confidentLanguage } from "../../prescreen/language.js";
 import { roleFamily, titleQualifiers } from "../../rank/index.js";
-import { type CommandDefinition, parseOptions, required } from "../command.js";
+import {
+  type CommandDefinition,
+  parseOptions,
+  positiveId,
+  required,
+} from "../command.js";
 
 export const command: CommandDefinition = {
-  summary: "Claim the highest-scoring eligible job.",
+  summary:
+    "Claim the highest-scoring eligible job, or a chosen job with --job.",
   usage:
-    "jaf next --claim [--worker <name>] (or JAF_WORKER) [--json] (returns claim_token for later commands)",
+    "jaf next --claim [--job <job_id>] [--worker <name>] (or JAF_WORKER) [--json] (returns claim_token for later commands)",
   async run(args, { workspace, withStore }) {
     const { values } = parseOptions(args, {
       claim: { type: "boolean" },
       worker: { type: "string" },
+      job: { type: "string" },
     });
     if (!values.claim) throw new JafError("USAGE", "--claim is required.");
+    const job_id =
+      values.job === undefined ? undefined : positiveId(values.job, "job");
     const worker = required(values.worker ?? process.env.JAF_WORKER, "worker");
     const { profile, preferences } = loadConfig(workspace);
     const {
@@ -37,6 +46,7 @@ export const command: CommandDefinition = {
         worker,
         caps,
         worker_session: process.env.JAF_WORKER_SESSION,
+        job_id,
       });
     });
     if (!claim)

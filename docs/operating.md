@@ -100,7 +100,9 @@ the shipped template. If you stopped the workspace, setup reports
     Claude Code in the checkout and point it at
     [the application skill](../skill/SKILL.md). Tell it to use your workspace
     and `JAF_WORKER=operator`, run `jaf next --claim --worker operator`, and
-    pause for your review before submission. Check the live posting, every
+    pause for your review before submission. To start with a particular job,
+    pick its ID from `jaf queue` and add `--job <id>`; a job that is not
+    claimable is refused with the reason instead of claiming another one. Check the live posting, every
     answer, and the attached CV. Authorize the final click when you are
     satisfied. The claim returns a `claim_token` to pass as `--claim-token`
     or `JAF_CLAIM_TOKEN` for `mark-click`, `form submit`, `record`, and

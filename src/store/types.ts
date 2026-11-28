@@ -250,6 +250,8 @@ export interface ClaimOptions {
   worker: string;
   caps: ClaimCaps;
   worker_session?: string | undefined;
+  /** Claim exactly this job instead of the top of the queue. */
+  job_id?: number | undefined;
 }
 
 export interface Claim {
