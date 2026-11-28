@@ -861,6 +861,28 @@ describe("role-family title matching", () => {
       ["Backend Support Engineer", backendOnly],
       ["Backend QA Engineer", backendOnly],
       ["Account Management Executive", account],
+      ["Software Development Engineer in Test", software],
+      ["Software Development Engineer, Test", software],
+      ["Software Development Engineer (Test)", software],
+      ["QA - Software Development Engineer", software],
+      ["Software Q.A. Engineer", software],
+      ["Software Q.A Engineer", software],
+      ["Software Verification Engineer", software],
+      ["Software Validation Engineer", software],
+      ["Software Escalation Engineer", software],
+      ["Software Documentation Engineer", software],
+      ["Software Training Engineer", software],
+      ["Product Engineering Manager", product],
+      ["Product Owner Manager", product],
+      ["Product Training Manager", product],
+      ["Product Documentation Manager", product],
+      ["Data Annotation Engineer", data],
+      ["Data Labeling Engineer", data],
+      ["Data Labelling Engineer", data],
+      // Known misses in the safe direction: often the same role, but
+      // "services" and "design" are listed.
+      ["Backend Services Engineer", backendOnly],
+      ["Software Design Engineer", software],
     ])("does not match %s", (title, target) => {
       expect(roleFamily(title, [target])).toBeUndefined();
     });
@@ -875,6 +897,12 @@ describe("role-family title matching", () => {
       ["Backend Java Engineer", backendOnly],
       ["Backend API Engineer", backendOnly],
       ["Account Executive", account],
+      ["Software Development Engineer", software],
+      ["Senior Software Development Engineer (Payments)", software],
+      ["Software .NET Engineer", software],
+      ["Backend Node.js Engineer", backendOnly],
+      // "development" stays insertable for "Software Development Engineer".
+      ["Account Development Executive", account],
     ])("still matches %s", (title, target) => {
       expect(roleFamily(title, [target])?.name).toBe(target.name);
     });
@@ -906,7 +934,10 @@ describe("role-family title matching", () => {
       preferences: {
         ...preferences,
         role_families: [backend],
-        exclusions: { ...preferences.exclusions, titles: ["Manager"] },
+        exclusions: {
+          ...preferences.exclusions,
+          titles: ["Manager", "Contractor"],
+        },
       },
     };
     const gates = (title: string) =>
@@ -917,7 +948,7 @@ describe("role-family title matching", () => {
       "FIT/no_role_family",
     );
     expect(gates("Backend Engineering Manager")).toContain("titles");
-    const excluded = gates("Senior Backend Python Engineer, Manager");
+    const excluded = gates("Senior Backend Python Engineer, Contractor");
     expect(excluded).toContain("titles");
     expect(excluded).not.toContain("FIT/no_role_family");
   });

@@ -17,16 +17,23 @@ export function hasPhrase(value: string, phrase: string): boolean {
 // "Backend Lead / Data Engineer". A bare hyphen ("Front-end") is not one.
 const TITLE_SEGMENT = /\s+[-\u2013\u2014]\s+|[/|,()]/u;
 
-// Words that may not be inserted into a spaced match, because they change the
-// role rather than qualify it: "Software Test Engineer" is not a "Software
-// Engineer", "Product Marketing Manager" is not a "Product Manager", and
-// "Account Management Executive" is not an "Account Executive". Seniority,
-// languages, stacks and product areas ("Senior", "Python", "Full Stack",
-// "Payments", "Platform", "Development") stay insertable. Deliberately left
-// out because they are usually still the same role: "automation",
-// "integration", "systems", "ml", "growth", "technical". The list is lowercase
-// and matched against whole tokens after normalization, so "Pre-Sales" is
-// caught by "sales" and "Help Desk" by "help".
+// Words that change the role rather than qualify it: "Software Test
+// Engineer" is not a "Software Engineer", "Product Marketing Manager" is not a
+// "Product Manager", and "Account Management Executive" is not an "Account
+// Executive". The spaced fallback in hasSpacedPhrase gives up on a title that
+// contains any of these words outside the phrase itself, anywhere in the
+// title, so a trailing "in Test" or ", Test" ("Software Development Engineer
+// in Test") counts too. Seniority, languages, stacks and product areas
+// ("Senior", "Python", "Full Stack", "Payments", "Platform", "Development")
+// are not listed. Deliberately left out because they are usually still the
+// same role: "automation", "integration", "systems", "ml", "growth",
+// "technical", and "development" ("Software Development Engineer" is an
+// ordinary software engineer, at the cost of "Account Development Executive"
+// passing for "Account Executive"). Known misses in the safe direction:
+// "services" and "design" block "Backend Services Engineer" and "Software
+// Design Engineer", which are often the same role. The list is lowercase and
+// matched against whole tokens after normalization with dots removed, so
+// "Pre-Sales" is caught by "sales", "Help Desk" by "help" and "Q.A." by "qa".
 export const ROLE_CHANGING_WORDS: ReadonlySet<string> = new Set([
   // Testing and quality
   "qa",
@@ -37,6 +44,8 @@ export const ROLE_CHANGING_WORDS: ReadonlySet<string> = new Set([
   "testing",
   "tester",
   "sdet",
+  "verification",
+  "validation",
   // Sales, accounts and customer-facing
   "sales",
   "presales",
@@ -60,6 +69,9 @@ export const ROLE_CHANGING_WORDS: ReadonlySet<string> = new Set([
   "services",
   "field",
   "implementation",
+  "escalation",
+  "training",
+  "documentation",
   "operations",
   "ops",
   // Facilities and other engineering disciplines
@@ -90,6 +102,8 @@ export const ROLE_CHANGING_WORDS: ReadonlySet<string> = new Set([
   "director",
   "program",
   "project",
+  "owner",
+  "engineering",
   // Other functions
   "data",
   "analytics",
@@ -105,15 +119,23 @@ export const ROLE_CHANGING_WORDS: ReadonlySet<string> = new Set([
   "talent",
   "hr",
   "people",
+  "annotation",
+  "labeling",
+  "labelling",
 ]);
+
+function changesRole(token: string): boolean {
+  return ROLE_CHANGING_WORDS.has(token.replace(/\./g, ""));
+}
 
 // Like hasPhrase, but the phrase's words may be spread out, in order, with at
 // most `maxInserted` extra words between them in total, within one title
-// segment, and no inserted word may be in ROLE_CHANGING_WORDS. Words must
-// match whole: "Senior Backend Python Developer" contains "Senior Backend
-// Developer", but "Senior Data Engineer" does not contain "Senior Backend
-// Engineer", "Backend Lead / Data Engineer" does not contain "Backend
-// Engineer", and "Software Test Engineer" does not contain "Software
+// segment. Words must match whole, and the title may not contain a word from
+// ROLE_CHANGING_WORDS anywhere outside the phrase's own words. "Senior Backend
+// Python Developer" contains "Senior Backend Developer", but "Senior Data
+// Engineer" does not contain "Senior Backend Engineer", "Backend Lead / Data
+// Engineer" does not contain "Backend Engineer", and neither "Software Test
+// Engineer" nor "Software Development Engineer, Test" contains "Software
 // Engineer".
 export function hasSpacedPhrase(
   value: string,
@@ -122,6 +144,13 @@ export function hasSpacedPhrase(
 ): boolean {
   const target = words(phrase).split(" ").filter(Boolean);
   if (!target.length) return false;
+  const own = new Set(target);
+  if (
+    words(value)
+      .split(" ")
+      .some((token) => token && !own.has(token) && changesRole(token))
+  )
+    return false;
   const span = target.length + maxInserted;
   return value.split(TITLE_SEGMENT).some((segment) => {
     const tokens = words(segment).split(" ").filter(Boolean);
@@ -132,7 +161,6 @@ export function hasSpacedPhrase(
       const limit = Math.min(tokens.length, start + span);
       for (let i = start + 1; i < limit && next < target.length; i++) {
         if (tokens[i] === target[next]) next++;
-        else if (ROLE_CHANGING_WORDS.has(tokens[i] as string)) return false;
       }
       return next === target.length;
     });
