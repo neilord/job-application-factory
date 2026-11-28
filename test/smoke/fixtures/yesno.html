@@ -113,6 +113,19 @@
       <input type="checkbox" class="_input_1svni_78" tabindex="-1" name="3b1e0c55-0d8f-4b52-9f43-2a1c1f0e6a77"></div>
   </div>
 
+  <!-- An optional Ashby-style question whose Yes reveals a required
+       follow-up half a second later, and whose No removes it again, like
+       Motorway's right-to-work questions. -->
+  <div class="_fieldEntry_1e3gg_28" data-field-path="c4d2f0aa-1b7e-4f0e-9a51-0d6c2b8e7f11" id="rtw-entry">
+    <label class="_heading_f7cvd_52 _label_1e3gg_42 ashby-application-form-question-title" for="c4d2f0aa-1b7e-4f0e-9a51-0d6c2b8e7f11">Do you currently have the right to work in Exampleland?</label>
+    <div class="_container_1svni_28 conditional-yesno">
+      <!-- biome-ignore lint/a11y/useButtonType: Ashby leaves the type out -->
+      <button class="_option_1svni_32" aria-pressed="false" data-option="yes">Yes</button>
+      <!-- biome-ignore lint/a11y/useButtonType: Ashby leaves the type out -->
+      <button class="_option_1svni_32" aria-pressed="false" data-option="no">No</button>
+      <input type="checkbox" class="_input_1svni_78" tabindex="-1" name="c4d2f0aa-1b7e-4f0e-9a51-0d6c2b8e7f11"></div>
+  </div>
+
   <!-- Ashby's "When can you start?" react-datepicker: a text input with no
        id or name and a calendar popup. This one reads and shows dates as
        dd/MM/yyyy, so the first format tried (MM/dd/yyyy) picks the wrong day
@@ -154,6 +167,19 @@
     <div class="_yesno" id="travel" data-toggle="negated">
       <button type="button" class="opt">Yes</button>
       <button type="button" class="opt">No</button>
+    </div>
+  </div>
+
+  <!-- Untyped buttons next to a heading, with script click handlers that
+       would submit without the form. One says Submit, so the pair is not an
+       answer group and is never clicked. -->
+  <div class="_fieldEntry">
+    <h3>Ready to send your application?</h3>
+    <div id="send-row">
+      <!-- biome-ignore lint/a11y/useButtonType: the missing type is the submit trap under test -->
+      <button data-hit="draft">Save draft</button>
+      <!-- biome-ignore lint/a11y/useButtonType: the missing type is the submit trap under test -->
+      <button data-hit="js-submit">Submit application</button>
     </div>
   </div>
 
@@ -216,6 +242,44 @@
       });
     }
   }
+
+  window.hits = [];
+  for (const button of document.querySelectorAll("#send-row button"))
+    button.addEventListener("click", () => window.hits.push(button.dataset.hit));
+
+  // The conditional right-to-work question and its delayed follow-up.
+  function ashbyYesNo(group) {
+    const store = group.querySelector("input[type=checkbox]");
+    for (const button of group.querySelectorAll("button")) {
+      button.addEventListener("click", (event) => {
+        if (!event.isTrusted) return;
+        event.preventDefault();
+        for (const other of group.querySelectorAll("button"))
+          other.setAttribute("aria-pressed", String(other === button));
+        store.checked = button.dataset.option === "yes";
+        group.dispatchEvent(new CustomEvent("answer", { detail: button.dataset.option }));
+      });
+    }
+  }
+  const rtw = document.querySelector(".conditional-yesno");
+  ashbyYesNo(rtw);
+  rtw.addEventListener("answer", (event) => {
+    setTimeout(() => {
+      document.querySelector("#rtw-followup")?.remove();
+      if (event.detail !== "yes") return;
+      const entry = document.createElement("div");
+      entry.id = "rtw-followup";
+      entry.className = "_fieldEntry_1e3gg_28";
+      entry.dataset.fieldPath = "5e8a1c3d-7b2f-4d6e-8c9a-1f0b3e5d7a22";
+      entry.innerHTML = `<label class="_heading_f7cvd_52 _required_f7cvd_91 _label_1e3gg_42" for="5e8a1c3d-7b2f-4d6e-8c9a-1f0b3e5d7a22">Is your right to work in Exampleland time-limited?</label>
+        <div class="_container_1svni_28 conditional-yesno">
+          <button class="_option_1svni_32" aria-pressed="false" data-option="yes">Yes</button>
+          <button class="_option_1svni_32" aria-pressed="false" data-option="no">No</button>
+          <input type="checkbox" class="_input_1svni_78" tabindex="-1" name="5e8a1c3d-7b2f-4d6e-8c9a-1f0b3e5d7a22"></div>`;
+      document.querySelector("#rtw-entry").after(entry);
+      ashbyYesNo(entry.querySelector(".conditional-yesno"));
+    }, 500);
+  });
 
   // A small react-datepicker look-alike that reads and shows dd/MM/yyyy.
   const months = ["January", "February", "March", "April", "May", "June", "July",

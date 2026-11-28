@@ -96,7 +96,14 @@ describe("rehearsal mode", () => {
   });
 
   it("refuses a rehearsal draft while the latest form check lists unanswered required questions", async () => {
-    store.addJob(seed("incomplete"));
+    const input = seed("incomplete");
+    store.addJob({
+      ...input,
+      job: {
+        ...input.job,
+        apply_url: "https://example.com/jobs/incomplete/application",
+      },
+    });
     store.setRehearsal(true);
     const { attempt_id, job } = claim();
     const sponsor = {
@@ -119,11 +126,61 @@ describe("rehearsal mode", () => {
     });
     // NEEDS_USER stays available for questions only the candidate can answer.
     expect(store.getAttempt(attempt_id)?.released_at).toBeNull();
-    // A later check that finds everything answered allows the draft.
-    store.recordFormCompleteness(worker, "https://elsewhere.example/apply", []);
+    // An unrelated page never lands on the attempt, so it cannot clear it.
+    expect(
+      store.recordFormCompleteness(
+        worker,
+        "https://elsewhere.example/apply",
+        [],
+      ),
+    ).toBe(null);
+    // Another page of the job (here the application URL) keeps its own
+    // list and does not clear the list of the page with the questions.
+    expect(
+      store.recordFormCompleteness(
+        worker,
+        "https://example.com/jobs/incomplete/application",
+        [],
+      ),
+    ).toBe(attempt_id);
+    await expect(
+      store.record(attempt_id, drafted, { worker }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    // A later check of the same page that finds everything answered allows
+    // the draft.
+    expect(store.recordFormCompleteness(worker, `${job.url}#top`, [])).toBe(
+      attempt_id,
+    );
     const recorded = await store.record(attempt_id, drafted, { worker });
     expect(recorded).toMatchObject({ status: "DRAFTED" });
     expect(recorded.warnings).toBeUndefined();
+  });
+
+  it("refuses a rehearsal draft when the saved form check cannot be read", async () => {
+    store.addJob(seed("garbled"));
+    store.setRehearsal(true);
+    const { attempt_id, job } = claim();
+    store.recordFormCompleteness(worker, job.url, []);
+    for (const garbled of ["not json", "[]", '{"x": 1}']) {
+      const db = new DatabaseSync(temp.workspace.db);
+      db.prepare(
+        "UPDATE attempts SET required_unanswered = ? WHERE id = ?",
+      ).run(garbled, attempt_id);
+      db.close();
+      await expect(
+        store.record(attempt_id, drafted, { worker }),
+      ).rejects.toMatchObject({
+        code: "CONFLICT",
+        details: {
+          required_unanswered: [expect.objectContaining({ kind: "unknown" })],
+        },
+      });
+    }
+    // A new check replaces the unreadable value.
+    store.recordFormCompleteness(worker, job.url, []);
+    expect(await store.record(attempt_id, drafted, { worker })).toMatchObject({
+      status: "DRAFTED",
+    });
   });
 
   it("warns when a rehearsal draft had no form check and allows other outcomes", async () => {

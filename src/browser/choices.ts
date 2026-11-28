@@ -678,6 +678,9 @@ export function choiceKit(
   // page instead of answering a question.
   const navigation =
     /^(back|next|continue|previous|prev|submit|apply|cancel|save|close|done|finish)$/i;
+  // The words rehearsal mode refuses to click (page.ts). A button that says
+  // submit or send is never an answer, whatever else its label says.
+  const sending = /\b(?:submit|send)\b/iu;
 
   // A hidden checkbox or radio inside a button group's container that stores
   // the group's answer for the page, such as Ashby's
@@ -715,6 +718,8 @@ export function choiceKit(
   // kinds, and links or navigation buttons are not answers. An untyped
   // <button> (whose default type is submit) is listed; act() sets
   // type="button" on it before clicking so it can never submit a form.
+  const answerGroups = new WeakSet<Element>();
+
   function buttonGroups(): Choice[] {
     const members = Array.from(
       document.querySelectorAll<HTMLElement>(buttons),
@@ -745,7 +750,7 @@ export function choiceKit(
         ) ||
         new Set(labels.map((label) => label.toLowerCase())).size !==
           labels.length ||
-        labels.some((label) => navigation.test(label))
+        labels.some((label) => navigation.test(label) || sending.test(label))
       )
         continue;
       const companion = companionOf(container);
@@ -772,6 +777,17 @@ export function choiceKit(
           if (on && answers[index] === "no" && companion.checked)
             selected[index] = false;
         });
+      // Only a group that is positively an answer group may have its untyped
+      // buttons made type="button" before a click: one with a hidden input
+      // that stores the answer (Ashby), or whose every button carries
+      // data-option or aria-pressed. Any other untyped button in a form
+      // stays a submit button that point() refuses.
+      if (
+        companion ||
+        items.every((item) => item.hasAttribute("data-option")) ||
+        items.every((item) => item.hasAttribute("aria-pressed"))
+      )
+        answerGroups.add(container);
       found.push({
         kind: "buttons",
         element: container,
@@ -958,6 +974,14 @@ export function choiceKit(
     if (input.type === "date" || text === "") return text;
     const readings = calendar.readings(text, dateFormats(input));
     return readings.length === 1 ? (readings[0] as string) : text;
+  }
+
+  // A date field counts as answered only when its text reads as a date in
+  // one of its display formats ("03/04/2026" does; "sometime soon" does not).
+  function dateAnswered(input: HTMLInputElement): boolean {
+    const text = clean(input.value);
+    if (input.type === "date") return calendar.parse(text) !== null;
+    return calendar.readings(text, dateFormats(input)).length > 0;
   }
 
   function committed(choice: Choice): ChoiceValue {
@@ -1328,6 +1352,33 @@ export function choiceKit(
         error:
           "The control is a submit button of its form. Choice edits never click submit controls.",
       };
+    // A button that says submit or send can submit through script without
+    // a form (Ashby has none), so choice edits never click one, in or out
+    // of rehearsal.
+    const pressed = [hit.closest("button, [role=button]"), element].filter(
+      (node): node is Element =>
+        node !== null &&
+        (node instanceof HTMLButtonElement ||
+          node.getAttribute("role") === "button" ||
+          (node instanceof HTMLInputElement &&
+            ["button", "submit", "image"].includes(node.type))),
+    );
+    if (
+      pressed.some((node) =>
+        sending.test(
+          clean(
+            node.getAttribute("aria-label") ||
+              (node instanceof HTMLInputElement
+                ? node.value
+                : node.textContent),
+          ),
+        ),
+      )
+    )
+      return {
+        error:
+          "The control is labeled submit or send. Choice edits never click submit controls.",
+      };
     if (hit.closest("a[href]") || element.closest("a[href]"))
       return {
         error: "The control is a link. Choice edits never follow links.",
@@ -1401,11 +1452,26 @@ export function choiceKit(
     return { kind: choice.kind, ...act(choice, want.labels, edit, request) };
   }
 
-  function defuse(element: HTMLElement) {
-    if (!(element instanceof HTMLButtonElement)) return;
-    const type = (element.getAttribute("type") ?? "").trim().toLowerCase();
-    if (!["submit", "reset", "button"].includes(type))
-      element.setAttribute("type", "button");
+  // Makes an untyped <button> of a positively identified answer group
+  // type="button", so a click cannot submit a form natively. Returns a
+  // function that restores the original attribute, for when the click is
+  // refused after all.
+  function defuse(element: HTMLElement, group: Element | undefined) {
+    if (
+      !(element instanceof HTMLButtonElement) ||
+      !group ||
+      !answerGroups.has(group) ||
+      sending.test(clean(element.textContent))
+    )
+      return () => {};
+    const original = element.getAttribute("type");
+    const type = (original ?? "").trim().toLowerCase();
+    if (["submit", "reset", "button"].includes(type)) return () => {};
+    element.setAttribute("type", "button");
+    return () => {
+      if (original === null) element.removeAttribute("type");
+      else element.setAttribute("type", original);
+    };
   }
 
   const dayCells = "[role=gridcell], [role=option], [class*=day i]";
@@ -1558,9 +1624,15 @@ export function choiceKit(
       // becomes type="button" first, so the click can never submit a form.
       // An explicit type="submit" never joins a group, and point() still
       // refuses any control that would submit.
-      if (choice.kind === "buttons") defuse(next.element);
+      const restore =
+        choice.kind === "buttons"
+          ? defuse(next.element, choice.container)
+          : () => {};
       const at = point(next.target);
-      if ("error" in at) return at;
+      if ("error" in at) {
+        restore();
+        return at;
+      }
       if (choice.kind === "buttons" && choice.container)
         clicks.set(choice.container, {
           states: choice.options.map((option) => buttonState(option.element)),
@@ -1688,7 +1760,15 @@ export function choiceKit(
       choices: described,
       owned,
       unanswered: described
-        .filter((choice) => choice.required && !answered(choice.value))
+        .filter(
+          (choice, index) =>
+            choice.required &&
+            !(
+              answered(choice.value) &&
+              (choice.kind !== "date" ||
+                dateAnswered(all[index]?.element as HTMLInputElement))
+            ),
+        )
         .map(({ kind, label, selector }) => ({ kind, label, selector })),
     };
   }

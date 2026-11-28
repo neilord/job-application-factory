@@ -90,6 +90,7 @@ type AttemptState = Omit<Attempt, "rehearsal"> & {
   ats_rate_limited: number;
   required_unanswered: string | null;
   form_checked_at: string | null;
+  cv_attachment_scope: string | null;
 };
 
 type ActiveAttempt = AttemptState & { company_norm: string };
@@ -98,6 +99,7 @@ interface CvAttachment {
   path: string;
   sha256: string;
   mode: CvAttachmentMode;
+  scope?: string | null;
 }
 
 interface Completion {
@@ -121,21 +123,37 @@ function publicAttempt({
   ats_rate_limited: _rate_limited,
   required_unanswered: _unanswered,
   form_checked_at: _checked,
+  cv_attachment_scope: _scope,
   rehearsal,
   ...attempt
 }: AttemptState): Attempt {
   return { ...attempt, rehearsal: Boolean(rehearsal) };
 }
 
+// The saved lists are keyed by the form URL each came from, so a check of
+// one page (the posting overview, another step) never clears another page's
+// list. A list jaf cannot read refuses the draft until a new check runs.
 function requiredUnanswered(
   attempt: Pick<AttemptState, "required_unanswered">,
 ): RequiredQuestion[] {
   if (attempt.required_unanswered === null) return [];
+  const unreadable: RequiredQuestion[] = [
+    {
+      kind: "unknown",
+      label:
+        "The saved form check could not be read. Run jaf form check on the application form again.",
+      selector: null,
+    },
+  ];
   try {
     const parsed: unknown = JSON.parse(attempt.required_unanswered);
-    return Array.isArray(parsed) ? (parsed as RequiredQuestion[]) : [];
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+      return unreadable;
+    const lists = Object.values(parsed);
+    if (!lists.every(Array.isArray)) return unreadable;
+    return (lists as RequiredQuestion[][]).flat();
   } catch {
-    return [];
+    return unreadable;
   }
 }
 
@@ -1503,6 +1521,17 @@ export class Store {
     });
   }
 
+  /**
+   * The selector of the uploader container that showed this attempt's
+   * uploaded CV, or null (input mode, no attachment, or a legacy row).
+   */
+  cvAttachmentScope(attemptId: number): string | null {
+    const row = this.db
+      .prepare("SELECT cv_attachment_scope FROM attempts WHERE id = ?")
+      .get(attemptId) as { cv_attachment_scope: string | null } | undefined;
+    return row?.cv_attachment_scope ?? null;
+  }
+
   async attachCv<T extends { attachment: CvAttachment | null }>(
     formUrl: string,
     path: string,
@@ -1528,7 +1557,7 @@ export class Store {
 
     const finish = this.db.prepare(`
       UPDATE attempts
-      SET cv_attachment_pending = 0, cv_path = ?, cv_sha256 = ?, cv_attachment_path = ?, cv_attachment_mode = ?
+      SET cv_attachment_pending = 0, cv_path = ?, cv_sha256 = ?, cv_attachment_path = ?, cv_attachment_mode = ?, cv_attachment_scope = ?
       WHERE id = ? AND released_at IS NULL
     `);
     const clearPending = this.db.prepare(
@@ -1548,6 +1577,7 @@ export class Store {
           attachment.sha256,
           attachment.path,
           attachment.mode,
+          attachment.mode === "uploaded" ? (attachment.scope ?? null) : null,
           id,
         )
       : clearPending.run(id);
@@ -2206,51 +2236,58 @@ export class Store {
 
   /**
    * Stores the required questions a form command found unanswered on the
-   * attempt the worker holds for that form: the worker's only active,
-   * unmarked attempt, or the one whose posting or application URL matches
-   * the tab when the worker holds several. Returns the attempt id, or null
-   * when no attempt matches (a form outside any claim).
+   * worker's active, unmarked attempt whose posting or application URL is
+   * the tab URL, under that URL. Returns the attempt id, or null when no
+   * single attempt matches (a form outside any claim, an unrelated page).
+   * The caller skips pages without any form control.
    */
   recordFormCompleteness(
     worker: string,
     formUrl: string,
     unanswered: readonly RequiredQuestion[],
   ): number | null {
+    const current = withoutFragment(formUrl);
+    if (current === undefined) return null;
     return transaction(this.db, () => {
       const rows = this.db
         .prepare(`
-        SELECT a.id, j.url, j.apply_url FROM attempts a JOIN jobs j ON j.id = a.job_id
+        SELECT a.id, a.required_unanswered, j.url, j.apply_url
+        FROM attempts a JOIN jobs j ON j.id = a.job_id
         WHERE a.released_at IS NULL AND a.click_marker_at IS NULL AND a.worker = ?
       `)
-        .all(worker) as { id: number; url: string; apply_url: string | null }[];
-      const current = withoutFragment(formUrl);
-      const matching =
-        rows.length === 1
-          ? rows
-          : rows.filter(({ url, apply_url }) =>
-              [url, apply_url].some(
-                (candidate) =>
-                  current !== undefined &&
-                  withoutFragment(candidate) === current,
-              ),
-            );
+        .all(worker) as {
+        id: number;
+        required_unanswered: string | null;
+        url: string;
+        apply_url: string | null;
+      }[];
+      const matching = rows.filter(({ url, apply_url }) =>
+        [url, apply_url].some(
+          (candidate) => withoutFragment(candidate) === current,
+        ),
+      );
       const [match] = matching;
       if (!match || matching.length !== 1) return null;
+      let lists: Record<string, unknown> = {};
+      try {
+        const parsed: unknown = JSON.parse(match.required_unanswered ?? "{}");
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
+          lists = Object.fromEntries(
+            Object.entries(parsed).filter(([, list]) => Array.isArray(list)),
+          );
+      } catch {
+        // An unreadable list is replaced by this check.
+      }
+      lists[current] = unanswered.map(({ kind, label, selector }) => ({
+        kind,
+        label: scrubText(label),
+        selector,
+      }));
       this.db
         .prepare(
           "UPDATE attempts SET required_unanswered = ?, form_checked_at = ? WHERE id = ?",
         )
-        .run(
-          JSON.stringify(
-            unanswered.map(({ kind, label, selector }) => ({
-              kind,
-              label: scrubText(label),
-              selector,
-            })),
-          ),
-          new Date().toISOString(),
-          match.id,
-        );
+        .run(JSON.stringify(lists), new Date().toISOString(), match.id);
       return match.id;
     });
   }

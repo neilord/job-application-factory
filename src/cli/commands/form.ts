@@ -98,23 +98,32 @@ function formTarget(values: {
 export const command: CommandDefinition = {
   summary: "Inspect and fill application forms in the dedicated Chrome.",
   usage:
-    "jaf form inspect | fill/check --fields <json-file> (value or choice edits) | attach [--attempt <id>] --selector <css> --file <path> | submit <attempt> --selector <css> [--fields <json-file>] [--claim-token <token> or JAF_CLAIM_TOKEN] (all require --tab <id> --url <url> and --worker <name> or JAF_WORKER) [--json]",
+    "jaf form inspect | fill --fields <json-file> (value or choice edits) | check [--fields <json-file>] | attach [--attempt <id>] --selector <css> --file <path> | submit <attempt> --selector <css> [--fields <json-file>] [--claim-token <token> or JAF_CLAIM_TOKEN] (all require --tab <id> --url <url> and --worker <name> or JAF_WORKER) [--json]",
   async run([subcommand, ...args], { workspace, withStore }) {
     requireBrowserActive(workspace);
     // Keep each form command's required-unanswered list on the worker's
-    // attempt for that form, so a rehearsal DRAFTED record can refuse an
-    // incomplete draft. Forms outside a claim report attempt_id null.
+    // attempt whose posting or application URL is the tab URL, so a
+    // rehearsal DRAFTED record can refuse an incomplete draft. A page
+    // without any form control (a posting overview) says nothing about the
+    // form and is not kept. Other forms report attempt_id null.
     const remember = async <
-      T extends { required_unanswered: RequiredQuestion[] },
+      T extends { required_unanswered: RequiredQuestion[]; controls: number },
     >(
       worker: string,
       url: string,
-      result: T,
+      { controls, ...result }: T,
     ) => ({
       ...result,
-      attempt_id: await withStore((store) =>
-        store.recordFormCompleteness(worker, url, result.required_unanswered),
-      ),
+      attempt_id:
+        controls > 0
+          ? await withStore((store) =>
+              store.recordFormCompleteness(
+                worker,
+                url,
+                result.required_unanswered,
+              ),
+            )
+          : null,
     });
     if (subcommand === "inspect") {
       const { values } = parseOptions(args, target);
@@ -128,7 +137,11 @@ export const command: CommandDefinition = {
     }
     if (subcommand === "fill" || subcommand === "check") {
       const { values } = parseOptions(args, { ...target, ...fields });
-      const edits = readEdits(required(values.fields, "fields"));
+      // check without --fields only reports the required-unanswered list.
+      const edits =
+        subcommand === "check" && values.fields === undefined
+          ? []
+          : readEdits(required(values.fields, "fields"));
       const [tab, url] = formTarget(values);
       const worker = browserWorker(values.worker);
       return remember(
@@ -235,6 +248,7 @@ export const command: CommandDefinition = {
               : {
                   path: attempt.cv_attachment_path,
                   mode: attempt.cv_attachment_mode ?? "input",
+                  scope: store.cvAttachmentScope(number),
                 },
             worker,
           );

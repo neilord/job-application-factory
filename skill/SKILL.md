@@ -121,12 +121,15 @@ as in steps 2 to 4, but never submit it. jaf refuses `mark-click`,
    the recipient and a summary of the prepared message as evidence.
 3. Take a screenshot of the completed form with
    `jaf browser screenshot --tab <id> --out <new-png-path>` under the workspace.
-4. Run `jaf form check` once more right before recording. Record
+4. Run `jaf form check` (no `--fields` needed) on the application page
+   once more right before recording. Record
    `DRAFTED` only when its `required_unanswered` is empty, with
    `--screenshot <png>`, the answers file, the CV options, and evidence that
    says the form was complete before the final submit and that no required
    questions remain. jaf refuses `DRAFTED` with `CONFLICT` while the latest
-   check of the attempt lists unanswered required questions. When a required
+   check of any page of the claimed posting or application URL lists
+   unanswered required questions; a check of a page without form fields or
+   of another URL never clears it. When a required
    question needs the candidate, record `NEEDS_USER` and list each
    unanswered required question in the evidence. Record `MANUAL`, `BLOCKED`,
    or skip for the usual reasons instead, with the same evidence.

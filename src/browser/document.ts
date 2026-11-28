@@ -10,7 +10,9 @@ export interface FieldEdit {
 export type FormEdit = FieldEdit | ChoiceEdit;
 
 export type FormRequest =
-  | { kind: "inspect" | "completeness" | "assign-file" | "filename" }
+  | {
+      kind: "inspect" | "completeness" | "settle" | "assign-file" | "filename";
+    }
   | { kind: "fill" | "verify"; edits: FieldEdit[] }
   | { kind: "choice"; edit: ChoiceEdit; step: ChoiceStep }
   | { kind: "file"; selector: string }
@@ -20,6 +22,7 @@ export type FormRequest =
       selector: string;
       edits: FormEdit[];
       uploadedFilename?: string;
+      uploadedScope?: string;
     };
 
 type Field = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
@@ -35,11 +38,19 @@ type ControlState = [
 interface FormReview {
   document: Document;
   root: HTMLElement | null;
+  // When the page last changed, kept by a MutationObserver that the first
+  // settle request starts.
+  changes?: { observer: MutationObserver; last: number };
   attachment?: {
     input: HTMLInputElement;
     form: HTMLFormElement | null;
     staging: HTMLInputElement;
     selector: string;
+    // The uploader's own container (the file input's role=group, fieldset,
+    // or field wrapper) and a selector that finds it again after the widget
+    // re-renders. Upload evidence counts only inside it.
+    scope: Element;
+    scopeSelector: string;
     filenameWasVisible?: boolean;
   };
   submission?: {
@@ -61,18 +72,19 @@ export function satisfiedCheckbox(field: Element): field is HTMLInputElement {
     field.closest(":disabled, [inert], [aria-disabled=true]")
   )
     return false;
-  const groupSelector = "fieldset, [role=group]";
-  const group = field.closest(groupSelector);
-  if (!group && !field.name) return false;
-  const selector = "input[type=checkbox][required]";
-  const candidates = (group ?? document).querySelectorAll<HTMLInputElement>(
-    group ? selector : `${selector}[name=${CSS.escape(field.name)}]`,
-  );
-  return Array.from(candidates).some(
+  // Only checkboxes that share a nonempty name in the same form form a
+  // group. A shared fieldset or role=group is not enough: a fieldset that
+  // wraps a privacy box and a terms box must not let one stand in for the
+  // other.
+  if (!field.name) return false;
+  return Array.from(
+    document.querySelectorAll<HTMLInputElement>(
+      `input[type=checkbox][required][name=${CSS.escape(field.name)}]`,
+    ),
+  ).some(
     (peer) =>
       peer.checked &&
       peer.form === field.form &&
-      peer.closest(groupSelector) === group &&
       peer.willValidate &&
       !peer.closest("[inert], [aria-disabled=true]"),
   );
@@ -114,9 +126,49 @@ export function formAction(
     });
   }
 
-  function showsFilename(form: HTMLFormElement | null, filename: string) {
-    if (!form?.isConnected) return false;
-    const text = document.createTreeWalker(form, NodeFilter.SHOW_TEXT);
+  // The container that belongs to one file input: its nearest role=group,
+  // fieldset, or field wrapper that holds no other file input, otherwise the
+  // largest ancestor below its form that holds no other file input.
+  function uploaderScope(input: HTMLInputElement): Element {
+    const top = input.form ?? document.body;
+    const alone = (element: Element) =>
+      Array.from(element.querySelectorAll("input[type=file]")).every(
+        (other) => other === input,
+      );
+    const marked = input.parentElement?.closest(
+      "[role=group], fieldset, [data-field-path]",
+    );
+    if (marked && marked !== top && top.contains(marked) && alone(marked))
+      return marked;
+    let scope: Element = input.parentElement ?? input;
+    while (
+      scope.parentElement &&
+      scope.parentElement !== top &&
+      top.contains(scope.parentElement) &&
+      alone(scope.parentElement)
+    )
+      scope = scope.parentElement;
+    return scope;
+  }
+
+  // The uploader container a stored selector names, inside the given form.
+  function scopeIn(
+    selector: string | undefined,
+    form: HTMLFormElement | null,
+  ): Element | undefined {
+    if (!selector) return undefined;
+    let found: Element | undefined;
+    try {
+      found = select(selector);
+    } catch {
+      return undefined;
+    }
+    return found && (!form || form.contains(found)) ? found : undefined;
+  }
+
+  function showsFilename(scope: Element | null | undefined, filename: string) {
+    if (!scope?.isConnected) return false;
+    const text = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
     for (let node = text.nextNode(); node; node = text.nextNode()) {
       const parent = node.parentElement;
       if (
@@ -160,7 +212,7 @@ export function formAction(
     );
   }
 
-  function stableSelector(element: Submitter): string {
+  function stableSelector(element: Element): string {
     const parts: string[] = [];
     for (
       let current: Element | null = element;
@@ -170,6 +222,14 @@ export function formAction(
       const id = current.id ? `#${CSS.escape(current.id)}` : "";
       if (id && select(id) === current) {
         parts.unshift(id);
+        break;
+      }
+      const labelledBy = current.getAttribute("aria-labelledby");
+      const labelled = labelledBy
+        ? `${current.localName}[aria-labelledby="${CSS.escape(labelledBy)}"]`
+        : "";
+      if (labelled && select(labelled) === current) {
+        parts.unshift(labelled);
         break;
       }
       const tag = current.localName;
@@ -325,7 +385,7 @@ export function formAction(
     // CDP loaded the file into a detached input. Only this guarded evaluation
     // can assign it to the reviewed application control.
     attachment.filenameWasVisible = showsFilename(
-      attachment.form,
+      attachment.scope,
       attachment.staging.files[0].name,
     );
     attachment.input.files = attachment.staging.files;
@@ -337,14 +397,21 @@ export function formAction(
     const staged = attachment?.staging.files?.[0];
     if (!attachment || !staged)
       return { error: "Chrome could not stage the attachment." };
-    const { input, form, selector, filenameWasVisible } = attachment;
+    const { input, form, selector, filenameWasVisible, scopeSelector } =
+      attachment;
     if (!input.isConnected) {
-      const canVerifyUpload = filenameWasVisible === false && form?.isConnected;
-      const uploaded = canVerifyUpload && showsFilename(form, staged.name);
+      // The widget may re-render its container: find it again by selector.
+      const scope =
+        scopeIn(scopeSelector, form) ??
+        (attachment.scope.isConnected ? attachment.scope : undefined);
+      const canVerifyUpload =
+        filenameWasVisible === false && form?.isConnected && scope;
+      const uploaded = canVerifyUpload && showsFilename(scope, staged.name);
       return {
         files: uploaded ? [staged.name] : [],
         mode: uploaded ? "uploaded" : null,
         pending: Boolean(canVerifyUpload && !uploaded),
+        scope: scopeSelector,
       };
     }
     if (
@@ -360,6 +427,7 @@ export function formAction(
       files: fieldValue(input),
       mode:
         input.files?.length === 1 && input.files[0] === staged ? "input" : null,
+      scope: scopeSelector,
     };
   }
 
@@ -368,6 +436,28 @@ export function formAction(
   }
 
   if (request.kind === "choice") return kit.step(request.edit, request.step);
+
+  // How long the page has gone without a DOM change. Answers can reveal or
+  // remove conditional questions a moment after the click, so completeness
+  // is read only once the page has been quiet for a while.
+  if (request.kind === "settle") {
+    if (!review.changes) {
+      const changes = { last: performance.now() } as NonNullable<
+        FormReview["changes"]
+      >;
+      changes.observer = new MutationObserver(() => {
+        changes.last = performance.now();
+      });
+      changes.observer.observe(document.documentElement, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        characterData: true,
+      });
+      review.changes = changes;
+    }
+    return { quiet: performance.now() - review.changes.last };
+  }
 
   // Visible native fields with their labels and state. Required counts the
   // required and aria-required attributes and visual markers on the
@@ -449,14 +539,20 @@ export function formAction(
     return { survey, fields, unanswered };
   }
 
-  if (request.kind === "completeness")
-    return { required_unanswered: completeness().unanswered };
+  if (request.kind === "completeness") {
+    const { survey, fields, unanswered } = completeness();
+    return {
+      required_unanswered: unanswered,
+      controls: survey.choices.length + fields.length,
+    };
+  }
 
   if (request.kind === "inspect") {
     const { survey, fields, unanswered } = completeness();
     return {
       choices: survey.choices,
       required_unanswered: unanswered,
+      controls: survey.choices.length + fields.length,
       submit_controls: Array.from(
         document.querySelectorAll(
           "button, input:is([type=submit], [type=image])",
@@ -561,11 +657,14 @@ export function formAction(
       return { error: "The selector must identify an enabled file input." };
     const staging = document.createElement("input");
     staging.type = "file";
+    const scope = uploaderScope(element);
     review.attachment = {
       input: element,
       form: element.form,
       staging,
       selector: request.selector,
+      scope,
+      scopeSelector: stableSelector(scope),
     };
     return staging;
   }
@@ -593,14 +692,16 @@ export function formAction(
       satisfiedRequired.push(field);
     }
   }
-  if (
-    "uploadedFilename" in request &&
-    request.uploadedFilename !== undefined &&
-    !showsFilename(element.form, request.uploadedFilename)
-  )
-    return {
-      error: "The form does not show the CV uploaded for this attempt.",
-    };
+  if ("uploadedFilename" in request && request.uploadedFilename !== undefined) {
+    // The uploaded CV's name must show inside the resume uploader's own
+    // container, not anywhere in the form (a cover letter widget can show
+    // the same name after the resume was removed).
+    const scope = scopeIn(request.uploadedScope, element.form);
+    if (!scope || !showsFilename(scope, request.uploadedFilename))
+      return {
+        error: "The form does not show the CV uploaded for this attempt.",
+      };
+  }
   if ("edits" in request) {
     const mismatches = request.edits
       .filter((edit) => {

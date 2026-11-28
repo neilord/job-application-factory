@@ -473,11 +473,14 @@ interface StatsSummary {
 - `recordFormCompleteness(worker, formUrl, unanswered)` stores a form
   command's required-unanswered list (labels redacted like evidence) and its
   time in `attempts.required_unanswered` and `attempts.form_checked_at` on
-  the worker's only active, unmarked attempt, or the one of several whose
-  posting or application URL matches `formUrl`. It returns that attempt id,
-  or null without writing when none or several match. These columns stay
-  out of `Attempt`. `record` refuses a rehearsal `DRAFTED` with `CONFLICT`
-  while the stored list is not empty, and warns when no list was stored.
+  the worker's single active, unmarked attempt whose posting or application
+  URL equals `formUrl` apart from the fragment. The column holds a JSON
+  object that maps each such page URL to its latest list, so a check of one
+  page never clears another page's list. It returns that attempt id, or null
+  without writing when none or several match. These columns stay out of
+  `Attempt`. `record` refuses a rehearsal `DRAFTED` with `CONFLICT` while
+  any stored list is not empty or the stored value cannot be read, and warns
+  when no list was stored.
 - After a click marker, allowed outcomes are `SUBMITTED`,
   `SUBMIT_UNCERTAIN`, `ALREADY`, and `AWAITING_CODE`. Other outcomes and
   `skip` return `CONFLICT` and leave the attempt active. Use
@@ -1223,7 +1226,7 @@ groups, button groups, and date fields. A button group is 2 to 8 visible sibling
 another role or `aria-haspopup` and not inside a link (`a[href]`), each with a
 distinct label of at most 40 characters and 5 words, none of them a navigation
 word (Back, Next, Continue, Previous, Submit, Apply, Cancel, Save, Close,
-Done, Finish), titled by the container's `aria-labelledby`,
+Done, Finish) and none containing the word submit or send, titled by the container's `aria-labelledby`,
 `aria-label`, legend, or the nearest preceding label in the same field (Ashby
 draws Yes/No questions this way). A hidden checkbox or radio that is the
 container's direct child (Ashby's `<input type=checkbox name="<field id>"
@@ -1266,18 +1269,26 @@ wrapper is visible.
 
 `required_unanswered` lists, in `choices` then `fields` order, every
 required question still without an answer as `{kind, label, selector}`:
-choices whose `value` is empty, then enabled required text, textarea, and
-file fields (`kind` is the input type) that belong to no choice. `form fill`
-and `form check` return the same list, read after their edits. After each
-`form inspect`, `fill`, or `check`, jaf stores the list on the attempt the
-worker holds for that form (its only active attempt without a click marker,
-or the one whose posting or application URL matches the tab) and reports
-that attempt as `attempt_id`, or null when none matches. A rehearsal
-`DRAFTED` record is refused while the stored list is not empty (see
-[Rehearsal mode](#rehearsal-mode)).
+choices whose `value` is empty (a date field also counts as empty when its
+text reads as no date in its display formats), then enabled required text,
+textarea, and file fields (`kind` is the input type) that belong to no
+choice. `form fill` and `form check` return the same list, read after their
+edits. Before reading it, `inspect`, `fill`, and `check` wait until the page
+has gone 600 ms without a DOM change (at most 5 seconds), so a question that
+an answer reveals or removes a moment later is counted correctly. After each
+`form inspect`, `fill`, or `check` of a page with at least one field or
+choice, jaf stores the list for that page URL on the worker's active attempt
+without a click marker whose posting or application URL matches the tab,
+ignoring the fragment, and reports that attempt as `attempt_id`. It reports
+null without storing anything for a page without fields or choices (a
+posting overview) or when no single attempt matches (an unrelated page). A
+rehearsal `DRAFTED` record is refused while any stored page list is not
+empty (see [Rehearsal mode](#rehearsal-mode)).
 
 `form fill` and `form check` accept value edits `{selector, value}` and choice
 edits `{selector | label, choose, search?}` in one array, applied in order.
+`form check` without `--fields` checks no edits and returns empty `fields`,
+`verified: true`, and the `required_unanswered` list.
 `choose` is an option label, an array of labels (the exact checked set of a
 checkbox group), a boolean for a single checkbox, or an ISO date
 (`YYYY-MM-DD`, a real calendar date) for a date field. `search` is the text typed into
@@ -1339,11 +1350,16 @@ tokens never count. If no selected state appears within 3 seconds of the
 click, the edit fails with `BROWSER` ("could not be verified") instead of
 succeeding. A button group option that is a `<button>` without a valid
 `type` attribute (submit by default, as on Ashby) gets `type="button"`
-before it is clicked, so the click can never submit a form; an explicit
+before it is clicked, so the click can never submit a form, but only in a
+group positively identified as an answer group: one with a companion hidden
+input, or whose every button has `data-option` or `aria-pressed`. If the
+click is then refused, the original attribute is restored. An explicit
 `type=submit` button never joins a group. Otherwise choice edits never click
 a control that would submit its form (a `<button>` with `type=submit` or no
 `type`, an `input` of type `submit` or `image`, or a label for one, when it
-has a form owner) or a link (`a[href]`). Such a click fails with `BROWSER`
+has a form owner), a button whose label contains the word submit or send
+(such a button can submit through script without a form, in or out of
+rehearsal), or a link (`a[href]`). Such a click fails with `BROWSER`
 before any input is sent. A date field that already shows the date is left
 alone. A native date input gets the ISO value set with `input` and `change`
 events. A text date picker is clicked, then for each candidate format (the
@@ -1364,9 +1380,10 @@ no format is accepted, fails with `BROWSER`. Errors are `BROWSER` with
 `{selector, matches, valid}`. A choice edit reports
 `{selector | label, matches, valid, value}`. For native required checkboxes
 in the same form, an enabled required checkbox satisfies the group when
-checked. Jaf groups them by their nearest fieldset or `role=group`, or by
-their shared nonempty name outside those containers. A standalone required
-checkbox must be checked. Custom validity errors still apply.
+checked. Jaf groups only checkboxes that share a nonempty name in the same
+form; a shared fieldset or `role=group` alone never lets differently named
+boxes (privacy and terms) satisfy each other. A standalone or unnamed
+required checkbox must be checked. Custom validity errors still apply.
 
 `form attach --selector <css> --file <path>` associates the attachment with an
 active unmarked attempt whose posting or application URL matches the tab URL,
@@ -1378,8 +1395,16 @@ a detached input. It assigns the copy only while the reviewed document, input,
 and form still match. The result includes `attempt_id`, `files`, `verified`,
 `sha256`, and `mode`. Mode `"input"` means the same input holds the staged
 File. When the widget removes the input, mode `"uploaded"` requires a new,
-visible label with the exact staged filename inside the original form. The
-helper waits up to eight seconds for that label after assignment. An
+visible label with the exact staged filename inside the uploader's own
+container: the input's nearest `role=group`, fieldset, or `data-field-path`
+element that holds no other file input, else its largest ancestor below the
+form that holds no other file input. A filename shown by another uploader
+(the cover letter) does not count. The helper waits up to eight seconds for
+that label after assignment, and stores a selector for the container as
+`attempts.cv_attachment_scope`. The filename is the only evidence: jaf
+cannot see whether the site accepted the file's content or finished a
+direct-to-storage upload (Greenhouse boards with `data-allow-s3="true"` are
+untested), so review the site's upload status. An
 unverified attachment returns null `mode` and `sha256` and leaves any prior
 attachment record intact.
 A verified attachment stores `cv_attachment_mode`, `cv_sha256`, the copy
@@ -1393,7 +1418,9 @@ that matches its stored posting or application URL, ignoring the fragment.
 It pins the native submit control, form, destination, and field values. When
 the attempt has a verified CV attachment, mode `"input"` requires the staged
 File in a submittable control, and mode `"uploaded"` requires the visible
-filename label inside the submitting form. Jaf checks form validity and
+filename label inside the stored uploader container, which must be in the
+submitting form. An `"uploaded"` attachment recorded before the container
+was stored returns `CONFLICT` and must be attached again. Jaf checks form validity and
 persists the transactional click marker before rechecking the pinned state
 and attachment evidence and invoking the control once. During the click it
 temporarily removes `required` from unchecked members of satisfied checkbox
@@ -1491,8 +1518,10 @@ STOP: toggling one never creates or removes the other.
   was marked before rehearsal began keep every post-click outcome and stay live.
 - A rehearsal `DRAFTED` record returns `CONFLICT` with
   `details.required_unanswered` while the latest `form inspect`, `fill`, or
-  `check` of that attempt listed required questions without an answer
-  (stored on the attempt, see `required_unanswered` above). Answering them
+  `check` of any page of that attempt listed required questions without an
+  answer (stored on the attempt per page URL, see `required_unanswered`
+  above), or while the stored value cannot be read (one `kind: "unknown"`
+  entry). Answering them
   and running `form check` again clears it; questions only the candidate can
   answer are recorded as `NEEDS_USER` naming them. A rehearsal `DRAFTED`
   record for an attempt with no form command (an email-only posting) is

@@ -51,14 +51,26 @@
 
   <fieldset>
     <legend>Which shifts can you work?</legend>
-    <label><input type="checkbox" name="mornings" id="mornings" required> Mornings</label>
-    <label><input type="checkbox" name="evenings" id="evenings" required> Evenings</label>
+    <label><input type="checkbox" name="shifts[]" id="mornings" value="mornings" required> Mornings</label>
+    <label><input type="checkbox" name="shifts[]" id="evenings" value="evenings" required> Evenings</label>
   </fieldset>
 
-  <div class="field">
+  <fieldset>
+    <legend>Agreements</legend>
+    <label><input type="checkbox" name="privacy" id="privacy" required> I accept the fictional privacy notice.</label>
+    <label><input type="checkbox" name="terms" id="terms" required> I accept the fictional terms.</label>
+  </fieldset>
+
+  <div class="field" id="resume-field">
     <label for="resume">Resume</label>
     <input id="resume" name="resume" type="file" required>
     <span id="upload-status"></span>
+  </div>
+
+  <div class="field">
+    <label for="cover_letter">Cover letter</label>
+    <input id="cover_letter" name="cover_letter" type="file">
+    <span id="cover-status"></span>
   </div>
 
   <button type="submit" id="submit_app">Submit Application</button>

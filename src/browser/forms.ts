@@ -472,23 +472,37 @@ export async function inspectForm(
   url: string,
   worker = browserWorker(),
 ) {
-  return withForm(
-    workspace,
-    tab,
-    url,
-    worker,
-    async (evaluate) =>
-      (await evaluate({ kind: "inspect" })).value as {
-        fields: unknown[];
-        choices: unknown[];
-        required_unanswered: RequiredQuestion[];
-        submit_controls: {
-          selector: string;
-          label: string;
-          disabled: boolean;
-        }[];
-      },
-  );
+  return withForm(workspace, tab, url, worker, async (evaluate) => {
+    await settle(evaluate);
+    return (await evaluate({ kind: "inspect" })).value as {
+      fields: unknown[];
+      choices: unknown[];
+      required_unanswered: RequiredQuestion[];
+      controls: number;
+      submit_controls: {
+        selector: string;
+        label: string;
+        disabled: boolean;
+      }[];
+    };
+  });
+}
+
+const settleQuiet = 600;
+const settleTimeout = 5_000;
+
+// Waits until the page has gone settleQuiet ms without a DOM change (at
+// most settleTimeout), so answers that reveal or remove conditional
+// questions have rendered before completeness is read.
+async function settle(evaluate: Evaluate) {
+  const deadline = performance.now() + settleTimeout;
+  for (;;) {
+    const { quiet } = (await evaluate({ kind: "settle" })).value as {
+      quiet: number;
+    };
+    if (quiet >= settleQuiet || performance.now() >= deadline) return;
+    await sleep(Math.max(pollInterval, settleQuiet - quiet));
+  }
 }
 
 export async function fillForm(
@@ -546,13 +560,16 @@ export async function fillForm(
         }
         await flush();
       }
+      await settle(evaluate);
       const fields = await verifyEdits(evaluate, edits);
-      const { required_unanswered } = (await evaluate({ kind: "completeness" }))
-        .value as { required_unanswered: RequiredQuestion[] };
+      const { required_unanswered, controls } = (
+        await evaluate({ kind: "completeness" })
+      ).value as { required_unanswered: RequiredQuestion[]; controls: number };
       return {
         fields,
         verified: fields.every(({ matches, valid }) => matches && valid),
         required_unanswered,
+        controls,
       };
     },
   );
@@ -599,17 +616,18 @@ export async function attachFile(
         await setFile(objectId, staged);
         const deadline = performance.now() + uploadTimeout;
         for (;;) {
-          const { files, mode, pending } = (
+          const { files, mode, pending, scope } = (
             await evaluate({ kind: "filename" })
           ).value as {
             files: string[];
             mode: CvAttachmentMode | null;
             pending?: boolean;
+            scope?: string;
           };
           if (!pending || performance.now() >= deadline) {
             const attachment =
               mode && files[0] === basename(staged)
-                ? { path: staged, sha256, mode }
+                ? { path: staged, sha256, mode, scope: scope ?? null }
                 : null;
             verified = attachment !== null;
             return { files, verified, attachment };
@@ -630,7 +648,11 @@ export async function submitForm(
   selector: string,
   edits: FormEdit[],
   markClick: () => Attempt,
-  expectedAttachment: { path: string; mode: CvAttachmentMode } | null = null,
+  expectedAttachment: {
+    path: string;
+    mode: CvAttachmentMode;
+    scope?: string | null;
+  } | null = null,
   worker = browserWorker(),
 ) {
   return withForm(
@@ -639,11 +661,19 @@ export async function submitForm(
     url,
     worker,
     async (evaluate, _setFile, filePath) => {
+      if (expectedAttachment?.mode === "uploaded" && !expectedAttachment.scope)
+        throw new JafError(
+          "CONFLICT",
+          "The CV upload was recorded before jaf kept the uploader's container. Attach the CV again with jaf form attach before submitting.",
+        );
       const review = {
         selector,
         edits,
         ...(expectedAttachment?.mode === "uploaded"
-          ? { uploadedFilename: basename(expectedAttachment.path) }
+          ? {
+              uploadedFilename: basename(expectedAttachment.path),
+              uploadedScope: expectedAttachment.scope ?? "",
+            }
           : {}),
       };
       await evaluate({ kind: "check-submit", ...review });

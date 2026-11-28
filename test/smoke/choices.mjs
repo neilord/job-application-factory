@@ -477,6 +477,8 @@ try {
     "Will you now or in the future require Example Co to sponsor an immigration case in order to employ you?";
   const ashbyWorked = "Have you worked for Example Co before?";
   const startDate = "When can you start a new role?";
+  const rightToWork = "Do you currently have the right to work in Exampleland?";
+  const timeLimited = "Is your right to work in Exampleland time-limited?";
   const buttonGroups = yesnoInspect.choices.filter(
     (choice) => choice.kind === "buttons",
   );
@@ -493,12 +495,14 @@ try {
       [ashbyOffice, ["Yes", "No"], ""],
       [ashbySponsor, ["Yes", "No"], ""],
       [ashbyWorked, ["Yes", "No"], ""],
+      [rightToWork, ["Yes", "No"], ""],
       // A resting class is not an answer, and aria-pressed="false" on every
       // button means none is chosen.
       ["Do you consent to background checks?", ["Yes", "No"], ""],
       ["Do you have a portfolio?", ["Yes", "No"], ""],
       ["Willing to travel?", ["Yes", "No"], ""],
-      // Links and Back/Continue navigation are not listed.
+      // Links, Back/Continue navigation, and a pair with a Submit button
+      // ("Ready to send your application?") are not listed.
     ],
     JSON.stringify(yesnoInspect.choices),
   );
@@ -520,7 +524,7 @@ try {
       ['input[name="3b1e0c55-0d8f-4b52-9f43-2a1c1f0e6a77"]', false],
     ],
   );
-  assert.equal(new Set(buttonGroups.map((group) => group.selector)).size, 10);
+  assert.equal(new Set(buttonGroups.map((group) => group.selector)).size, 11);
   assert.equal(
     byLabel(buttonGroups, "Are you authorized to work").required,
     true,
@@ -687,24 +691,54 @@ try {
   );
   assert.equal(unverified.error.code, "BROWSER");
   assert.match(unverified.error.message, /could not be verified/);
-  // An untyped button in a detected answer group becomes type="button"
-  // before the click, so answering it never submits the form.
-  const untyped = await run([
-    "form",
-    "fill",
-    ...yesnoTarget,
-    "--fields",
-    await editsFile("yesno-untyped", [
-      { label: "Do you hold a driving licence?", choose: "Yes" },
-    ]),
-  ]);
-  assert.equal(untyped.verified, true, JSON.stringify(untyped));
+  // Untyped buttons in a form submit it. Only a group positively known to
+  // be an answer group (a hidden answer input, data-option, or aria-pressed
+  // on every button, as Ashby has) is made type="button" before a click;
+  // these plain buttons stay refused and untouched.
+  const untyped = await run(
+    [
+      "form",
+      "fill",
+      ...yesnoTarget,
+      "--fields",
+      await editsFile("yesno-untyped", [
+        { label: "Do you hold a driving licence?", choose: "Yes" },
+      ]),
+    ],
+    7,
+  );
+  assert.match(untyped.error.message, /submit button/);
   assert.deepEqual(
     await inPage(
       yesnoTab,
       `Array.from(document.querySelectorAll('#licence button'), (b) => b.getAttribute('type'))`,
     ),
-    ["button", null],
+    [null, null],
+  );
+  // A pair with a Submit button is never an answer group, so no edit can
+  // reach it, and its script handlers never run.
+  const sendRow = await run(
+    [
+      "form",
+      "fill",
+      ...yesnoTarget,
+      "--fields",
+      await editsFile("yesno-send", [
+        {
+          label: "Ready to send your application?",
+          choose: "Submit application",
+        },
+      ]),
+    ],
+    7,
+  );
+  assert.equal(sendRow.error.code, "BROWSER");
+  assert.deepEqual(
+    await inPage(
+      yesnoTab,
+      `[window.hits, Array.from(document.querySelectorAll('#send-row button'), (b) => b.getAttribute('type'))]`,
+    ),
+    [[], [null, null]],
   );
   // Explicit submit buttons are refused, by label and by selector.
   const terms = await run(
@@ -843,6 +877,62 @@ try {
   assert.match(badDate.error.message, /ISO date/);
   const answeredInspect = await run(["form", "inspect", ...yesnoTarget]);
   assert.deepEqual(answeredInspect.required_unanswered, []);
+  // check without --fields reports only the required-unanswered list.
+  const bareCheck = await run(["form", "check", ...yesnoTarget]);
+  assert.deepEqual(
+    [bareCheck.verified, bareCheck.fields, bareCheck.required_unanswered],
+    [true, [], []],
+  );
+  // An answer that reveals a required question a moment later: fill waits
+  // for the page to settle, so its list names the new question, and a later
+  // answer that removes it drops it again.
+  const revealed = await run([
+    "form",
+    "fill",
+    ...yesnoTarget,
+    "--fields",
+    await editsFile("rtw-yes", [{ label: rightToWork, choose: "Yes" }]),
+  ]);
+  assert.equal(revealed.verified, true, JSON.stringify(revealed));
+  assert.deepEqual(
+    revealed.required_unanswered.map(({ kind, label }) => [kind, label]),
+    [["buttons", timeLimited]],
+  );
+  const hidden = await run([
+    "form",
+    "fill",
+    ...yesnoTarget,
+    "--fields",
+    await editsFile("rtw-no", [{ label: rightToWork, choose: "No" }]),
+  ]);
+  assert.deepEqual(hidden.required_unanswered, [], JSON.stringify(hidden));
+  // A date picker holding text that is not a date is not an answer.
+  const dateSelector = dates[0].selector;
+  const notADate = await run([
+    "form",
+    "fill",
+    ...yesnoTarget,
+    "--fields",
+    await editsFile("not-a-date", [
+      { selector: dateSelector, value: "sometime soon" },
+    ]),
+  ]);
+  assert.deepEqual(
+    notADate.required_unanswered.map(({ kind, label }) => [kind, label]),
+    [["date", startDate]],
+    JSON.stringify(notADate),
+  );
+  await run([
+    "form",
+    "fill",
+    ...yesnoTarget,
+    "--fields",
+    await editsFile("date-again", [{ label: startDate, choose: "2026-12-15" }]),
+  ]);
+  assert.deepEqual(
+    (await run(["form", "check", ...yesnoTarget])).required_unanswered,
+    [],
+  );
   assert.equal(submissions.length, 0);
 
   // Greenhouse/Lever-style native controls, then a guarded submit.
@@ -964,6 +1054,8 @@ try {
   ];
   const ghEdits = await editsFile("greenhouse", [
     { selector: "#first_name", value: "Sam Example" },
+    { selector: "#privacy", value: true },
+    { selector: "#terms", value: true },
     ...ghChoices,
   ]);
   const ghFilled = await run([
@@ -1028,6 +1120,11 @@ try {
       "document.querySelector('#catalogs').checked = false",
       "document.querySelector('#catalogs').checked = true",
     ],
+    // Differently named boxes in one fieldset never satisfy each other.
+    [
+      "document.querySelector('#terms').checked = false",
+      "document.querySelector('#terms').checked = true",
+    ],
     [
       "document.querySelector('#archives').setCustomValidity('Unavailable')",
       "document.querySelector('#archives').setCustomValidity('')",
@@ -1042,9 +1139,16 @@ try {
       "document.querySelector('#upload-status').hidden = true",
       "document.querySelector('#upload-status').hidden = false",
     ],
+    // The resume was removed while another uploader in the same form (the
+    // cover letter) shows the same filename: only the resume uploader's own
+    // container counts.
+    [
+      `document.querySelector('#upload-status').hidden = true; document.querySelector('#cover-status').textContent = ${JSON.stringify(cvName)}`,
+      "document.querySelector('#upload-status').hidden = false; document.querySelector('#cover-status').textContent = ''",
+    ],
     [
       "document.querySelector('#other_form').append(document.querySelector('#upload-status'))",
-      "document.querySelector('#application_form').append(document.querySelector('#upload-status'))",
+      "document.querySelector('#resume-field').prepend(document.querySelector('#upload-status'))",
     ],
   ]) {
     await inPage(ghTab, mutate);
@@ -1084,8 +1188,9 @@ try {
   assert.equal(body.get("source"), "site");
   assert.equal(body.get("consent"), "on");
   assert.deepEqual(body.getAll("tools"), ["catalogs"]);
-  assert.equal(body.get("mornings"), "on");
-  assert.equal(body.has("evenings"), false);
+  assert.deepEqual(body.getAll("shifts[]"), ["mornings"]);
+  assert.equal(body.get("privacy"), "on");
+  assert.equal(body.get("terms"), "on");
   assert.equal(body.get("uploaded_resume"), "fixture-upload-id");
 
   // Greenhouse's hosted form: react-select comboboxes, reached through the
