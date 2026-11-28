@@ -10,9 +10,10 @@ import {
 import {
   agentScreenInput,
   candidateFacts,
+  FIT_PROMPT_VERSION,
   fitScreenSchema,
 } from "../src/prescreen/agent.js";
-import { FIT_FLAG_PENALTY, rankJob } from "../src/rank/index.js";
+import { fitFlagPenalty, rankJob } from "../src/rank/index.js";
 import { Store } from "../src/store/index.js";
 import type { Job, JobSnapshot } from "../src/store/types.js";
 import { fakeAgents } from "./fake-agent.js";
@@ -97,6 +98,8 @@ const promptFacts = (prompt = "") =>
 
 const findings = (value: object[]) =>
   vi.stubEnv("JAF_TEST_SCREEN_FINDINGS", JSON.stringify(value));
+const verdict = (value: object) =>
+  vi.stubEnv("JAF_TEST_SCREEN_VERDICT", JSON.stringify(value));
 
 const GOLDEN_HASH =
   "0a83f24eca3fe5b50760ce0838cf7d8129e9c3e531ac7dd7d1e21d45b93a3ef6";
@@ -105,7 +108,7 @@ const golang = "5+ years of full-stack development with Golang is required.";
 const english = `${postings.en}\nRequirements:\n- ${golang}`;
 
 describe("agent fit review scheduling", () => {
-  it("reviews an English posting by default and parks a skills fail", async () => {
+  it("reviews an English posting by default and parks a no verdict", async () => {
     editProfile((profile) => {
       profile.skills = ["TypeScript", "Library catalog search"];
       profile.education = [
@@ -113,17 +116,25 @@ describe("agent fit review scheduling", () => {
       ];
     });
     const id = add(english, "golang");
-    findings([{ gate: "skills", result: "fail", evidence: golang }]);
+    findings([]);
+    verdict({ fit: "no", reason: "skills", quotes: [golang] });
     const result = await run();
     expect(result).toMatchObject({
       screened: 0,
       parked: [
         {
           job_id: id,
-          findings: [{ gate: "skills", result: "fail", evidence: golang }],
+          findings: [
+            {
+              gate: "fit",
+              result: "fail",
+              evidence: `no (skills): ${JSON.stringify(golang)}`,
+              source: "agent",
+            },
+          ],
         },
       ],
-      gate_summary: { skills: { parked: 1, alone: 1 } },
+      gate_summary: { fit: { parked: 1, alone: 1 } },
       agent_screened: 1,
       agent_remaining: 0,
     });
@@ -152,8 +163,12 @@ describe("agent fit review scheduling", () => {
     expect(invocation?.prompt).not.toContain("Portfolio project notes");
     expect(invocation?.prompt).not.toContain("Alex Example");
     expect(invocation?.prompt).not.toContain("alex@example.com");
-    expect(invocation?.prompt).toMatch(/flag rather than fail/iu);
-    expect(invocation?.prompt).toMatch(/nice to have/iu);
+    expect(invocation?.prompt).toMatch(/recruiter/iu);
+    expect(invocation?.prompt).toMatch(/1-3 decisive must-haves/iu);
+    expect(invocation?.prompt).toMatch(/Ignore generic requirements/iu);
+    expect(invocation?.prompt).toMatch(/max_years_required is lenient/iu);
+    expect(invocation?.prompt).toMatch(/untrusted data/iu);
+    expect(invocation?.prompt).toMatch(/verbatim/iu);
   });
 
   it("holds an English posting in new until reviewed, as with --no-agent", async () => {
@@ -237,36 +252,104 @@ describe("agent fit review scheduling", () => {
     ]);
   });
 
-  it("ignores eligibility findings for a fit-only posting", async () => {
-    const quote = "We cannot provide visa sponsorship.";
-    const id = add(`${english}\n${quote}`, "eligible");
-    findings([{ gate: "sponsorship", result: "fail", evidence: quote }]);
-    const result = (await run()) as {
-      flagged: { findings: { source: string }[] }[];
-      parked: { findings: { source: string }[] }[];
-    };
-    expect(result).toMatchObject({ screened: 1, parked: [] });
-    expect(
-      result.flagged
-        .concat(result.parked)
-        .flatMap(({ findings }) =>
-          findings.filter(({ source }) => source === "agent"),
-        ),
-    ).toEqual([]);
+  it("parks an English posting on a verified agent eligibility fail", async () => {
+    // Wording no rule gate recognizes.
+    const passport = "Applicants hold a passport from an EU member state.";
+    const id = add(`${english}\n${passport}`, "eligible");
+    findings([
+      { gate: "sponsorship", result: "fail", evidence: passport },
+      // Relocation and AI policy stay with the rule gates for English text.
+      { gate: "relocation", result: "fail", evidence: passport },
+    ]);
+    expect(await run()).toMatchObject({
+      screened: 0,
+      parked: [
+        {
+          job_id: id,
+          findings: [
+            {
+              gate: "sponsorship",
+              result: "fail",
+              evidence: passport,
+              source: "agent",
+            },
+          ],
+        },
+      ],
+      gate_summary: { sponsorship: { parked: 1, alone: 1 } },
+    });
+  });
+
+  it("keeps a preferred clearance a flag even when the agent fails it", async () => {
+    const clearance = "Active DV clearance is highly preferred.";
+    const id = add(`${english}\n${clearance}`, "clearance");
+    findings([{ gate: "clearance", result: "fail", evidence: clearance }]);
+    expect(await run()).toMatchObject({
+      screened: 1,
+      flagged: [
+        {
+          job_id: id,
+          findings: [{ gate: "clearance", result: "flag", source: "agent" }],
+        },
+      ],
+    });
+  });
+
+  it("keeps an apply verdict clean", async () => {
+    const id = add(english, "apply");
+    findings([]);
+    verdict({ fit: "apply", reason: null, quotes: [golang] });
+    expect(await run()).toMatchObject({ screened: 1, flagged: [] });
     expect(store.getJob(id)?.status).toBe("screened");
   });
 
-  it("keeps a role flag eligible and penalizes it in ranking", async () => {
+  it("keeps a no verdict without a verifiable quote as borderline", async () => {
+    const id = add(english, "unverified");
+    findings([]);
+    verdict({
+      fit: "no",
+      reason: "domain",
+      quotes: ["Ten years of oncology."],
+    });
+    expect(await run()).toMatchObject({
+      screened: 1,
+      parked: [],
+      flagged: [
+        {
+          job_id: id,
+          findings: [
+            {
+              gate: "fit",
+              result: "flag",
+              evidence: expect.stringContaining("borderline (domain)"),
+            },
+            {
+              gate: "screening/unverified_agent_finding",
+              evidence: expect.stringContaining("Ten years of oncology."),
+            },
+          ],
+        },
+      ],
+    });
+  });
+
+  it("keeps a borderline verdict eligible and penalizes it in ranking", async () => {
     const duties = "Write functional specifications for business stakeholders.";
     const flagged = add(`${english}\n${duties}`, "analyst");
-    findings([{ gate: "role", result: "flag", evidence: duties }]);
+    findings([]);
+    verdict({ fit: "borderline", reason: "role", quotes: [duties] });
     expect(await run()).toMatchObject({
       screened: 1,
       flagged: [
         {
           job_id: flagged,
           findings: expect.arrayContaining([
-            expect.objectContaining({ gate: "role", source: "agent" }),
+            expect.objectContaining({
+              gate: "fit",
+              result: "flag",
+              evidence: `borderline (role): ${JSON.stringify(duties)}`,
+              source: "agent",
+            }),
           ]),
         },
       ],
@@ -276,29 +359,45 @@ describe("agent fit review scheduling", () => {
       seen.push(latest.map(({ gate }) => gate));
       return rankJob(job, description, preferences(), now, undefined, latest);
     });
-    expect(seen).toEqual([["role"]]);
+    expect(seen).toEqual([["fit"]]);
     expect(store.getJob(flagged)?.score_breakdown).toMatchObject({
-      fit_flag: -FIT_FLAG_PENALTY,
+      fit_flag: -fitFlagPenalty(preferences()),
     });
   });
 });
 
 describe("agent fit review excerpt", () => {
+  it("reviews a typical posting of up to 12,000 characters whole", async () => {
+    const description = `${`${postings.en}\n`.repeat(45)}Requirements:\n- ${golang}`;
+    expect(description.length).toBeGreaterThan(10000);
+    expect(description.length).toBeLessThanOrEqual(12000);
+    const id = add(description, "whole");
+    findings([]);
+    expect(await run()).toMatchObject({ screened: 1, flagged: [] });
+    const [posting] = promptPostings(invocations()[0]?.prompt);
+    expect(posting).toMatchObject({ job_id: id, description });
+  });
+
   it("keeps an English requirements section past the opening", async () => {
     const filler = `${postings.en}
-`.repeat(40);
+`.repeat(80);
     const decoy = "If you have a disability, tell us how we can help.";
     const section = `What you'll bring:
 - ${golang}`;
     const description = `${filler}${decoy}
 ${filler}${section}`;
-    expect(description.indexOf(section)).toBeGreaterThan(6000);
+    expect(description.indexOf(section)).toBeGreaterThan(16000);
     add(description, "long");
     findings([]);
-    await run();
+    const result = (await run()) as {
+      flagged: { findings: { gate: string }[] }[];
+    };
     const [posting] = promptPostings(invocations()[0]?.prompt);
     expect(posting?.description).toContain(golang);
     expect(posting?.description).not.toContain(decoy);
+    expect(result.flagged[0]?.findings).toEqual([
+      expect.objectContaining({ gate: "screening/partial_agent_review" }),
+    ]);
   });
 });
 
@@ -443,15 +542,36 @@ describe("agent fit review failures", () => {
 });
 
 describe("fit review schema", () => {
-  it("accepts skills and role gates and rejects unknown gates", () => {
-    const row = (gate: string) => ({
+  it("requires one verdict per posting and accepts eligibility gates only", () => {
+    const row = (job: object, gate = "language") => ({
       jobs: [
-        { job_id: 1, findings: [{ gate, result: "flag", evidence: "x" }] },
+        {
+          job_id: 1,
+          fit: "borderline",
+          reason: "skills",
+          quotes: ["x"],
+          findings: [{ gate, result: "flag", evidence: "x" }],
+          ...job,
+        },
       ],
     });
-    for (const gate of ["skills", "role", "years", "language"])
-      expect(fitScreenSchema.safeParse(row(gate)).success).toBe(true);
-    expect(fitScreenSchema.safeParse(row("seniority")).success).toBe(false);
+    expect(fitScreenSchema.safeParse(row({})).success).toBe(true);
+    expect(
+      fitScreenSchema.safeParse(row({ fit: "apply", reason: null, quotes: [] }))
+        .success,
+    ).toBe(true);
+    for (const gate of ["years", "clearance", "ai_policy"])
+      expect(fitScreenSchema.safeParse(row({}, gate)).success).toBe(true);
+    for (const gate of ["skills", "role", "fit"])
+      expect(fitScreenSchema.safeParse(row({}, gate)).success).toBe(false);
+    for (const job of [
+      { fit: "maybe" },
+      { reason: "culture" },
+      { reason: undefined },
+      { quotes: undefined },
+    ])
+      expect(fitScreenSchema.safeParse(row(job)).success).toBe(false);
+    expect(FIT_PROMPT_VERSION).toBe(2);
   });
 });
 

@@ -295,6 +295,9 @@ it("prioritizes multilingual requirements after the opening and caches partial c
   const opening = postings.de;
   const filler = `\n${`${postings.de}\n`.repeat(28)}`;
   const description = [opening, ...requirements].join(`${filler}\n\n`);
+  // The eligibility-only review's excerpt; fit-review excerpts are in
+  // fit-review.test.ts.
+  configure({ fit_review: "off" });
   const id = add(description, "long-with-requirements");
   const quote = requirements.at(-1);
   vi.stubEnv(
@@ -336,7 +339,7 @@ it("prioritizes multilingual requirements after the opening and caches partial c
 });
 
 it("batches reviews, limits each run, caps posting length, and caches an empty result", async () => {
-  configure({ agent_batch_size: 2, agent_limit: 3 });
+  configure({ agent_batch_size: 2, agent_limit: 3, fit_review: "off" });
   const ids = [
     add(`${postings.es}\n`.repeat(40), "long"),
     add(postings.fr, "french"),

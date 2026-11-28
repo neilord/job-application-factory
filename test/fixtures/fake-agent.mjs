@@ -61,7 +61,18 @@ if (process.env.JAF_TEST_AGENT_MODE === "limit") {
   if (schema.properties.jobs) {
     const postings = JSON.parse(invocation.prompt.split("\nPostings:\n")[1]);
     const findings = JSON.parse(process.env.JAF_TEST_SCREEN_FINDINGS ?? "[]");
-    proposal = { jobs: postings.map(({ job_id }) => ({ job_id, findings })) };
+    // A fit review schema also asks for a verdict, which defaults to apply.
+    const verdict = schema.properties.jobs.items?.properties?.fit
+      ? {
+          fit: "apply",
+          reason: null,
+          quotes: [],
+          ...JSON.parse(process.env.JAF_TEST_SCREEN_VERDICT ?? "{}"),
+        }
+      : {};
+    proposal = {
+      jobs: postings.map(({ job_id }) => ({ job_id, ...verdict, findings })),
+    };
     if (process.env.JAF_TEST_AGENT_MODE === "screen-incomplete")
       proposal.jobs.pop();
     // A posting whose title contains this marker makes the fake agent drop

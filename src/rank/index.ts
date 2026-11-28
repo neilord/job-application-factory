@@ -8,7 +8,7 @@ import {
   roleFamily,
   titleQualifiers,
 } from "../matching.js";
-import { FIT_FLAG_GATES } from "../prescreen/agent.js";
+import { FIT_GATE } from "../prescreen/agent.js";
 import {
   type Job,
   normalizeIdentity,
@@ -20,14 +20,23 @@ export { roleFamily, titleQualifiers } from "../matching.js";
 const dayMs = 86_400_000;
 
 /**
- * Subtracted once from the score of a posting whose screen has a `skills` or
- * `role` flag from the agent fit review, so it ranks below unflagged postings
- * of similar score but stays claimable. With the example weights
- * (role_family 3, geography 2, freshness 1) it equals a full month of
- * freshness, and a flagged matching posting still ranks above one that
- * misses the role family or geography signal.
+ * Subtracted once from the score of a posting whose latest screen has a
+ * `fit` flag (a borderline verdict from the agent fit review). Every signal
+ * lies in [0, 1], so two postings that share the role-family signal differ by
+ * at most the sum of the absolute values of the other weights. A penalty one
+ * larger than that sum ranks every borderline posting below every apply
+ * posting of the same role family, whatever their other signals. With the
+ * example weights (role_family 3, geography 2, freshness 1) it is 4.
  */
-export const FIT_FLAG_PENALTY = 1;
+export function fitFlagPenalty(preferences: PreferencesConfig): number {
+  const { role_family: _family, ...others } = preferences.ranking_weights;
+  return (
+    Object.values(others).reduce<number>(
+      (sum, weight) => sum + Math.abs(weight ?? 0),
+      0,
+    ) + 1
+  );
+}
 
 export function rankJob(
   job: Job,
@@ -88,11 +97,9 @@ export function rankJob(
   );
   // Present only when it applies, so unflagged breakdowns are unchanged.
   if (
-    findings.some(
-      ({ gate, result }) => result === "flag" && FIT_FLAG_GATES.includes(gate),
-    )
+    findings.some(({ gate, result }) => result === "flag" && gate === FIT_GATE)
   )
-    components.fit_flag = -FIT_FLAG_PENALTY;
+    components.fit_flag = -fitFlagPenalty(preferences);
   const score = Object.values(components).reduce(
     (sum, component) => sum + component,
     0,

@@ -107,6 +107,19 @@ function offersLearning(clause: string, language: string): boolean {
   );
 }
 
+const escapeRegex = (value: string) =>
+  value.replace(/[.*+?^$\x7b\x7d()|[\]\\]/gu, "\\$&");
+
+// A CEFR level written next to a language name, as in "German (C1+)",
+// "German C2" or "C1 German", states a required level on its own.
+function cefrNextTo(normalized: string, name: string): boolean {
+  const language = escapeRegex(name);
+  return new RegExp(
+    `(?<![\\p{L}\\p{N}])(?:${language}\\s*\\(?\\s*[abc][12]\\+?(?![\\p{L}\\p{N}])|[abc][12]\\+?\\)?\\s+${language}(?![\\p{L}\\p{N}]))`,
+    "u",
+  ).test(normalized);
+}
+
 function languageRequirement(
   clause: string,
   profile: Config["profile"],
@@ -137,6 +150,13 @@ function languageRequirement(
             normalized.includes(`${name} is required`) ||
             normalized.includes(`${name} required`))) ||
         (level > 0 && normalized.startsWith(`${name} (`)) ||
+        cefrNextTo(normalized, name) ||
+        (/\bfluen(?:t|cy) in\b/u.test(normalized) &&
+          !/^(?:we|our)\b/u.test(normalized) &&
+          new RegExp(
+            `\\bfluen(?:t|cy) in (?:both |the )?${escapeRegex(name)}(?![\\p{L}\\p{N}])`,
+            "u",
+          ).test(normalized)) ||
         (afterLevel.startsWith(name) &&
           !/^[\p{L}\p{N}]/u.test(afterLevel.slice(name.length)))
       );
@@ -278,12 +298,36 @@ function yearsRequired(clause: string): number {
     return 0;
   const yearsPattern =
     /\b(\d{1,2})(?:\s*(?:[-–—]|to)\s*\d{1,2})?\s*(?:\+\s*)?years?(?:['’])?\s+(?:of\s+)?(?:[\p{L}-]+\s+){0,3}experience\b/giu;
+  const bareYearsPattern =
+    /(?:\b(minimum|at least|ideally)\s+(?:of\s+)?)?\b(\d{1,2})(?:\s*(?:[-–—]|to)\s*\d{1,2})?\s*(\+\s*)?years?\s+(?:of\s+)?(?:in|as|on|across|building|developing|designing|leading|working|managing|hands-on)\b/giu;
   const equivalent =
     /\b(?:equivalent|comparable|degree|diploma|certification|bachelor(?:['’]s)?|master(?:['’]s)?|ph\.?d\.?)\b/iu;
+  // Without the word "experience" ("8+ years in solutions architecture", "a
+  // minimum of 8 years in software"), a number of years counts only with a
+  // "+", a minimum cue or requirement wording, and never in company copy
+  // ("with 20+ years in the market, we ...").
+  const requirementWording =
+    mandatory.test(clause) ||
+    /\byou(?:['’]ve| have| bring| will have)\b/iu.test(clause);
+  const addressesCandidate = /\b(?:you|your|candidates?|applicants?)\b/iu.test(
+    clause,
+  );
+  const companyCopy =
+    !addressesCandidate &&
+    (/\b(?:we|our)\b/iu.test(clause) || /^with\b/iu.test(clause.trim()));
   const alternatives = clause.split(/\bor\b/iu).map((part) => {
     const years = Array.from(part.matchAll(yearsPattern), (match) =>
       Number(match[1]),
     );
+    if (!companyCopy)
+      for (const match of part.matchAll(bareYearsPattern))
+        if (
+          (match[1] || match[3] || requirementWording) &&
+          !/^\s*(?:the\s+)?(?:business|market)\b/iu.test(
+            part.slice((match.index ?? 0) + match[0].length),
+          )
+        )
+          years.push(Number(match[2]));
     if (years.length) return Math.max(...years);
     return equivalent.test(part) ? 0 : null;
   });
@@ -296,7 +340,7 @@ const forbidSponsorship =
 const sponsorshipPaperwork =
   /\b(?:sponsorship|visa) (?:documents?|paperwork|forms?|fees?|letters?)\b/iu;
 const authorization =
-  /\b(?:must (?:already )?(?:be |have |hold )(?:legally )?(?:authori[sz](?:ed|ation)|(?:the )?right to work)|must (?:already )?(?:have|hold|possess) (?:a |an )?(?:valid |current )?(?:work|residence)(?: and residence)? (?:permit|visa)s?|must (?:already )?(?:have|hold|possess) (?:valid |current )?work authori[sz]ation|must (?:already )?be (?:legally )?eligible to work|(?:work autho(?:ri[sz]ation|risation)|right to work) (?:is )?required)\b/iu;
+  /\b(?:must (?:already )?(?:be |have |hold )(?:legally )?(?:authori[sz](?:ed|ation)|(?:the )?right to work)|must (?:already )?(?:have|hold|possess) (?:a |an )?(?:valid |current )?(?:work|residence)(?: and residence)? (?:permit|visa)s?|must (?:already )?(?:have|hold|possess) (?:valid |current )?work authori[sz]ation|must (?:already )?be (?:legally )?eligible to work|(?:work autho(?:ri[sz]ation|risation)|right to work) (?:is )?required|(?:work autho(?:ri[sz]ation|risation)|right to work)(?= in [^.;!?]{1,60}? (?:is )?(?:required|mandatory|essential)\b))\b/iu;
 const obtainClearance =
   /\b(?:(?:ability|able|eligible|willing) to|must) (?:obtain|acquire|pass|qualify for)\b/iu;
 const residency =
@@ -760,7 +804,11 @@ export function screenJob(
           (entry) => !requirement || hasClearance(entry, requirement),
         )
       ) {
-        block("clearance", clause);
+        // "Ideally you hold an active clearance" prefers one; it is
+        // reviewed rather than parked.
+        if (/\b(?:ideally|preferably)\b/iu.test(clearanceText))
+          add("clearance", clause, "flag");
+        else block("clearance", clause);
       }
     }
   }
