@@ -1145,7 +1145,8 @@ the checked set matches. A button group option is clicked once unless it is
 already selected. A button counts as selected when it has `aria-pressed`,
 `aria-checked`, or `aria-selected` set to `true`, a `data-state`,
 `data-selected`, or `data-active` value meaning on, or a class token such as
-`active`, `selected`, or `_active_x1`. Without such a marker in the group, the
+`active`, `selected`, or `_active_x1`. A data value or class on every button
+of the group does not count. Without such a marker in the group, the
 one button whose classes and `data-*` attributes strictly extend the
 identical others counts as selected. Focus and hover tokens never count. If
 no selected state appears within 3 seconds of the click, the edit fails with

@@ -61,7 +61,8 @@ export interface ButtonState {
  * Which buttons of a group show a selected state. An explicit marker wins:
  * aria-pressed, aria-checked, or aria-selected set to true, a data-state,
  * data-selected, or data-active value meaning on, or a class token such as
- * `active`, `selected`, or `_active_x1` (but not `inactive` or `unselected`).
+ * `active`, `selected`, or `_active_x1` (but not `inactive` or `unselected`)
+ * that not every button carries.
  * Without any marker in the group, a button counts as selected when its
  * classes and data attributes strictly extend those of every other button
  * and the others are identical. Focus and hover tokens never count, because
@@ -72,6 +73,10 @@ export function selectedButtons(states: ButtonState[]): boolean[] {
   const marker =
     /(^|[^a-z])(selected|active|checked|pressed|chosen)([^a-z]|$)/i;
   const on = /^(true|on|checked|active|selected|pressed)$/i;
+  // A class or data value on every button, such as Tailwind's shared
+  // `active:bg-blue-700`, cannot tell the selected button apart.
+  const everywhere = (has: (state: ButtonState) => boolean) =>
+    states.length > 1 && states.every(has);
   const explicit = states.map(({ classes, attributes }) => {
     for (const [name, value] of Object.entries(attributes)) {
       if (ignored.test(name) || ignored.test(value)) continue;
@@ -81,11 +86,17 @@ export function selectedButtons(states: ButtonState[]): boolean[] {
       }
       if (
         /^data-(state|selected|active|checked|pressed)$/.test(name) &&
-        on.test(value)
+        on.test(value) &&
+        !everywhere((state) => state.attributes[name] === value)
       )
         return true;
     }
-    return classes.some((token) => !ignored.test(token) && marker.test(token));
+    return classes.some(
+      (token) =>
+        !ignored.test(token) &&
+        marker.test(token) &&
+        !everywhere((state) => state.classes.includes(token)),
+    );
   });
   if (explicit.some(Boolean)) return explicit;
   const tokens = states.map(

@@ -88,6 +88,33 @@ describe("selectedButtons", () => {
     ).toEqual([true, false]);
   });
 
+  it("ignores markers that every button carries", () => {
+    expect(
+      selectedButtons([
+        plain(["btn", "active:bg-blue-700"]),
+        plain(["btn", "active:bg-blue-700"]),
+      ]),
+    ).toEqual([false, false]);
+    expect(
+      selectedButtons([
+        plain(["btn", "active:bg-blue-700", "_active_x1"]),
+        plain(["btn", "active:bg-blue-700"]),
+      ]),
+    ).toEqual([true, false]);
+    expect(
+      selectedButtons([
+        plain(["aria-selected:bg-x"]),
+        plain(["aria-selected:bg-x"]),
+      ]),
+    ).toEqual([false, false]);
+    expect(
+      selectedButtons([
+        plain([], { "data-state": "active" }),
+        plain([], { "data-state": "active" }),
+      ]),
+    ).toEqual([false, false]);
+  });
+
   it("ignores negated, focus, and hover tokens", () => {
     expect(
       selectedButtons([
