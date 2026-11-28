@@ -3,8 +3,14 @@
     {
       "id": 305,
       "title": "Catalog Engineer",
-      "location": "Tokyo",
-      "locations": [{ "city": "Osaka", "country": "Japan" }],
+      "locations": [
+        { "name": "Primary office", "city": "Tokyo", "country_code": "JP" },
+        {
+          "name": "Second office",
+          "city": "Example City",
+          "country": "Portugal"
+        }
+      ],
       "careers_url": "https://example.recruitee.com/o/catalog-engineer",
       "careers_apply_url": "https://example.recruitee.com/o/catalog-engineer/c/new",
       "remote": true,

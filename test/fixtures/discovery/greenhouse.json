@@ -5,7 +5,11 @@
       "id": 152,
       "internal_job_id": 89,
       "title": "Catalog Engineer",
-      "location": { "name": "Tokyo" },
+      "location": { "name": "Tokyo, Japan" },
+      "offices": [
+        { "id": 1, "name": "Primary office", "location": "Tokyo, Japan" },
+        { "id": 2, "name": "Second office", "location": "Example City, Canada" }
+      ],
       "absolute_url": "https://example.com/jobs?gh_jid=152&gh_src=tracking",
       "first_published": "2026-01-02T00:00:00Z",
       "content": "&lt;p&gt;Maintain the &lt;b&gt;catalog&lt;/b&gt; &amp;amp; its index.&lt;/p&gt;"

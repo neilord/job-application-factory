@@ -129,6 +129,9 @@ interface PreferencesConfig {
   }[];
   exclusions: { titles: string[]; companies: string[]; specialties: string[] };
   geographies: string[];
+  geography_aliases: Record<string, string[]>;
+  remote_geographies: string[] | null;
+  geography_mode: "rank" | "require";
   work_modes: WorkMode[];
   seniority: { min: Seniority | null; max: Seniority | null };
   max_years_required: number | null;
@@ -607,7 +610,8 @@ using the same ATS, slug, and company with `boards add`.
 
 Scout reads `preferences.yaml` and uses its configured Codex CLI or Claude
 Code agent. The prompt contains role, location, work mode, seniority, company,
-and exclusion preferences. The result carries an evidence URL for each
+and exclusion preferences, including the separate remote geography list and
+configured geography aliases. The result carries an evidence URL for each
 proposal, and the registry independently validates the ATS feed. The count is
 an upper limit and defaults to 100. Registering at least one board yields
 `ok: true` and exit 0. The response reports successful registrations in
@@ -622,6 +626,11 @@ jobs start in `new`. Changes to a screened posting's title, location, work
 mode, publication date, or description reset an unclaimed job to `new`.
 Reopening a screened posting also resets it to `new`. Snapshots store
 description text and are appended when that text changes.
+Discovery normalizes explicit country fields into the location label for each
+place and keeps multiple locations separated with semicolons. It uses Ashby
+postal addresses, Greenhouse posting and office locations, Lever location
+categories and the primary country, and the Workable and Recruitee location
+objects. Labels without country data remain available for geography matching.
 An empty or missing description yields no new snapshot. Open postings are
 tracked per board. Discovery sets `closed_at` only when a complete refresh
 omits a previously seen posting and no other tracked board still lists it.
@@ -671,6 +680,20 @@ clearances to `profile.yaml` as `security_clearances`, for example
 references leave authorization for later review. A missing description
 parks the job until a subsequent discovery run supplies one.
 
+Prescreen and rank share the geography matcher. Remote work mode or a
+remote location label selects `remote_geographies` (`null` defaults to
+`geographies`). An empty effective remote list matches no remote jobs.
+Unrestricted remote labels require `anywhere` in that list. Scoped remote
+locations require an intersection of resolved countries. Other jobs use
+`geographies`; an empty list imposes no required geography for those jobs.
+In `require` mode a mismatch against a required geography fails the gate.
+In `rank` mode geography affects the score only. The same country scope
+feeds the location-based work authorization check, which requires
+authorization in at least one named country and skips unrestricted remote
+postings. Explicit authorization requirements in the description still apply.
+The [configuration guide](configuration.md#location-preferences-and-remote-work)
+defines alias precedence, region membership and city inference.
+
 `rank` scores open screened jobs and updates already ranked jobs. It
 stores the sum and its components, then makes the jobs `ready`. Set
 `ranking_weights` in `preferences.yaml` to control each component.
@@ -678,7 +701,7 @@ stores the sum and its components, then makes the jobs `ready`. Set
 | Key           | Signal                                                                          |
 | ------------- | ------------------------------------------------------------------------------- |
 | `role_family` | Title matches a configured title or synonym                                     |
-| `geography`   | Posting location matches a configured place or country                          |
+| `geography`   | Posting matches the geography preferences for its work mode                     |
 | `work_mode`   | Posting work mode matches a configured preference                               |
 | `stack`       | Description matches any term in `ranking_terms.stack`                           |
 | `domain`      | Title or description matches any term in `ranking_terms.domain`                 |

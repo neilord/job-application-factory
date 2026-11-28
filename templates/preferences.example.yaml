@@ -8,6 +8,8 @@ exclusions:
   companies: []
   specialties: []
 geographies: [US]
+geography_aliases: {}
+remote_geographies: null # Use [] for no matches, or include anywhere for worldwide remote.
 geography_mode: rank
 allow_unmatched_roles: false
 work_modes: [remote, hybrid]
