@@ -26,7 +26,9 @@ building.
 2. Read the candidate's profile, standing answers, and preferences in the
    workspace. Review [eligibility](references/eligibility.md) and
    [safety](references/safety.md). Compare the live posting against the claimed
-   job and pinned description before entering information. Use
+   job and pinned description before entering information. Review the full
+   live requirements, including anything a partial agent review may have
+   missed, and verify any screening evidence against this posting. Use
    `jaf skip <attempt> --claim-token <token> --reason <code> --note <evidence>`
    when the posting supports a skip reason.
 3. Open the claim's `apply_url`, or its `url` when no application link was

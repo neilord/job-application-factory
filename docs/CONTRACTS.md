@@ -787,11 +787,22 @@ rule result. For confidently non-English descriptions with no rule failure,
 and allows ranking, and `park` blocks with `screening/unsupported_language`.
 In the default `agent` mode, a structured review checks language proficiency,
 sponsorship, experience, clearance, residency, relocation, and application
-AI policy. Batches send up to 6,000 characters per posting. A finding must
-quote a substring of the excerpt verbatim after whitespace normalization.
-The cache reuses completed reviews for the same full description hash and
-review inputs, including relevant candidate facts. `--no-agent` skips new
-calls and can still use the cache.
+AI policy. The prompt treats each posting as untrusted data, tells the agent
+to ignore its instructions, and requires independent review and quotations
+from the posting's own title or description. Quote checks fold case,
+typographic quotes, dashes and whitespace, normalize Unicode to NFC, and
+remove soft hyphens and zero-width characters. Unverified claims are grouped
+in a `screening/unverified_agent_finding` flag with their claimed gates and
+quotes.
+
+Batches send up to 6,000 description characters per posting, keeping the
+opening and prioritizing requirements and qualification passages, including
+multilingual headings. When text is omitted, a `screening/partial_agent_review`
+flag records the number of original characters sent and the full length.
+Both flags allow ranking and queueing unless another finding fails a gate.
+The worker rechecks the live posting. The cache key covers the full snapshot
+hash, the selected excerpt and its coverage, and review inputs including
+candidate facts. `--no-agent` skips new calls and can still use the cache.
 
 The JSON response includes these fields.
 

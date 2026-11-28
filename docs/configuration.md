@@ -284,7 +284,11 @@ include `Júnior`, `Sênior`, and `Sénior`. Record any actual clearances in
 
 Agent review uses `workers.agent`, `workers.model`, and `workers.effort` and
 counts toward the configured agent's usage. Each batch sends excerpts from
-the postings and the candidate facts needed to check eligibility. Run
+the postings and the candidate facts needed to check eligibility. For long
+descriptions jaf keeps the opening and prioritizes qualification and
+requirement text within 6,000 characters. Partial reviews and unverifiable
+quotes are flagged. Flagged jobs can rank and queue, and the worker checks
+the live posting. Run
 `jaf screen --no-agent` to use local rules and any applicable cached reviews
 without a new agent call. Jobs still requiring agent review stay out of the
 queue. See the [screening contract](CONTRACTS.md#m3-prescreen-and-rank).
