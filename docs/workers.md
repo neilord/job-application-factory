@@ -125,7 +125,9 @@ run `jaf workers start` from a normal terminal.
   the same `jaf next --claim --worker <name>` (with or without `--job`) again.
   While that worker and session hold an open attempt with no click marker,
   the claim returns it with the original `claim_token` and `resumed: true`
-  instead of claiming another job. Other workers still get `CONFLICT`.
+  instead of claiming another job. Other workers still get `CONFLICT`. The
+  attempt keeps its original `claimed_at`, so the 60-minute stale reclaim
+  still counts from the first claim: finish, record, or skip it promptly.
   `attempt_id` and `claim_token` lead the JSON, so prefer reading the whole
   response over piping it through `head`.
 - **Browser down or too many tabs.** The supervisor first tries to close

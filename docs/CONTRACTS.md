@@ -260,6 +260,8 @@ class Store {
     changed: boolean;
     open_jobs: number;
     claimed_jobs: number;
+    unranked_jobs: number;
+    next_step: string | null;
   };
   dismissJob(
     jobId: number,
@@ -445,7 +447,9 @@ interface StatsSummary {
   reserved and no attempt is created; an `attempt.claim_resumed` event is
   logged. A different worker or session still gets `CONFLICT` (`not_ready`,
   status `claimed`) for that job, and a click-marked attempt is never
-  resumed. New claims return `resumed: false`.
+  resumed. New claims return `resumed: false`. A resumed attempt keeps its
+  original `claimed_at`, so the 60-minute stale reclaim still counts from
+  the first claim.
 - `markClick`, `record`, and `skip` verify ownership. Pass the claim token
   returned by `next --claim` with `--claim-token` or `JAF_CLAIM_TOKEN`.
   Alternatively, pass the matching worker name with `--worker` or
@@ -587,9 +591,9 @@ normalized company keys.
 Use `jaf jobs dismiss <job_id> [--reason <text>]` during queue review to
 exclude a screened or ranked job. It returns
 `{ "ok": true, "job_id": 42, "status": "dismissed", "reason": "Declined",
-"also_dismissed": [43] }`, where `also_dismissed` lists the other open jobs
-(closed postings excluded) that share the fingerprint and are dismissed with
-it. Human output names them too.
+"also_dismissed": [43] }`, where `also_dismissed` lists the other jobs that
+share the fingerprint and leave the queue with it (closed, claimed, and done
+jobs excluded; a claimed sibling's attempt continues). Human output names them too.
 For a claimed job, the worker must skip the attempt. Claimed and done jobs
 return `CONFLICT` on dismissal. Dismissal applies to the whole fingerprint,
 including present or future matches on other feeds. A second dismissal for
@@ -605,8 +609,9 @@ and restores the whole group. Dismissal never changes a job's stored status,
 and `screen` and `rank` skip dismissed jobs, so every member keeps the status
 it had when dismissed: a ranked job is claimable again at once. The exception
 is a posting whose feed changed while dismissed, which discovery already
-reset to `new`. The response gives the selected job's status, the other open
-members in `also_restored`, and `next_step`: `"jaf screen && jaf rank"` when a
+reset to `new`. The response gives the selected job's status, the other
+members that return to the queue in `also_restored` (closed, claimed, and done
+jobs excluded), and `next_step`: `"jaf screen && jaf rank"` when a
 member is `new`, `"jaf rank"` when one is `screened`, otherwise null, for
 example `{ "ok": true, "job_id": 42, "status": "ready", "also_restored": [43],
 "next_step": null }`. Scores and screen results date from before the
@@ -830,7 +835,8 @@ boards and `matched` those that passed the filter.
 
 `boards add`, `boards import`, and `scout` register a board after a
 successful public feed read. Empty feeds are accepted. `boards validate`
-checks the feed again and reports its posting count. `discover` refreshes
+checks the feed again and reports its posting count; untargeted, it skips
+disabled boards, while `boards validate <ats> <slug>` checks one anyway. `discover` refreshes
 registered active boards. Untargeted discovery reports how many manually
 seeded or unsupported boards it skipped in `skipped`, and disabled boards in
 `disabled`. Register a supported seed board by using the same ATS, slug, and
@@ -843,11 +849,16 @@ migration 001, so no migration is involved). `discover` skips it, and
 `discover --ats <ats> --slug <slug>` on it returns `CONFLICT`. Its jobs stay
 stored but are excluded from `queue`, claims (`next --claim --job` refuses
 with reason `board_disabled`), and `screen`. A claim already in progress
-continues normally. `boards enable` restores `status: "active"`; its open
-jobs return to the queue, and the next `discover` refreshes the board and
-closes postings that disappeared meanwhile. Both return `{ board, changed,
-open_jobs, claimed_jobs }`, where `changed` is false when the board already
-had that state, and log `board.disabled` or `board.enabled`. An unknown board
+continues normally. `boards enable` restores `status: "active"`; its ranked
+(`ready`) jobs return to the queue at once, and the next `discover` refreshes
+the board and closes postings that disappeared meanwhile. `screen` and `rank`
+skip a disabled board, so jobs it left `new` or `screened` still need them:
+enable returns `next_step` `"jaf screen && jaf rank"` when any are `new`,
+`"jaf rank"` when any are `screened`, otherwise null (always null for
+disable). Both return `{ board, changed, open_jobs, claimed_jobs,
+unranked_jobs, next_step }`, where `open_jobs` counts open jobs that are not
+done, `unranked_jobs` those still `new` or `screened`, and `changed` is false
+when the board already had that state, and log `board.disabled` or `board.enabled`. An unknown board
 returns `NOT_FOUND`. Re-registering a board (`boards add`, `boards import`,
 `scout`) never re-enables it, and scout treats a disabled board as already
 registered, so it is not proposed again.

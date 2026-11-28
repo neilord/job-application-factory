@@ -78,7 +78,7 @@ the shipped template. If you stopped the workspace, setup reports
    and review the results with `jaf boards list`. Stop using an off-target
    board with `jaf boards disable <ats> <slug>`: discovery skips it and its
    jobs leave the queue without being deleted (`jaf boards enable` undoes
-   it). If scout fails due to
+   it; run the `next_step` it prints if some jobs still need screening or ranking). If scout fails due to
    network or process restrictions in a sandboxed agent, grant the required
    permissions or run it from a normal terminal. You can also register known
    matches with `jaf boards add <ats> <slug> --company <name>`. ATS coverage

@@ -96,7 +96,11 @@ export const command: CommandDefinition = {
             .filter(
               (board) =>
                 board.ats !== "manual" &&
-                (!slug || board.slug === slug.toLowerCase()),
+                // Untargeted validation skips disabled boards; naming one
+                // still checks it.
+                (slug
+                  ? board.slug === slug.toLowerCase()
+                  : board.status === "active"),
             );
           if (slug && !boards.length)
             throw new JafError("NOT_FOUND", "Board is not registered.");
@@ -189,7 +193,14 @@ export const command: CommandDefinition = {
             ...result,
             [humanOutput]:
               action === "enable"
-                ? `${result.changed ? "Enabled" : "Already enabled:"} ${label}. Discovery includes it and its ${result.open_jobs} open job(s) can be queued again.`
+                ? [
+                    `${result.changed ? "Enabled" : "Already enabled:"} ${label}. Discovery includes it again; its ranked jobs return to the queue.`,
+                    ...(result.next_step
+                      ? [
+                          `${result.unranked_jobs} of its ${result.open_jobs} open job(s) are not ranked yet. Run ${result.next_step} to queue them.`,
+                        ]
+                      : []),
+                  ].join("\n")
                 : [
                     `${result.changed ? "Disabled" : "Already disabled:"} ${label}. Discovery skips it and its ${result.open_jobs} open job(s) are excluded from the queue (kept, not deleted).`,
                     ...(result.claimed_jobs

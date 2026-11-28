@@ -331,7 +331,8 @@ no open jobs. With `--json`, read `rounds`, `failure_summary`, and
 `jaf boards list` and confirm any proposed preference changes before scouting
 again. If the user rejects an employer, run `jaf boards disable <ats> <slug>`:
 discovery skips the board and its jobs leave the queue but stay stored, and
-scout does not propose it again. `jaf boards enable <ats> <slug>` undoes it.
+scout does not propose it again. `jaf boards enable <ats> <slug>` undoes it; run its
+`next_step`, if any, to screen and rank jobs left unranked meanwhile.
 
 If scout fails, show the user the actual error. When the operator is itself
 running inside a sandboxed agent, such as Codex with workspace-write,

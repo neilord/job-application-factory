@@ -254,6 +254,19 @@ describe("Store", () => {
     },
   );
 
+  it("lists only queued siblings, not claimed or done ones, as also dismissed", () => {
+    const claimed = store.addJob(seed("claimed", { score: 9 })).job;
+    const queued = store.addJob(seed("queued", { ats: "lever" })).job;
+    const dismissed = store.addJob(
+      seed("dismissed", { ats: "greenhouse" }),
+    ).job;
+    expect(claim().job.id).toBe(claimed.id);
+    expect(store.dismissJob(dismissed.id, null).also_dismissed).toEqual([
+      queued.id,
+    ]);
+    expect(store.restoreJob(dismissed.id).also_restored).toEqual([queued.id]);
+  });
+
   it("keeps a screened job screened on restore and points at jaf rank", () => {
     const input = seed("screened");
     const job = store.addJob({
@@ -812,6 +825,8 @@ describe("Store", () => {
       expect(store.setBoardEnabled("ashby", slug, true)).toMatchObject({
         board: { status: "active" },
         changed: true,
+        unranked_jobs: 0,
+        next_step: null,
       });
       expect(store.previewQueue(open, 10).jobs.map(({ id }) => id)).toEqual([
         off.id,
@@ -827,6 +842,35 @@ describe("Store", () => {
             .map(({ kind }) => kind),
         ),
       ).toEqual(["board.disabled", "board.enabled"]);
+    });
+
+    it("leaves jobs unscreened and unranked while disabled and says so on enable", () => {
+      const unranked = (status: "new" | "screened", key: string) => {
+        const input = seed(key, { company: "Off Target Example" });
+        return store.addJob({ ...input, job: { ...input.job, status } }).job;
+      };
+      const fresh = unranked("new", "fresh");
+      const screened = unranked("screened", "screened");
+      const slug = "off-target-example";
+      expect(store.setBoardEnabled("ashby", slug, false)).toMatchObject({
+        unranked_jobs: 2,
+        next_step: null,
+      });
+      store.screenJobs(() => ({ findings: [] }));
+      store.rankJobs(() => ({ score: 1, score_breakdown: {} }));
+      expect(store.getJob(fresh.id)?.status).toBe("new");
+      expect(store.getJob(screened.id)?.status).toBe("screened");
+      expect(store.setBoardEnabled("ashby", slug, true)).toMatchObject({
+        open_jobs: 2,
+        unranked_jobs: 2,
+        next_step: "jaf screen && jaf rank",
+      });
+      store.screenJobs(() => ({ findings: [] }));
+      store.setBoardEnabled("ashby", slug, false);
+      expect(store.setBoardEnabled("ashby", slug, true)).toMatchObject({
+        unranked_jobs: 2,
+        next_step: "jaf rank",
+      });
     });
 
     it("leaves a live claim alone and reports it", () => {

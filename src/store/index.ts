@@ -484,15 +484,33 @@ export class Store {
       const counts = this.db
         .prepare(`
         SELECT count(*) FILTER (WHERE status <> 'done') AS open_jobs,
-          count(*) FILTER (WHERE status = 'claimed') AS claimed_jobs
+          count(*) FILTER (WHERE status = 'claimed') AS claimed_jobs,
+          count(*) FILTER (WHERE status = 'new') AS new_jobs,
+          count(*) FILTER (WHERE status = 'screened') AS screened_jobs
         FROM jobs WHERE board_id = ? AND closed_at IS NULL
       `)
-        .get(board.id) as { open_jobs: number; claimed_jobs: number };
+        .get(board.id) as {
+        open_jobs: number;
+        claimed_jobs: number;
+        new_jobs: number;
+        screened_jobs: number;
+      };
+      // Screening and ranking skip a disabled board, so jobs it left new or
+      // screened need those steps before they can be claimed.
+      const unranked = Number(counts.new_jobs) + Number(counts.screened_jobs);
       return {
         board: { ...board, status },
         changed,
         open_jobs: Number(counts.open_jobs),
         claimed_jobs: Number(counts.claimed_jobs),
+        unranked_jobs: unranked,
+        next_step: !enabled
+          ? null
+          : Number(counts.new_jobs)
+            ? "jaf screen && jaf rank"
+            : unranked
+              ? "jaf rank"
+              : null,
       };
     });
   }
@@ -756,12 +774,17 @@ export class Store {
     });
   }
 
-  /** Other open jobs that share the job's fingerprint (company and title). */
+  /**
+   * Other open jobs that share the job's fingerprint (company and title) and
+   * whose queue membership the decision changes. Claimed and done jobs are
+   * left out: their attempts continue regardless of dismissal.
+   */
   private openSiblings(job: Job): number[] {
     return (
       this.db
         .prepare(`
         SELECT id FROM jobs WHERE fingerprint = ? AND id <> ? AND closed_at IS NULL
+          AND status NOT IN ('claimed', 'done')
         ORDER BY id
       `)
         .all(job.fingerprint, job.id) as { id: number }[]
@@ -1031,7 +1054,8 @@ export class Store {
       const rows = this.db
         .prepare(`
         SELECT * FROM jobs WHERE closed_at IS NULL
-          AND fingerprint NOT IN (SELECT fingerprint FROM (${dismissedFingerprints})) AND (
+          AND fingerprint NOT IN (SELECT fingerprint FROM (${dismissedFingerprints}))
+          AND NOT ${boardDisabled("jobs")} AND (
           status = 'screened' OR (status = 'ready' AND ${managed})
         ) ORDER BY id
       `)

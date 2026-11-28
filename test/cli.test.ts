@@ -985,6 +985,11 @@ describe("compiled jaf CLI", () => {
       expect.objectContaining({ slug: "fixture", status: "disabled" }),
     ]);
     expect(run(["queue"]).jobs).toEqual([]);
+    // Untargeted validation skips the disabled board instead of fetching it.
+    expect(run(["boards", "validate"])).toMatchObject({
+      results: [],
+      failures: [],
+    });
     expect(run(["boards", "disable", "ashby", "missing"], 3).error.code).toBe(
       "NOT_FOUND",
     );
@@ -996,7 +1001,7 @@ describe("compiled jaf CLI", () => {
     );
     expect(enabled.status, enabled.stderr).toBe(0);
     expect(enabled.stdout).toBe(
-      "Enabled ashby:fixture. Discovery includes it and its 1 open job(s) can be queued again.\n",
+      "Enabled ashby:fixture. Discovery includes it again; its ranked jobs return to the queue.\n",
     );
     expect(run(["queue"]).jobs.map(({ id }: { id: number }) => id)).toEqual([
       job,
