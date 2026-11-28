@@ -682,7 +682,10 @@ it. An exact normalized title or synonym wins before a whole-phrase match,
 which wins before a spaced match: the term's whole words in order with at
 most two allowed qualifier words inserted between them in total (see
 `role_families` in [configuration](configuration.md)). Within each match type,
-configuration order breaks ties. An empty queue
+configuration order breaks ties. When no family matches, the three passes
+run again with simple English plurals folded on both sides, so "Solution
+Engineer" matches "Solutions Engineer". Screening and ranking use the same
+matcher. An empty queue
 returns all seven fields as null and exits zero. A claim also includes
 `rehearsal: boolean`; when true, the worker must not submit. `record` reads a JSON
 array of `AnswerInput` and returns the finalized `attempt`. Use `[]` when
@@ -701,6 +704,11 @@ missing paths. The detail also includes `required` when an agent is selected.
 Before init, the workspace check is
 `{ "status": "not_initialized", "fix": "jaf init" }`. Once workspace files
 exist, doctor checks `config`, `database`, and the dedicated `browser`.
+When `config` is valid, doctor also reports `exclusions`: `warn` when an
+`exclusions.titles` phrase would match a role family title or synonym under
+the exclusion gate's whole-phrase rule, with each overlap in `detail`, such as
+`exclusions.titles "Manager" also excludes role family synonym "Technical
+Account Manager".`, and `ok` otherwise.
 Configuration issues are reported in `detail.issues` when available. When the
 configuration is valid, doctor also reports `screening`: `warn` with a string
 `detail` when `screening.unknown_sponsorship` is `park`, `work_authorization`
@@ -879,7 +887,7 @@ the final result.
 
 ```sh
 jaf discover
-jaf screen [--no-agent] [--json]
+jaf screen [--no-agent] [--summary] [--json]
 jaf rank
 jaf queue [--top <count>] [--include-dismissed] [--json]
 ```
@@ -1020,13 +1028,29 @@ The JSON response includes these fields.
 | ----------------- | ------------------------------------------------------------------------------------------ |
 | `ok`              | `true` when local screening succeeded, including when an agent failed.                     |
 | `screened`        | Count of postings eligible for ranking, including flagged postings.                        |
-| `parked`          | Blocked postings and their findings.                                                       |
-| `flagged`         | Postings eligible for ranking with at least one flag, and their findings.                  |
+| `parked_count`    | Count of blocked postings.                                                                 |
+| `flagged_count`   | Count of postings eligible for ranking with at least one flag.                             |
+| `gate_summary`    | Object keyed by failing gate: `{ parked, alone }` counts. See below.                       |
+| `near_misses`     | Up to 25 `{ title, count, sample_job_id }` titles parked only by `FIT/no_role_family`.     |
+| `parked`          | Blocked postings and their findings. Omitted with `--summary`.                             |
+| `flagged`         | Postings eligible for ranking with a flag, and their findings. Omitted with `--summary`.   |
 | `unscreened`      | Postings awaiting agent review, with a finding explaining the reason.                      |
 | `agent_screened`  | Count of newly completed agent reviews in this run, including failures found by the agent. |
 | `agent_remaining` | Count of jobs left awaiting agent review for any reason.                                   |
 | `agent_failed`    | Count of jobs in an agent batch that failed to return usable results.                      |
 | `warnings`        | Agent failures or reviews superseded by a concurrent update.                               |
+
+In `gate_summary`, `parked` counts the parked postings with a failing
+finding for that gate (once per posting) and `alone` counts those for which
+it is the only failing gate; flags do not count. Keys are ordered by `parked`,
+highest first. `near_misses` groups the postings whose only failing gate is
+`FIT/no_role_family` by title, cut at the first " - " (a hyphen or dash with
+spaces), ",", "(" or "|" and compared without regard to case. `title` is the
+group's most common spelling of that cut title, `count` the number of
+postings, and `sample_job_id` the lowest job ID in the group. Entries are
+sorted by `count`, highest first, then by `title`. Both are computed from
+this run's findings, without extra calls. `--summary` omits the per-job
+`parked` and `flagged` arrays and keeps every other field.
 
 Rows in `parked`, `flagged`, and `unscreened` contain `job_id` and
 `findings`. Each finding has `gate`, `result`, `evidence`, and `source`.

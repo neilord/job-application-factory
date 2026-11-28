@@ -19,6 +19,7 @@ import { cvVariantNames, loadCVSource } from "../cv/index.js";
 import type { CanonicalCV } from "../cv/schema.js";
 import { JafError } from "../errors.js";
 import { locationCountries, placeCountries } from "../geography/index.js";
+import { titleExclusionConflicts } from "../matching.js";
 import { asJafError } from "./command.js";
 
 interface AgentCheck {
@@ -253,8 +254,10 @@ export async function checkWorkspace(
   }
 
   let warning: string | undefined;
+  let conflicts: string[] | undefined;
   const config = await runCheck(() => {
     const { profile, preferences } = loadConfig(workspace);
+    conflicts = titleExclusionConflicts(preferences);
     validateCVVariants(
       workspace,
       preferences,
@@ -293,10 +296,25 @@ export async function checkWorkspace(
   const browser: Check = dedicated.running
     ? { status: "ok", detail: dedicated }
     : { status: "warn", detail: dedicated, fix: "jaf browser start" };
+  // Present only when the configuration is valid.
+  const exclusions: Check | undefined =
+    conflicts === undefined || config.status !== "ok"
+      ? undefined
+      : conflicts.length
+        ? {
+            status: "warn",
+            detail: conflicts.join(" "),
+            fix: "Narrow the exclusion or drop the role family title if this is not intended.",
+          }
+        : {
+            status: "ok",
+            detail: "No title exclusion matches a role family title.",
+          };
   return {
     ...prerequisites,
     config,
     ...(screening ? { screening } : {}),
+    ...(exclusions ? { exclusions } : {}),
     database,
     browser,
   };

@@ -813,6 +813,85 @@ describe("compiled jaf CLI", () => {
     }
   }, 20_000);
 
+  it("summarizes parked gates and near misses, and trims output with --summary", () => {
+    run(["init"]);
+    configureCandidate();
+    const ids: Record<string, number> = {};
+    const file = join(temp.workspace.root, "seed.json");
+    for (const [key, title, company] of [
+      ["match", "Software Engineer", "Example One"],
+      ["berlin", "Solution Engineer - Berlin", "Example Two"],
+      ["emea", "Solution Engineer (EMEA)", "Example Three"],
+      ["lower", "solution engineer, Remote", "Example Four"],
+      ["sales", "Sales Engineer", "Example Five"],
+      ["junior", "Junior Solution Engineer", "Example Six"],
+      ["excluded", "Solution Engineer | Contractor", "Example Seven"],
+    ] as const) {
+      writeFileSync(file, JSON.stringify(seed(key, { title, company })));
+      ids[key] = run(["jobs", "add", "--json", "seed.json"]).jobs[0].job_id;
+    }
+    const preferences = temp.workspace.preferences;
+    writeFileSync(
+      preferences,
+      readFileSync(preferences, "utf8").replace(
+        "  titles: []",
+        "  titles: [Contractor]",
+      ),
+    );
+    const full = run(["screen", "--no-agent"]);
+    const gate = "FIT/no_role_family";
+    expect(full).toMatchObject({
+      parked_count: 6,
+      gate_summary: {
+        [gate]: { parked: 6, alone: 4 },
+        titles: { parked: 1, alone: 0 },
+        seniority: { parked: 1, alone: 0 },
+      },
+      near_misses: [
+        { title: "Solution Engineer", count: 3, sample_job_id: ids.berlin },
+        { title: "Sales Engineer", count: 1, sample_job_id: ids.sales },
+      ],
+    });
+    expect(full.parked).toHaveLength(6);
+    expect(Array.isArray(full.flagged)).toBe(true);
+    const summary = run(["screen", "--no-agent", "--summary"]);
+    expect(summary).not.toHaveProperty("parked");
+    expect(summary).not.toHaveProperty("flagged");
+    expect(summary).toMatchObject({
+      ok: true,
+      parked_count: 6,
+      gate_summary: full.gate_summary,
+      near_misses: full.near_misses,
+      warnings: [],
+    });
+  });
+
+  it("warns in doctor when a title exclusion matches a role family title", () => {
+    run(["init"]);
+    configureCandidate();
+    const env = prerequisiteEnv();
+    expect(run(["doctor"], 0, env).checks.exclusions).toMatchObject({
+      status: "ok",
+    });
+    const preferences = temp.workspace.preferences;
+    writeFileSync(
+      preferences,
+      readFileSync(preferences, "utf8")
+        .replace(
+          "synonyms: [Software Developer]",
+          "synonyms: [Software Developer, Technical Account Manager]",
+        )
+        .replace("  titles: []", "  titles: [Manager, Contractor]"),
+    );
+    const doctor = run(["doctor"], 0, env);
+    expect(doctor.checks.config.status).toBe("ok");
+    expect(doctor.checks.exclusions).toMatchObject({
+      status: "warn",
+      detail:
+        'exclusions.titles "Manager" also excludes role family synonym "Technical Account Manager".',
+    });
+  });
+
   it("claims a chosen job with next --job and explains refusals", () => {
     run(["init"]);
     configureCandidate();
