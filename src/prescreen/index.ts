@@ -83,12 +83,14 @@ const learningWords = [
 const clausePieces = (clause: string) =>
   clause.split(/\s*(?:,|\band\b|\bor\b)\s*/iu);
 
-// "Free Greek classes" offers the language; it does not require it.
+// "Free Greek classes" offers the language; it does not require it. A stated
+// level ("Fluent Greek to teach Greek classes") still makes it a requirement.
 function offersLearning(clause: string, language: string): boolean {
   const piece =
     clausePieces(clause).find((part) => hasPhrase(part, language)) ?? clause;
   return (
     !mandatory.test(piece) &&
+    !proficiency.test(piece) &&
     (["learn", "learning", "learn to speak"].some((verb) =>
       hasPhrase(piece, `${verb} ${language}`),
     ) ||
@@ -180,6 +182,16 @@ function postingClauses(description: string) {
   }[] = [];
   for (const line of description.split(/\r?\n/u)) {
     const value = line.trim().replace(/^(?:[-*•]\s+|#+\s+)/u, "");
+    // Benefit headings are free-form, so a benefit section also ends at the
+    // next heading-like line: a Markdown heading or a short line that is not a
+    // list item and has no sentence punctuation, as htmlToText makes of <h3>.
+    // The line is still screened, so a lone requirement is not hidden.
+    if (
+      isBenefitHeading(section) &&
+      (/^\s*#+\s/u.test(line) ||
+        (!/^\s*[-*•]\s/u.test(line) && /^[\p{L}][^.!;,:]{0,79}$/u.test(value)))
+    )
+      section = "";
     const colon = value.indexOf(":");
     const heading = (colon < 0 ? value : value.slice(0, colon)).trim();
     const recognized =

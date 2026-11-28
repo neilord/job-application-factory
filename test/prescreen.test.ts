@@ -146,6 +146,25 @@ describe("prescreen gates", () => {
       "What we offer:\n* Free lunch\nRequirements:\n* 8 years of experience",
       "years",
     ],
+    ["Native Greek speaker to teach Greek lessons.", "language"],
+    ["Fluent Greek to teach Greek classes to students.", "language"],
+    ["Fluent Greek for Greek classes", "language"],
+    // Bare headings, as htmlToText renders <h3>, end a benefit section.
+    [
+      "WHAT WE OFFER\n\n * Free lunch\n\n\nWHO WE'RE LOOKING FOR\n\n * Fluent Greek",
+      "language",
+    ],
+    [
+      "Our benefits\n\n * Gym\n\nThe ideal candidate\n\n * Fluent Greek speaker",
+      "language",
+    ],
+    ["Benefits\nThe ideal candidate\n* 10+ years of experience", "years"],
+    [
+      "## Our benefits\n- Free lunch\n## Your skills\n- Fluent Greek",
+      "language",
+    ],
+    ["Perks\n- lunch\nThe role\n- Fluent Greek", "language"],
+    ["What we offer\n* Free lunch\nFluent Greek speaker", "language"],
   ])("still parks a requirement near benefits in %s", (description, gate) => {
     expect(
       screenJob(job, description, { profile: profiles, preferences }),
