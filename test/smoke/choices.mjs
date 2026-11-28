@@ -1,6 +1,7 @@
 // Smoke test for choice controls: ARIA comboboxes with portal listboxes,
-// select-like comboboxes, custom radio groups, conditional questions, and
-// Greenhouse/Lever native selects, radios, and checkboxes. Runs headless
+// select-like comboboxes, custom radio groups, conditional questions,
+// Ashby-style Yes/No button groups, and Greenhouse/Lever native selects,
+// radios, and checkboxes. Runs headless
 // Chrome against local fixtures with fictional data.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -45,7 +46,9 @@ const server = createServer(async (request, response) => {
       ? "greenhouse"
       : request.url === "/buttons"
         ? "buttons"
-        : "ashby";
+        : request.url === "/yesno"
+          ? "yesno"
+          : "ashby";
   response.end(await readFile(join(fixtures, `${page}.html`)));
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -53,6 +56,7 @@ const origin = `http://127.0.0.1:${server.address().port}`;
 const ashby = `${origin}/ashby`;
 const greenhouse = `${origin}/greenhouse`;
 const buttons = `${origin}/buttons`;
+const yesno = `${origin}/yesno`;
 
 async function run(args, expected = 0, overrides) {
   let stdout;
@@ -448,6 +452,163 @@ try {
   );
   assert.equal(submissions.length, 0);
 
+  // Ashby-style Yes/No questions drawn as plain buttons with repeated labels.
+  const { targetId: yesnoTab } = await run(["browser", "open", yesno]);
+  await waitForTitle(yesnoTab, "Yes/No button application");
+  const yesnoTarget = ["--tab", yesnoTab, "--url", yesno];
+  const yesnoInspect = await run(["form", "inspect", ...yesnoTarget]);
+  const buttonGroups = yesnoInspect.choices.filter(
+    (choice) => choice.kind === "buttons",
+  );
+  assert.deepEqual(
+    buttonGroups.map(({ label, options, value }) => [label, options, value]),
+    [
+      ["Are you authorized to work in Exampleland?*", ["Yes", "No"], ""],
+      ["Will you require visa sponsorship?*", ["Yes", "No"], ""],
+      ["Are you open to relocating?", ["Yes", "No"], ""],
+      ["Do you hold a driving licence?", ["Yes", "No"], ""],
+      // A resting class is not an answer, and aria-pressed="false" on every
+      // button means none is chosen.
+      ["Do you consent to background checks?", ["Yes", "No"], ""],
+      ["Do you have a portfolio?", ["Yes", "No"], ""],
+      ["Willing to travel?", ["Yes", "No"], ""],
+      // Links and Back/Continue navigation are not listed.
+    ],
+    JSON.stringify(yesnoInspect.choices),
+  );
+  assert.equal(buttonGroups[0].selector, "#work");
+  const yesnoAnswers = [
+    { label: "Are you authorized to work in Exampleland?", choose: "Yes" },
+    { label: "Will you require visa sponsorship?", choose: "No" },
+  ];
+  const yesnoEdits = await editsFile("yesno", yesnoAnswers);
+  const pressedState = `[
+    Array.from(document.querySelectorAll('#work button'), (b) => b.classList.contains('_active_k3x9_51')),
+    Array.from(document.querySelectorAll('#visa button'), (b) => b.getAttribute('aria-pressed')),
+  ]`;
+  for (let pass = 0; pass < 2; pass++) {
+    // The second pass finds the answers committed and clicks nothing, so a
+    // toggle button is not cleared again.
+    const filled = await run([
+      "form",
+      "fill",
+      ...yesnoTarget,
+      "--fields",
+      yesnoEdits,
+    ]);
+    assert.equal(filled.verified, true, JSON.stringify(filled));
+    assert.deepEqual(
+      filled.fields.map(({ value }) => value),
+      ["Yes", "No"],
+    );
+    assert.deepEqual(await inPage(yesnoTab, pressedState), [
+      [true, false],
+      ["false", "true"],
+    ]);
+  }
+  const switched = await run([
+    "form",
+    "fill",
+    ...yesnoTarget,
+    "--fields",
+    await editsFile("yesno-switch", [
+      { label: "Are you authorized to work in Exampleland?", choose: "No" },
+      { label: "Will you require visa sponsorship?", choose: "Yes" },
+    ]),
+  ]);
+  assert.equal(switched.verified, true, JSON.stringify(switched));
+  assert.deepEqual(await inPage(yesnoTab, pressedState), [
+    [false, true],
+    ["true", "false"],
+  ]);
+  // Resting styling never passes for an answer: each edit clicks, and a
+  // negated marker class does not count as selected.
+  const resting = await run([
+    "form",
+    "fill",
+    ...yesnoTarget,
+    "--fields",
+    await editsFile("yesno-resting", [
+      { label: "Do you consent to background checks?", choose: "Yes" },
+      { label: "Do you have a portfolio?", choose: "Yes" },
+      { label: "Willing to travel?", choose: "No" },
+    ]),
+  ]);
+  assert.equal(resting.verified, true, JSON.stringify(resting));
+  assert.deepEqual(
+    resting.fields.map(({ value }) => value),
+    ["Yes", "Yes", "No"],
+  );
+  assert.deepEqual(
+    await inPage(
+      yesnoTab,
+      `[
+        Array.from(document.querySelectorAll('#consent button'), (b) => b.getAttribute('aria-pressed')),
+        Array.from(document.querySelectorAll('#portfolio button'), (b) => b.hasAttribute('data-picked')),
+        Array.from(document.querySelectorAll('#travel button'), (b) => b.classList.contains('selected')),
+      ]`,
+    ),
+    [
+      ["true", "false"],
+      [true, false],
+      [false, true],
+    ],
+  );
+  const navigation = await run(
+    [
+      "form",
+      "fill",
+      ...yesnoTarget,
+      "--fields",
+      await editsFile("yesno-links", [
+        { label: "Next steps", choose: "Continue" },
+      ]),
+    ],
+    7,
+  );
+  assert.equal(navigation.error.code, "BROWSER");
+  const checkedYesno = await run([
+    "form",
+    "check",
+    ...yesnoTarget,
+    "--fields",
+    yesnoEdits,
+  ]);
+  assert.equal(checkedYesno.verified, false);
+  // A click without an observable selected state is an error, not a success.
+  const unverified = await run(
+    [
+      "form",
+      "fill",
+      ...yesnoTarget,
+      "--fields",
+      await editsFile("yesno-none", [
+        { label: "Are you open to relocating?", choose: "Yes" },
+      ]),
+    ],
+    7,
+  );
+  assert.equal(unverified.error.code, "BROWSER");
+  assert.match(unverified.error.message, /could not be verified/);
+  const trapped = await run(
+    [
+      "form",
+      "fill",
+      ...yesnoTarget,
+      "--fields",
+      await editsFile("yesno-trap", [
+        { label: "Do you hold a driving licence?", choose: "Yes" },
+      ]),
+    ],
+    7,
+  );
+  assert.match(trapped.error.message, /submit button/);
+  assert.equal(
+    await inPage(yesnoTab, "document.title"),
+    "Yes/No button application",
+  );
+  assert.equal(submissions.length, 0);
+
   // Greenhouse/Lever-style native controls, then a guarded submit.
   const job = join(workspace, "job.json");
   await writeFile(
@@ -566,7 +727,7 @@ try {
   assert.equal(body.get("consent"), "on");
 
   console.log(
-    "Comboboxes, custom and native radio groups, checkbox groups, native selects, and guarded choice submission passed.",
+    "Comboboxes, custom and native radio groups, checkbox groups, button groups, native selects, and guarded choice submission passed.",
   );
 } finally {
   try {

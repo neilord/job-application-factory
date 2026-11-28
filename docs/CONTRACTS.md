@@ -1108,8 +1108,16 @@ supported controls. Each selector must identify one element.
 
 `form inspect` returns `fields`, `choices`, and `submit_controls`. `choices`
 lists comboboxes (`role=combobox`, `aria-autocomplete` inputs, and
-`button[aria-haspopup=listbox]`), native selects, radio groups, and checkbox
-groups. Each entry has `kind` (`combobox`, `select`, `radio`, or `checkbox`),
+`button[aria-haspopup=listbox]`), native selects, radio groups, checkbox
+groups, and button groups. A button group is 2 to 8 visible sibling
+`<button>` (not `type=submit` or `reset`) or `role=button` elements without
+another role or `aria-haspopup` and not inside a link (`a[href]`), each with a
+distinct label of at most 40 characters and 5 words, none of them a navigation
+word (Back, Next, Continue, Previous, Submit, Apply, Cancel, Save, Close,
+Done, Finish), titled by the container's `aria-labelledby`,
+`aria-label`, legend, or the nearest preceding label in the same field (Ashby
+draws Yes/No questions this way). Each entry has `kind` (`combobox`,
+`select`, `radio`, `checkbox`, or `buttons`),
 `label`, `selector` (string or null), `value` (option label, or an array of
 labels for a checkbox group), `required`, `disabled`, and `options` (visible
 option labels). A combobox also has `editable` and `expanded`. Its `value` is
@@ -1135,10 +1143,27 @@ committed value to equal `choose` ignoring case and spacing. A substring is
 not a match, so pass the full option label. A combobox that already shows a
 matching value and is not focused is left unchanged. Radio and checkbox
 options are clicked, or their visible label when the input is hidden, until
-the checked set matches. Choice edits never click a control that would submit
-its form: a `<button>` with `type=submit` or no `type`, an `input` of type
-`submit` or `image`, or a label for one, when it has a form owner. Such a
-click fails with `BROWSER` before any input is sent. Errors are `BROWSER` with
+the checked set matches. A button group option is clicked once unless it is
+already selected. When any button of the group has `aria-pressed`,
+`aria-checked`, or `aria-selected`, ARIA alone decides: only `true` counts,
+so `false` on every button means nothing is selected. Otherwise a button
+counts as selected when it has a `data-state`, `data-selected`, or
+`data-active` value meaning on, or a class token such as `active`,
+`selected`, or `_active_x1`, but not a negated token such as `inactive`,
+`not-selected`, or `is-not-active`. A data value or class on every button of
+the group does not count. Without such a marker, styling counts only as a
+change caused by the edit's own click, never as a resting state: the clicked
+button counts as selected when it alone gained classes or `data-*`
+attributes, or when the group changed and its classes now strictly extend
+those of the identical others. So a group whose only signal is such styling
+reads as unanswered in `form inspect`, `form check`, `form submit --fields`,
+and later `form fill` runs, and a later fill clicks it again. Focus and hover
+tokens never count. If no selected state appears within 3 seconds of the
+click, the edit fails with `BROWSER` ("could not be verified") instead of
+succeeding. Choice edits never click a control that would submit its form (a
+`<button>` with `type=submit` or no `type`, an `input` of type `submit` or
+`image`, or a label for one, when it has a form owner) or a link
+(`a[href]`). Such a click fails with `BROWSER` before any input is sent. Errors are `BROWSER` with
 `details.index` (the failing edit) and, as applicable, `details.options`
 (options seen), `details.candidates` (control labels), `label`, or
 `selector`. Results list one entry per edit in order. A value edit reports
@@ -1166,8 +1191,8 @@ before rechecking the pinned state and invoking the control once. With
 and match immediately before marking and clicking. Choice edits are verified
 by committed value in the same operation as the click. A mismatched choice is
 reported by its label or selector in `details.mismatches`. Custom
-`role=radio` state and combobox display text are not part of the pinned native
-state. Concurrent
+`role=radio` state, button group state, and combobox display text are not
+part of the pinned native state. Concurrent
 calls contend on the same marker. If Chrome errors after marking, preserve
 the marker and inspect the application for confirmation before recording
 the outcome.

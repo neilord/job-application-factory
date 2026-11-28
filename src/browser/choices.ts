@@ -1,12 +1,18 @@
-// Choice controls: ARIA comboboxes, native selects, radio groups, and checkbox
-// groups addressed by their question label and visible option labels.
+// Choice controls: ARIA comboboxes, native selects, radio groups, checkbox
+// groups, and groups of plain buttons (Yes/No questions drawn as <button>s)
+// addressed by their question label and visible option labels.
 //
 // Both exported functions run inside a page's isolated world. They are
 // serialized with Function.prototype.toString, so keep every runtime
 // dependency inside the function body or pass it as an argument.
 
 export type ChoiceValue = string | string[] | boolean;
-export type ChoiceKind = "combobox" | "select" | "radio" | "checkbox";
+export type ChoiceKind =
+  | "combobox"
+  | "select"
+  | "radio"
+  | "checkbox"
+  | "buttons";
 
 export interface ChoiceEdit {
   selector?: string;
@@ -44,6 +50,119 @@ export function matchOption(labels: string[], wanted: string): OptionMatch {
   return { error: "none", candidates: [] };
 }
 
+/** What the page shows about one button of a button group. */
+export interface ButtonState {
+  classes: string[];
+  // State attributes: aria-pressed, aria-checked, aria-selected, data-*.
+  attributes: Record<string, string>;
+}
+
+/** The group's state just before a choice edit clicked one of its buttons. */
+export interface ButtonClick {
+  states: ButtonState[];
+  clicked: number;
+}
+
+/**
+ * Which buttons of a group show a selected state.
+ * ARIA decides when any button carries aria-pressed, aria-checked, or
+ * aria-selected: only "true" counts, so "false" everywhere means none.
+ * Otherwise an explicit marker wins: a data-state, data-selected, or
+ * data-active value meaning on, or a class token such as `active`,
+ * `selected`, or `_active_x1` that not every button carries. Negated tokens
+ * (`inactive`, `not-selected`, `is-not-active`) never count.
+ * Without a marker, styling counts only as a change caused by a click, never
+ * as a resting state: given the state before the click, the clicked button
+ * counts as selected when it alone gained classes or data attributes, or
+ * when the group changed and its classes now strictly extend those of every
+ * other button. Focus and hover tokens never count, because the click leaves
+ * focus on the clicked button.
+ */
+export function selectedButtons(
+  states: ButtonState[],
+  before?: ButtonClick,
+): boolean[] {
+  const ignored = /focus|hover/i;
+  const keyword = "(selected|active|checked|pressed|chosen)";
+  const marker = new RegExp(`(^|[^a-z])${keyword}([^a-z]|$)`, "i");
+  const negated = new RegExp(
+    `(^|[^a-z])(not|non|no|un|in|de)[-_]?${keyword}`,
+    "i",
+  );
+  const on = /^(true|on|checked|active|selected|pressed)$/i;
+  const aria = /^aria-(pressed|checked|selected)$/;
+  if (
+    states.some(({ attributes }) =>
+      Object.keys(attributes).some((name) => aria.test(name)),
+    )
+  )
+    return states.map(({ attributes }) =>
+      Object.entries(attributes).some(
+        ([name, value]) => aria.test(name) && value === "true",
+      ),
+    );
+  // A class or data value on every button, such as Tailwind's shared
+  // `active:bg-blue-700`, cannot tell the selected button apart.
+  const everywhere = (has: (state: ButtonState) => boolean) =>
+    states.length > 1 && states.every(has);
+  const explicit = states.map(({ classes, attributes }) => {
+    for (const [name, value] of Object.entries(attributes)) {
+      if (ignored.test(name) || ignored.test(value)) continue;
+      if (
+        /^data-(state|selected|active|checked|pressed)$/.test(name) &&
+        on.test(value) &&
+        !everywhere((state) => state.attributes[name] === value)
+      )
+        return true;
+    }
+    return classes.some(
+      (token) =>
+        !ignored.test(token) &&
+        marker.test(token) &&
+        !negated.test(token) &&
+        !everywhere((state) => state.classes.includes(token)),
+    );
+  });
+  if (explicit.some(Boolean)) return explicit;
+  const none = states.map(() => false);
+  if (!before || before.states.length !== states.length) return none;
+  const tokensOf = ({ classes, attributes }: ButtonState) =>
+    new Set([
+      ...classes.filter((token) => !ignored.test(token)),
+      ...Object.entries(attributes)
+        .filter(
+          ([name, value]) =>
+            name.startsWith("data-") &&
+            !ignored.test(name) &&
+            !ignored.test(value),
+        )
+        .map(([name, value]) => `${name}=${value}`),
+    ]);
+  const now = states.map(tokensOf);
+  const then = before.states.map(tokensOf);
+  const same = (a: Set<string>, b: Set<string>) =>
+    a.size === b.size && [...a].every((token) => b.has(token));
+  if (now.every((own, index) => same(own, then[index] as Set<string>)))
+    return none;
+  const gained = now.map((own, index) =>
+    [...own].some((token) => !then[index]?.has(token)),
+  );
+  const { clicked } = before;
+  const mine = now[clicked];
+  const others = now.filter((_, index) => index !== clicked);
+  const first = others[0];
+  const superset =
+    mine !== undefined &&
+    first !== undefined &&
+    others.every((other) => same(other, first)) &&
+    mine.size > first.size &&
+    [...first].every((token) => mine.has(token));
+  const alone =
+    gained[clicked] === true &&
+    gained.every((has, index) => !has || index === clicked);
+  return states.map((_, index) => index === clicked && (alone || superset));
+}
+
 export interface Point {
   x: number;
   y: number;
@@ -55,7 +174,10 @@ export type ChoiceStep =
   | { phase: "commit"; option: string }
   | { phase: "verify" };
 
-export function choiceKit(match: typeof matchOption) {
+export function choiceKit(
+  match: typeof matchOption,
+  selection: typeof selectedButtons,
+) {
   interface ChoiceOption {
     element: HTMLElement;
     // Where a pointer click lands. A styled label stands in for a hidden input.
@@ -147,6 +269,7 @@ export function choiceKit(match: typeof matchOption) {
     start: Element,
     members: Element[],
     inclusive = false,
+    boundary = inputs,
   ): string {
     const within = (node: Element) =>
       members.some((member) => member === node || member.contains(node));
@@ -159,7 +282,7 @@ export function choiceKit(match: typeof matchOption) {
       );
     let current = inclusive ? start : start.parentElement;
     for (let depth = 0; current && depth < 5; depth++) {
-      if (!Array.from(current.querySelectorAll(inputs)).every(within)) break;
+      if (!Array.from(current.querySelectorAll(boundary)).every(within)) break;
       for (const candidate of current.querySelectorAll(headings)) {
         if (owns(candidate)) continue;
         if (
@@ -196,7 +319,11 @@ export function choiceKit(match: typeof matchOption) {
     );
   }
 
-  function groupLabel(container: Element | undefined, members: Element[]) {
+  function groupLabel(
+    container: Element | undefined,
+    members: Element[],
+    boundary = inputs,
+  ) {
     if (container) {
       const text =
         referenced(container, "aria-labelledby") ||
@@ -212,8 +339,8 @@ export function choiceKit(match: typeof matchOption) {
     if (!first) return "";
     if (members.length === 1 && !container) return optionLabel(first);
     return container
-      ? nearbyLabel(container, members, true)
-      : nearbyLabel(first, members);
+      ? nearbyLabel(container, members, true, boundary)
+      : nearbyLabel(first, members, false, boundary);
   }
 
   function checkedState(element: Element): boolean {
@@ -342,12 +469,90 @@ export function choiceKit(match: typeof matchOption) {
     }));
   }
 
+  function buttonState(element: Element): ButtonState {
+    const attributes: Record<string, string> = {};
+    for (const { name, value } of Array.from(element.attributes))
+      if (/^(aria-(pressed|checked|selected)|data-.*)$/.test(name))
+        attributes[name] = value;
+    return { classes: Array.from(element.classList), attributes };
+  }
+
+  const buttons = "button:not([type=submit]):not([type=reset]), [role=button]";
+  // Each button group's state just before this session clicked it. Styling
+  // alone counts as a selection only when it changed after that click.
+  const clicks = new WeakMap<HTMLElement, ButtonClick>();
+  // Wizard and dialog controls look like short button groups but move the
+  // page instead of answering a question.
+  const navigation =
+    /^(back|next|continue|previous|prev|submit|apply|cancel|save|close|done|finish)$/i;
+
+  // Questions drawn as sibling buttons with short labels, such as Ashby's
+  // Yes/No questions. Buttons with another role or a popup belong to other
+  // kinds, and links or navigation buttons are not answers. An untyped
+  // <button> in a form is listed, but point() refuses to click it because it
+  // would submit.
+  function buttonGroups(): Choice[] {
+    const members = Array.from(
+      document.querySelectorAll<HTMLElement>(buttons),
+    ).filter(
+      (element) =>
+        (element.getAttribute("role") ?? "button") === "button" &&
+        !element.hasAttribute("aria-haspopup") &&
+        !element.closest("a[href]") &&
+        !element.closest(
+          "[role=listbox], [role=menu], [role=menubar], [role=tablist], [role=toolbar], [role=dialog], [role=combobox]",
+        ) &&
+        visible(element),
+    );
+    const byParent = new Map<HTMLElement, HTMLElement[]>();
+    for (const element of members) {
+      const parent = element.parentElement;
+      if (parent)
+        byParent.set(parent, [...(byParent.get(parent) ?? []), element]);
+    }
+    const found: Choice[] = [];
+    for (const [container, items] of byParent) {
+      const labels = items.map(optionLabel);
+      if (
+        items.length < 2 ||
+        items.length > 8 ||
+        labels.some(
+          (label) => !label || label.length > 40 || label.split(" ").length > 5,
+        ) ||
+        new Set(labels.map((label) => label.toLowerCase())).size !==
+          labels.length ||
+        labels.some((label) => navigation.test(label))
+      )
+        continue;
+      // Stop at an ancestor that holds another question's buttons.
+      const label = groupLabel(container, items, `${inputs}, ${buttons}`);
+      if (!label) continue;
+      const selected = selection(items.map(buttonState), clicks.get(container));
+      found.push({
+        kind: "buttons",
+        element: container,
+        input: undefined,
+        container,
+        label,
+        options: items.map((element, index) => ({
+          element,
+          target: element,
+          label: labels[index] ?? "",
+          checked: selected[index] === true,
+          disabled: !enabled(element),
+        })),
+      });
+    }
+    return found;
+  }
+
   function choices(): Choice[] {
     return [
       ...comboboxes(),
       ...selects(),
       ...groups("radio"),
       ...groups("checkbox"),
+      ...buttonGroups(),
     ];
   }
 
@@ -411,7 +616,11 @@ export function choiceKit(match: typeof matchOption) {
             choice.element.getAttribute("aria-valuetext") ??
               choice.element.textContent,
           );
-    if (choice.kind === "select" || choice.kind === "radio") {
+    if (
+      choice.kind === "select" ||
+      choice.kind === "radio" ||
+      choice.kind === "buttons"
+    ) {
       return choice.options.find((option) => option.checked)?.label ?? "";
     }
     return choice.options
@@ -423,7 +632,9 @@ export function choiceKit(match: typeof matchOption) {
     return (
       idSelector(choice.element) ??
       idSelector(choice.container) ??
-      (choice.kind === "radio" || choice.kind === "checkbox"
+      (choice.kind === "radio" ||
+      choice.kind === "checkbox" ||
+      choice.kind === "buttons"
         ? null
         : idSelector(choice.input))
     );
@@ -473,7 +684,7 @@ export function choiceKit(match: typeof matchOption) {
       return (
         found ?? {
           error:
-            "The selector must identify one combobox, select, radio group, or checkbox group.",
+            "The selector must identify one combobox, select, radio group, checkbox group, or button group.",
         }
       );
     }
@@ -484,7 +695,7 @@ export function choiceKit(match: typeof matchOption) {
       error:
         found.error === "ambiguous"
           ? "More than one control matches the label. Use a selector."
-          : "No combobox, select, radio group, or checkbox group matches the label.",
+          : "No combobox, select, radio group, checkbox group, or button group matches the label.",
       candidates: (found.error === "ambiguous"
         ? found.candidates.map((index) => labels[index] ?? "")
         : labels
@@ -603,6 +814,10 @@ export function choiceKit(match: typeof matchOption) {
         error:
           "The control is a submit button of its form. Choice edits never click submit controls.",
       };
+    if (hit.closest("a[href]") || element.closest("a[href]"))
+      return {
+        error: "The control is a link. Choice edits never follow links.",
+      };
     return { x, y };
   }
 
@@ -658,19 +873,31 @@ export function choiceKit(match: typeof matchOption) {
       return { done: true };
     }
 
-    if (choice.kind === "radio" || choice.kind === "checkbox") {
+    if (
+      choice.kind === "radio" ||
+      choice.kind === "checkbox" ||
+      choice.kind === "buttons"
+    ) {
       const picked = pick(choice.options, want.labels);
       if ("error" in picked) return picked;
+      // In a single-choice group, clicking the wanted option replaces the
+      // current one, while clicking the current one could clear it.
       const next = choice.options.find(
         (option, index) =>
           option.checked !== picked.indexes.includes(index) &&
-          !(choice.kind === "radio" && option.checked),
+          !(choice.kind !== "checkbox" && option.checked),
       );
       if (!next) return { done: true };
       if (!next.target)
         return { error: `The option "${next.label}" has no visible control.` };
       const at = point(next.target);
-      return "error" in at ? at : { click: at, option: next.label };
+      if ("error" in at) return at;
+      if (choice.kind === "buttons" && choice.container)
+        clicks.set(choice.container, {
+          states: choice.options.map((option) => buttonState(option.element)),
+          clicked: choice.options.indexOf(next),
+        });
+      return { click: at, option: next.label };
     }
 
     // Combobox.
