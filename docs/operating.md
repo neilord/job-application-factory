@@ -83,7 +83,7 @@ the shipped template. If you stopped the workspace, setup reports
 7. **Fetch, screen, and rank postings.** Run `jaf discover` to refresh the
    registered boards. `jaf discover --limit <n>` limits how many boards are
    fetched. Discovery fetches up to 12 boards at once, at most 4 per provider
-   host, and prints JSON progress lines on stderr. Individual board failures
+   host (all of Recruitee counts as one), and prints JSON progress lines on stderr. Individual board failures
    are listed in the result without failing the run. Use `jaf jobs add` for matching postings from employer sites or
    job boards jaf cannot discover. Include the description. Run `jaf screen`
    to apply eligibility and preference gates, then `jaf rank` to score the

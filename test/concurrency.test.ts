@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
+import { limiterKey } from "../src/discovery/adapters.js";
 import { PublicHttp } from "../src/discovery/http.js";
 import { createLimiter } from "../src/discovery/limiter.js";
 import { JafError } from "../src/errors.js";
 import { runBoards } from "../src/registry/index.js";
+import type { Ats } from "../src/registry/schema.js";
 
 function deferred() {
   let resolve!: () => void;
@@ -168,5 +170,21 @@ describe("public feed spacing under concurrency", () => {
       expect(
         (starts[index] as number) - (starts[index - 1] as number),
       ).toBeGreaterThanOrEqual(interval - 2);
+  });
+});
+
+describe("limiter keys", () => {
+  const key = (ats: Ats, slug: string, region?: "eu") =>
+    limiterKey({ ats, slug, company: "Example", ...(region && { region }) });
+
+  it("counts every Recruitee subdomain as one host", () => {
+    expect(key("recruitee", "alpha")).toBe(key("recruitee", "bravo"));
+  });
+
+  it("uses the feed host for providers with a shared API host", () => {
+    expect(key("greenhouse", "alpha")).toBe("boards-api.greenhouse.io");
+    expect(key("lever", "alpha")).toBe("api.lever.co");
+    expect(key("lever", "alpha", "eu")).toBe("api.eu.lever.co");
+    expect(key("ashby", "alpha")).toBe("api.ashbyhq.com");
   });
 });

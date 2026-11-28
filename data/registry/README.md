@@ -71,7 +71,7 @@ node scripts/build-registry.mjs --report /tmp/registry-report.json
 
 The builder downloads the dataset at the pinned commit (or reads it from
 `--dataset <dir>`), probes each board through jaf's adapters with up to 12
-requests in flight and 4 per host, and rewrites `boards.json` with one board
+requests in flight and 4 per host (Recruitee counts as one host), and rewrites `boards.json` with one board
 per line. It prints a summary of kept, empty, and failed boards and how each
 employer name was found; `--report` saves the failures. A run takes about ten
 minutes. To move to a newer dataset, update the commit in the script, rebuild,

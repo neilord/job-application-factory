@@ -1,4 +1,4 @@
-import { feedUrl, fetchBoard } from "../discovery/adapters.js";
+import { fetchBoard, limiterKey } from "../discovery/adapters.js";
 import type { PublicHttp } from "../discovery/http.js";
 import {
   type ConcurrencyLimits,
@@ -203,7 +203,7 @@ export async function buildRegistry({
     },
     {
       limits,
-      host: ({ spec }) => feedUrl(spec).host,
+      host: ({ spec }) => limiterKey(spec),
       ...(onProgress ? { onProgress } : {}),
     },
   );

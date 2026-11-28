@@ -822,7 +822,8 @@ does. `totals` is `{ boards, succeeded, failed, fetched, added, closed }`
 over the attempted boards. `results` and `failures` keep registration order.
 
 `discover` and `boards validate` fetch boards concurrently: at most 12 at a
-time and 4 per provider host. Requests to one origin still start at least one
+time and 4 per provider host, where all Recruitee subdomains count as one
+host because Recruitee rate-limits them together. Requests to one origin still start at least one
 second apart, or the robots.txt crawl delay if longer, so concurrency
 overlaps slow downloads rather than raising the request rate. While running,
 `discover` writes progress to stderr as JSON lines, `{"progress": {

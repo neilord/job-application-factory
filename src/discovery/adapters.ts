@@ -327,6 +327,15 @@ export function feedUrl({ ats, slug, region }: BoardSpec): URL {
   }
 }
 
+/**
+ * The host a board's requests count against for concurrency limits.
+ * Recruitee serves each account on its own subdomain but rate-limits them
+ * together, so all Recruitee boards share one key.
+ */
+export function limiterKey(spec: BoardSpec): string {
+  return spec.ats === "recruitee" ? "recruitee.com" : feedUrl(spec).host;
+}
+
 export async function fetchBoard(
   board: BoardSpec,
   http: Pick<PublicHttp, "json">,

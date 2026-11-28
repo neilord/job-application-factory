@@ -1,4 +1,4 @@
-import { feedUrl, fetchBoard } from "../../discovery/adapters.js";
+import { fetchBoard, limiterKey } from "../../discovery/adapters.js";
 import { PublicHttp } from "../../discovery/http.js";
 import { feedConcurrency } from "../../discovery/limiter.js";
 import { JafError } from "../../errors.js";
@@ -68,7 +68,7 @@ export const command: CommandDefinition = {
           limits: feedConcurrency,
           host: (board) => {
             const spec = registeredSpec(board);
-            return spec ? feedUrl(spec).host : board.url;
+            return spec ? limiterKey(spec) : board.url;
           },
           onProgress({ done, total, failed }) {
             const now = Date.now();
