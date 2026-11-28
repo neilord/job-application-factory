@@ -92,7 +92,7 @@ the shipped template. If you stopped the workspace, setup reports
    to apply eligibility and preference gates, then `jaf rank` to score the
    screened jobs. By default (`screening.fit_review: agent`) screening also
    has the configured agent review every posting that passes the rules for
-   required skills and role fit, one call per `agent_batch_size` postings and
+   an apply, borderline, or no fit verdict, one call per `agent_batch_size` postings and
    at most `agent_limit` per run, with each review cached. Postings awaiting
    that review stay out of the queue, including after `jaf screen --no-agent`
    or when the agent is unavailable; run `jaf screen` again until

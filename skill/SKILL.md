@@ -35,9 +35,10 @@ building.
    job and pinned description before entering information. Review the full
    live requirements, including anything a partial agent review may have
    missed, and verify any screening evidence against this posting. A
-   `skills` or `role` flag from the screening fit review marks a must-have
-   the profile only partly evidences, or duties that mix job families; check
-   it on the live posting before applying. Use
+   `fit` flag from the screening fit review is a `borderline` verdict: its
+   evidence names the reason (role, seniority, skills, domain, or
+   eligibility) and quotes the decisive requirement the profile only partly
+   meets; check it on the live posting before applying. Use
    `jaf skip <attempt> --claim-token <token> --reason <code> --note <evidence>`
    when the posting supports a skip reason. A required-years minimum up to 2
    years above the candidate's experience is not a `FIT` skip unless the

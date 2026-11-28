@@ -297,10 +297,14 @@ usage allowance. `queue` flags these jobs for the worker to check on the live
 posting, and `park` keeps them out of the queue.
 
 Explain `screening.fit_review`. The default `agent` has the configured agent
-review every posting that passes the local rules before it can be ranked: a
-must-have skill the profile gives no evidence for, or duties from a different
-job family than the title suggests, parks the posting under `skills` or
-`role`; an uncertain match is flagged and ranks a little lower. It costs one
+review every posting that passes the local rules before it can be ranked,
+judging like a recruiter whether the candidate should spend an application
+on it. Each posting gets one verdict: `apply` ranks normally, `borderline`
+stays eligible with a `fit` flag and ranks below every `apply` posting of the
+same role family, and `no` (a different job family, a level clearly outside
+the seniority range, a decisive must-have skill or domain the profile gives
+no evidence for, or an unmet eligibility condition) parks it under `fit`.
+The agent may also add eligibility findings the local rules missed. It costs one
 agent call per `screening.agent_batch_size` postings, at most
 `screening.agent_limit` postings per run, and reviews are cached, so later
 runs only review new or changed postings. Until a posting is reviewed it
@@ -392,7 +396,7 @@ screening and ranking flow. See the [manual posting commands](../../docs/CONTRAC
 ## queue
 
 Run `jaf screen --summary --json`. Its `gate_summary` counts parked postings
-by failing gate (`skills` and `role` come from the agent fit review; if
+by failing gate (`fit` comes from the agent fit review's `no` verdicts; if
 `agent_remaining` is above zero, run it again to review the rest), and
 `near_misses` lists the titles parked only because no
 role family matched. Each entry's `relevance` lists the words it shares

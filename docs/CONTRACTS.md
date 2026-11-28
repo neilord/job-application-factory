@@ -1005,7 +1005,20 @@ clause offers relocation.
 Description checks look for explicit language, minimum experience,
 work-authorization, sponsorship, current security-clearance, country
 residency, and application AI-policy requirements. The checks recognize
-English-language wording and common language names. Add current security
+English-language wording and common language names. A CEFR level next to a
+language name ("German (C1+)", "German C2", "C1 German") or "fluent in" /
+"fluency in" a language states a required level unless it is optional or
+company copy ("our team is fluent in …"). Authorization also covers "right
+to work in <place> is required" ("full right to work in the country of
+application is required"); a place that names no country falls back to the
+posting location. Years count "N years of … experience" and, without the
+word "experience", "N+ years in/as/building …" or "a minimum of / at least /
+ideally N years in …" (or the same with requirement wording such as "must"
+or "you have"), but not company copy ("with 20+ years in business", "we have
+… years in the market"). Clauses under preferred headings or marked
+preferred, a plus, or nice to have are skipped as for every gate. A current
+clearance the clause says is wanted "ideally" or "preferably" is flagged
+rather than parked. Title seniority maps "Distinguished" to `principal`. Add current security
 clearances to `profile.yaml` as `security_clearances`, for example
 `[Top Secret]`. Missing authorization entries and ambiguous country
 references leave authorization for later review. A missing description
@@ -1097,35 +1110,57 @@ low-confidence postings, and for confidently non-English postings under
 `non_english: queue` (which keep their `screening/unscreened_language` flag);
 `eligibility_and_fit` for confidently non-English postings under
 `non_english: agent`, so one call covers both. Under `non_english: park` the
-posting parks without a review. A `fit` review reports only the `skills`,
-`role`, and `years` gates; any eligibility-gate finding returned for it is
-discarded, so English eligibility stays with the rule gates. `skills` fails a
-requirement the posting states as mandatory that names a core technology,
-domain, or credential the candidate facts give no evidence for, and flags a
-mandatory requirement that is only partly evidenced or ambiguous; optional,
-preferred, bonus, and "or equivalent" items never fail. A specialist
-discipline or industry domain the posting makes central fails when the
-candidate facts show no direct experience in it, whatever its wording, and
-general software, integration, API, or consulting work is not partial
-evidence for it. General engineering qualities never fail, and prior
-experience with one named tool or product, including the employer's own, only
-flags when the facts evidence comparable tools in the same category. `role` fails when the
-duties belong to a job family other than the candidate's role families
-despite the title, and flags mixed duties or a level clearly outside the
-target seniority. `years` uses `max_years_required`. The prompt tells the
-agent to flag rather than fail when in doubt. Findings quote the requirement
-verbatim and are verified as above. A `skills` or `role` fail parks the
-posting and is counted under those keys in `gate_summary`; a flag allows
-ranking (see `fit_flag` below).
+posting parks without a review.
 
-The fit review's candidate facts add, to the eligibility facts, the role
-families (`name`, `titles`, `synonyms`), `target_seniority` (`seniority.min`
-and `max`), the CV `headline` when `cv.yaml` loads, `about_me`, `education`,
+The fit review (prompt version `FIT_PROMPT_VERSION`, currently 2) returns one
+result per posting: `fit` (`apply`, `borderline` or `no`), `reason` (`role`,
+`seniority`, `skills`, `domain`, `eligibility`, or `null` for `apply`),
+`quotes` (verbatim passages stating the decisive requirements), and
+`findings` (eligibility findings, as in the eligibility-only review). All
+fields are required by the schema; only the first three quotes are used. The
+prompt asks the agent to judge as a recruiter deciding whether the candidate
+should spend an application on the job: first identify the 1-3 decisive
+must-haves, ignoring generic ones (Git, code reviews, testing, Docker,
+communication), then weigh the target role family, the seniority range, how
+credibly the facts meet those must-haves, and `max_years_required` with up to
+two years of leniency. Optional, preferred, bonus, ideally and "or
+equivalent" items are never decisive on their own. The verdict maps to one
+`fit` finding:
+
+| `fit`        | Finding                                                    | Effect                                        |
+| ------------ | ---------------------------------------------------------- | --------------------------------------------- |
+| `no`         | `fit` fail, evidence `no (<reason>): "<quote>"; "<quote>"` | Parks; counted under `fit` in `gate_summary`  |
+| `borderline` | `fit` flag, evidence `borderline (<reason>): …`            | Eligible, with the `fit_flag` ranking penalty |
+| `apply`      | none                                                       | Eligible and unpenalized                      |
+
+Quotes are verified like findings. A `no` with no verifiable quote is kept as
+a `borderline` flag, and unverifiable quotes join the
+`screening/unverified_agent_finding` flag, so a posting only parks on a quote
+found in its own title or description. Eligibility findings may come back for
+any fit-reviewed posting: a `fit` review keeps `language`, `sponsorship`,
+`years`, `clearance`, and `residency` findings (relocation and AI policy stay
+with the rule gates), and an `eligibility_and_fit` review keeps every
+eligibility gate. They add to the rule findings and park or flag as in the
+eligibility-only review. The prompt makes a clearance the posting only
+prefers ("preferred", "highly preferred", "ideally", "desirable") a flag
+unless the facts show the candidate cannot obtain it, and the ability to
+obtain one is never a current requirement. The profile has no citizenship
+field, so an agent `clearance` fail whose quote uses such preference wording
+is recorded as a flag.
+
+The fit review's candidate facts add, to the eligibility facts (which already
+include `work_authorization`), the role families (`name`, `titles`,
+`synonyms`), `target_seniority` (`seniority.min` and `max`), the CV
+`headline` when `cv.yaml` loads, `about_me`, `education`,
 `experience_claims` as claim strings without evidence, and `profile.skills`.
-Identity and contact details are never sent. Fit reviews add English
-requirement headings ("what you'll bring", "about you", "key skills", and
-similar) to the excerpt cues. The cache key also covers the review scope, so
-a change to any fact, the CV headline, or the scope re-reviews the posting.
+Identity and contact details are never sent. A fit review sends the first
+12,000 description characters unbroken, so typical postings go whole, plus up
+to 4,000 more characters in windows of up to 1,000 from later requirement
+passages; its cues add English requirement headings ("what you'll bring",
+"about you", "key skills", and similar). The cache key also covers the review
+scope and `FIT_PROMPT_VERSION`, so a change to any fact, the CV headline, the
+scope, or the prompt version re-reviews the posting; cached v1 reviews (which
+reported `skills` and `role` gates) are never reused.
 With `fit_review: off` the prompt, schema, facts, excerpt, and cache keys are
 exactly those of the eligibility-only review, and English postings that pass
 the rules are not sent to the agent. When a batch fails because the agent's
@@ -1151,7 +1186,8 @@ with `authorization`. An empty map or a listed `authorized: false,
 requires_sponsorship: false` adds the flag `authorization`. Description
 clauses that rule out sponsorship ("unable to sponsor", "not eligible for
 visa sponsorship") or require existing work authorization ("must already have
-the right to work", "must hold a valid work permit") block under `sponsorship` or `authorization` in both modes, treating an
+the right to work", "must hold a valid work permit", "right to work in the
+country of application is required") block under `sponsorship` or `authorization` in both modes, treating an
 unlisted country in a populated map as unauthorized and needing sponsorship;
 such a block drops the `screening/unknown_sponsorship` flag.
 The worker rechecks the live posting. The cache key covers the full snapshot
@@ -1215,13 +1251,15 @@ stores the sum and its components, then makes the jobs `ready`. Set
 | `freshness`   | Starts at 1 and falls to 0 over 30 UTC days from publication or first discovery |
 
 Each signal contributes its value times its weight. Omitted weights are
-zero. When the latest screen of a posting has a `skills` or `role` flag from
-the fit review, `score_breakdown` also has `fit_flag: -1` (the
-`FIT_FLAG_PENALTY` in `src/rank`), applied once however many such flags
-there are. With the example weights (role family weight 3, geography
-weight 2, freshness weight 1), the penalty equals 30 days of freshness, so a
-flagged posting ranks below unflagged postings of similar score but above one
-missing the role family or geography signal. The key is absent otherwise.
+zero. When the latest screen of a posting has a `fit` flag (a `borderline`
+verdict), `score_breakdown` also has `fit_flag`, the negative of
+`fitFlagPenalty(preferences)` in `src/rank`: one more than the sum of the
+absolute values of every weight except `role_family`. Every signal lies in
+[0, 1], so two postings with the same role-family signal differ by at most
+that sum, and every borderline posting ranks below every `apply` posting of
+the same role family, whatever their other signals. With the example weights
+(role family 3, geography 2, freshness 1) the penalty is 4. The key is absent
+otherwise.
 Stack and domain terms default to empty lists. Existing `profile.yaml` and
 `preferences.yaml` files can omit the new settings. Run `screen` followed by
 `rank` after editing gates or ranking preferences or adding manual postings.

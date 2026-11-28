@@ -32,8 +32,8 @@ flowchart TD
 2. **Screen and rank.** Explicit eligibility and preference conflicts park
    jobs with evidence. Some ambiguities leave a review flag for an agent
    or candidate. By default an agent then reviews each remaining posting
-   for must-have skills and role fit, parking clear mismatches and flagging
-   uncertain ones. Ranking uses the configured signals and stores the score
+   and gives it one fit verdict (apply, borderline, or no), parking clear
+   mismatches and ranking borderline ones below every apply. Ranking uses the configured signals and stores the score
    and its components. `jaf queue` previews jobs in claim order.
 3. **Claim and prepare.** The store checks caps, duplicate identities, STOP,
    and ATS holds when reserving a claim. The attempt pins the description it

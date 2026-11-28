@@ -474,7 +474,7 @@ All fields in `screening` are optional.
 | Field                               | Value                                                                                                                               |
 | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | `screening.non_english`             | `agent` (default) reviews non-English text after rule screening. `queue` flags the job for review by the worker. `park` blocks it.  |
-| `screening.fit_review`              | `agent` (default) reviews every posting that passes the rule gates for required skills and role fit. `off` skips that review.       |
+| `screening.fit_review`              | `agent` (default) gives every posting that passes the rule gates an apply, borderline, or no fit verdict. `off` skips that review.  |
 | `screening.unknown_sponsorship`     | `queue` (default) keeps postings in countries where you need sponsorship when the posting does not rule it out. `park` blocks them. |
 | `screening.agent_batch_size`        | Integer from 1 to 25. Defaults to 10 jobs per agent call.                                                                           |
 | `screening.agent_limit`             | Nonnegative integer or `null` for no limit. Defaults to 50 jobs sent to the agent per screen run.                                   |
@@ -493,8 +493,9 @@ Agent review uses `workers.agent`, `workers.model`, and `workers.effort` and
 counts toward the configured agent's usage. Each batch sends excerpts from
 the postings and the candidate facts needed to check eligibility (and, with
 the [fit review](#fit-review), fit). For long
-descriptions jaf sends the first 6,000 characters unbroken and adds up to
-4,000 characters from later requirement and qualification sections. Partial reviews and unverifiable
+descriptions the eligibility-only review sends the first 6,000 characters
+unbroken and adds up to 4,000 characters from later requirement and
+qualification sections; the fit review sends up to 12,000 unbroken. Partial reviews and unverifiable
 quotes are flagged. Flagged jobs can rank and queue, and the worker checks
 the live posting. Run
 `jaf screen --no-agent` to use local rules and any applicable cached reviews
@@ -506,31 +507,45 @@ posting without a cached review, English ones included. See the [screening contr
 
 With `screening.fit_review: agent` (the default), every posting that passes
 the rule gates, in English or not, waits in `new` until the agent reviews it
-for fit. The review compares the posting's mandatory requirements and actual
-duties with your role families (titles and synonyms), seniority range, the
-CV `headline`, `about_me`, `education`, experience claims (without their
-evidence notes), and `profile.yaml` `skills`. It reports:
+for fit. The agent judges like a recruiter deciding whether you should spend
+an application on the job. It compares the posting with your role families
+(titles and synonyms), seniority range, the CV `headline`, `about_me`,
+`education`, experience claims (without their evidence notes), `profile.yaml`
+`skills`, and your eligibility facts (languages, `work_authorization`,
+clearances, residence, and `max_years_required`). It first picks the 1-3
+decisive must-haves, ignoring generic ones such as Git, code reviews, testing
+or communication, and returns one verdict:
 
-- `skills`: fails when a stated must-have names a core technology, domain or
-  credential your facts give no evidence for; flags a must-have that is only
-  partly evidenced or ambiguous. Nice-to-have, preferred, bonus and "or
-  equivalent" items never fail. A specialist discipline or industry domain
-  the posting makes central (such as data platform engineering, ML model
-  training, a scientific or regulated domain, or hardware engineering) fails
-  when your facts show no direct experience in it, however it is worded;
-  general software or integration work does not count as evidence for it.
-  General engineering qualities never fail, and prior experience with one
-  named tool or product only flags when you have used comparable tools.
-- `role`: fails when the duties belong to a different job family despite the
-  title (such as a business analyst, a quota-carrying account executive, a
-  people manager, or a pure data scientist); flags mixed roles.
-- `years`: the same limit as the `max_years_required` rule.
+- `apply`: the role family and level fit, and your facts credibly meet most
+  decisive must-haves. The posting ranks normally.
+- `borderline`: a credible application with a partly evidenced must-have, a
+  level at the edge of your range, or mixed duties. The posting stays
+  eligible with a `fit` flag, and ranks below every `apply` posting of the
+  same role family (the `fit_flag` penalty is one more than the sum of the
+  absolute values of your other ranking weights; 4 with the example
+  weights).
+- `no`: a different job family despite the title, a level clearly outside
+  your range (such as Staff or Principal for a senior candidate), a decisive
+  core technology, specialist discipline or domain your facts show no
+  evidence of, or an eligibility condition you cannot meet. The posting parks
+  under `fit` in `gate_summary`.
 
-When in doubt the agent flags rather than fails. A `skills` or `role` fail
-parks the posting; a flag keeps it eligible but costs one point in ranking.
-A confidently non-English posting under `non_english: agent` gets one
-combined review covering both the eligibility and the fit gates. Under
-`queue` it gets a fit-only review and keeps its language flag.
+Each verdict carries a reason (`role`, `seniority`, `skills`, `domain`, or
+`eligibility`) and up to three verbatim quotes of the decisive requirements.
+A `no` parks only on a quote jaf finds in the posting; otherwise it is kept as
+`borderline`. Nice-to-have, preferred, ideally and "or equivalent" items are
+never decisive on their own, and `max_years_required` gets up to two years of
+leniency. The agent may also report eligibility findings (language,
+sponsorship or authorization, years, clearance, residency) for English
+postings that state an explicit requirement the rules missed; they park or
+flag like rule findings. A clearance the posting only prefers is a flag. A
+confidently non-English posting under `non_english: agent` gets one combined
+review that also covers relocation and application AI policy. Under `queue`
+it keeps its language flag.
+
+Fit reviews send postings of up to 12,000 characters whole; longer ones send
+the first 12,000 plus up to 4,000 characters from later requirement sections,
+and are flagged as partial.
 
 Fill `skills` from the CV. Without it the review still runs on the other
 facts, and `jaf doctor` and `jaf setup status` warn. Changing any of these
@@ -546,7 +561,7 @@ run at all. With `--no-agent` or an unavailable agent, postings without a
 cached review stay out of the queue until reviewed. Set `fit_review: off` to
 rank rule-passing postings directly, as before.
 
-**After upgrading, or after editing any fit fact**, expect the queue to
+**After upgrading (including to fit review version 2), or after editing any fit fact**, expect the queue to
 shrink before it refills. No posting has a cached fit review yet (or the
 edit changed the cache key), so the next `jaf screen` moves every previously
 screened rule-passing posting back to `new` with `screening/agent_pending`,
