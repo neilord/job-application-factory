@@ -58,6 +58,46 @@ describe("public feed HTTP policy", () => {
   });
 });
 
+describe("robots.txt redirects", () => {
+  const feed = "https://fictional.recruitee.com/api/offers/";
+
+  it("reports a Recruitee slug without a hosted careers site", async () => {
+    const request = fakeFetch([
+      Response.redirect("https://recruitee.com/careers_not_hosted", 301),
+    ]);
+    await expect(new PublicHttp(request, 0).json(feed)).rejects.toMatchObject({
+      code: "DISCOVERY",
+      message: "Recruitee does not host a careers site for this slug.",
+    });
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it("still refuses a cross-site robots.txt redirect", async () => {
+    const request = fakeFetch([
+      Response.redirect("https://careers.fictional.example/robots.txt", 302),
+    ]);
+    await expect(new PublicHttp(request, 0).json(feed)).rejects.toMatchObject({
+      code: "DISCOVERY",
+      message: "robots.txt redirected outside its provider origin.",
+      details: {
+        origin: "https://fictional.recruitee.com",
+        target: "https://careers.fictional.example",
+      },
+    });
+  });
+
+  it("does not treat the sentinel as valid for other providers", async () => {
+    const request = fakeFetch([
+      Response.redirect("https://recruitee.com/careers_not_hosted", 301),
+    ]);
+    await expect(
+      new PublicHttp(request, 0).json(listings),
+    ).rejects.toMatchObject({
+      message: "robots.txt redirected outside its provider origin.",
+    });
+  });
+});
+
 describe("Workable's public jobs endpoint", () => {
   const documented =
     "https://www.workable.com/api/accounts/example?details=true";

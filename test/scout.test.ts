@@ -2,7 +2,12 @@ import { readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
 import { command } from "../src/cli/commands/scout.js";
 import { loadPreferences, prepareWorkspace } from "../src/config/index.js";
-import { scoutBoards } from "../src/scout/index.js";
+import { employerKey } from "../src/registry/index.js";
+import {
+  scoutBoards,
+  scoutReport,
+  summarizeFailures,
+} from "../src/scout/index.js";
 import { Store } from "../src/store/index.js";
 import { fakeAgents } from "./fake-agent.js";
 import { temporaryWorkspace } from "./workspace.js";
@@ -51,7 +56,12 @@ it("runs scout through the CLI and validates the proposed board before saving it
       "https://jobs.ashbyhq.com/robots.txt",
       "https://jobs.ashbyhq.com/example",
     ]);
-    expect(result).toMatchObject({ results: [{ postings: 0 }], failed: [] });
+    expect(result).toMatchObject({
+      results: [{ postings: 0 }],
+      failed: [],
+      failure_summary: [],
+      empty_boards: [{ ats: "ashby", slug: "example" }],
+    });
     expect(store.listBoards()).toMatchObject([
       { ats: "ashby", slug: "example", added_by: "scout" },
     ]);
@@ -162,6 +172,13 @@ it("succeeds when at least one board registers and reports the rest", async () =
           reason: expect.stringContaining("could not corroborate"),
         },
       ],
+      failure_summary: [
+        {
+          reason: expect.stringContaining("could not corroborate"),
+          count: 1,
+          boards: ["ashby:fictional-books"],
+        },
+      ],
     });
     expect(store.listBoards()).toMatchObject([{ slug: "example" }]);
   } finally {
@@ -196,4 +213,103 @@ it("reports the scout exit status and the last 20 stderr lines with secrets scru
   } finally {
     temp.cleanup();
   }
+});
+
+it("reports the agent's stdout result when it fails without stderr", async () => {
+  const temp = temporaryWorkspace();
+  try {
+    prepareWorkspace(temp.workspace);
+    const preferences = loadPreferences(temp.workspace);
+    preferences.workers.agent = "claude";
+    setupAgent(temp.workspace.root);
+    vi.stubEnv("JAF_TEST_AGENT_MODE", "stdout-error");
+    const failure = await scoutBoards(preferences, 1).catch(
+      (error: unknown) => error,
+    );
+    expect(failure).toMatchObject({ code: "DISCOVERY" });
+    if (!(failure instanceof Error)) throw new Error("Expected a scout error.");
+    expect(failure.message).toBe(
+      "claude scout failed (exit status 1).\nAgent output:\nNot logged in · Please run /login. token=[redacted verification data]",
+    );
+  } finally {
+    temp.cleanup();
+  }
+});
+
+it("groups failure reasons that embed the board slug", () => {
+  expect(
+    summarizeFailures([
+      {
+        board: { ats: "recruitee", slug: "a" },
+        reason: "Unable to reach a.recruitee.com.",
+      },
+      {
+        board: { ats: "recruitee", slug: "b-2" },
+        reason: "Unable to reach b-2.recruitee.com.",
+      },
+    ]),
+  ).toEqual([
+    {
+      reason: "Unable to reach <slug>.recruitee.com.",
+      count: 2,
+      boards: ["recruitee:a", "recruitee:b-2"],
+    },
+  ]);
+});
+
+it("matches employer names across punctuation, legal suffixes, and diacritics", () => {
+  for (const [proposed, provider] of <[string, string][]>[
+    ["Payabl", "payabl."],
+    ["Feedzai", "Feedzai, S.A."],
+    ["freiheit.com technologies", "freiheit.com technologies GmbH"],
+    ["Smith & Jones", "Smith and Jones Ltd"],
+    ["Critical Software", "Crítical Software"],
+    [
+      "ICT Strypes Technical Software",
+      "ICT Strypes Technical Software, Unipessoal Lda",
+    ],
+  ])
+    expect(employerKey(proposed)).toBe(employerKey(provider));
+  expect(employerKey("Payabl")).not.toBe(employerKey("Unrelated Employer"));
+  expect(employerKey("freiheit.com")).not.toBe(
+    employerKey("freiheit.com technologies"),
+  );
+});
+
+it("summarizes scout failures by reason and flags empty boards", () => {
+  const failed = [
+    {
+      board: { ats: "lever", slug: "a" },
+      reason: "Public feed returned HTTP 404.",
+    },
+    {
+      board: { ats: "ashby", slug: "b" },
+      reason: "Scout could not corroborate.",
+    },
+    {
+      board: { ats: "ashby", slug: "c" },
+      reason: "Public feed returned HTTP 404.",
+    },
+  ];
+  expect(summarizeFailures(failed)).toEqual([
+    {
+      reason: "Public feed returned HTTP 404.",
+      count: 2,
+      boards: ["lever:a", "ashby:c"],
+    },
+    { reason: "Scout could not corroborate.", count: 1, boards: ["ashby:b"] },
+  ]);
+  const report = scoutReport({
+    results: [
+      { ats: "greenhouse", slug: "example", postings: 4 },
+      { ats: "workable", slug: "fictional", postings: 0 },
+    ],
+    failed,
+    requested: 10,
+  });
+  expect(report).toContain("Scout registered 2 of 5 proposed board(s)");
+  expect(report).toContain(
+    "workable:fictional · postings: 0 (no open postings)",
+  );
+  expect(report).toContain("2 × Public feed returned HTTP 404.");
 });

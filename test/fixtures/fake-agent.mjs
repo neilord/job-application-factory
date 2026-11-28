@@ -35,6 +35,15 @@ if (process.env.JAF_TEST_AGENT_MODE === "limit") {
   console.error("Authorization: Bearer fictional-bearer-secret");
   console.error("Failed to start the fictional agent sandbox");
   process.exitCode = 17;
+} else if (process.env.JAF_TEST_AGENT_MODE === "stdout-error") {
+  console.log(
+    JSON.stringify({
+      type: "result",
+      is_error: true,
+      result: "Not logged in · Please run /login. token=fictional-secret",
+    }),
+  );
+  process.exitCode = 1;
 } else if (process.env.JAF_TEST_AGENT_MODE === "secrets") {
   process.stdout.write("123");
   process.stderr.write("Verification link: https://example.com/ver");
