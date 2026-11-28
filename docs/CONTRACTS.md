@@ -1122,8 +1122,9 @@ prompt asks the agent to judge as a recruiter deciding whether the candidate
 should spend an application on the job: first identify the 1-3 decisive
 must-haves, ignoring generic ones (Git, code reviews, testing, Docker,
 communication), then weigh the target role family, the seniority range, how
-credibly the facts meet those must-haves, and `max_years_required` with up to
-two years of leniency. Optional, preferred, bonus, ideally and "or
+credibly the facts meet those must-haves; `max_years_required` already
+carries the candidate's leniency, so a minimum at or below it never counts
+against the posting and one above it is a `years` finding. Optional, preferred, bonus, ideally and "or
 equivalent" items are never decisive on their own. The verdict maps to one
 `fit` finding:
 

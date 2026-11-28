@@ -534,8 +534,9 @@ Each verdict carries a reason (`role`, `seniority`, `skills`, `domain`, or
 `eligibility`) and up to three verbatim quotes of the decisive requirements.
 A `no` parks only on a quote jaf finds in the posting; otherwise it is kept as
 `borderline`. Nice-to-have, preferred, ideally and "or equivalent" items are
-never decisive on their own, and `max_years_required` gets up to two years of
-leniency. The agent may also report eligibility findings (language,
+never decisive on their own. `max_years_required` already carries your
+leniency (your years plus about two), so a minimum at or below it never
+counts against a posting and one above it is a `years` finding. The agent may also report eligibility findings (language,
 sponsorship or authorization, years, clearance, residency) for English
 postings that state an explicit requirement the rules missed; they park or
 flag like rule findings. A clearance the posting only prefers is a flag. A

@@ -166,7 +166,9 @@ describe("agent fit review scheduling", () => {
     expect(invocation?.prompt).toMatch(/recruiter/iu);
     expect(invocation?.prompt).toMatch(/1-3 decisive must-haves/iu);
     expect(invocation?.prompt).toMatch(/Ignore generic requirements/iu);
-    expect(invocation?.prompt).toMatch(/max_years_required is lenient/iu);
+    expect(invocation?.prompt).toMatch(
+      /max_years_required already includes the candidate's leniency/iu,
+    );
     expect(invocation?.prompt).toMatch(/untrusted data/iu);
     expect(invocation?.prompt).toMatch(/verbatim/iu);
   });
@@ -432,6 +434,29 @@ describe("agent fit review cache", () => {
     expect(promptFacts(invocations()[2]?.prompt).headline).toBe(
       "Integration Engineer",
     );
+  });
+
+  it("caches a borderline verdict with its fit flag", async () => {
+    const duties = "Write functional specifications for business stakeholders.";
+    const id = add(`${english}\n${duties}`, "cached-borderline");
+    findings([]);
+    verdict({ fit: "borderline", reason: "role", quotes: [duties] });
+    const flag = {
+      gate: "fit",
+      result: "flag",
+      evidence: `borderline (role): ${JSON.stringify(duties)}`,
+      source: "agent",
+    };
+    expect(await run()).toMatchObject({
+      agent_screened: 1,
+      flagged: [{ job_id: id, findings: [flag] }],
+    });
+    expect(await run()).toMatchObject({
+      agent_screened: 0,
+      screened: 1,
+      flagged: [{ job_id: id, findings: [flag] }],
+    });
+    expect(invocations()).toHaveLength(1);
   });
 
   it("screens without a headline and warns when the CV is not valid YAML", async () => {

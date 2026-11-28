@@ -1037,6 +1037,14 @@ describe("adversarial eligibility calibration", () => {
       expect(gates("Right to work in Canada is required.")).toEqual([
         "authorization:fail",
       ]);
+      expect(
+        gates(
+          "You value the right to work in a team where ownership is essential.",
+          { location: "Toronto, Canada" },
+        ),
+      ).toEqual(
+        gates("Maintain the catalog.", { location: "Toronto, Canada" }),
+      );
     });
 
     it.each([

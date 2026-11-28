@@ -704,7 +704,21 @@ export function screenJob(
         mandatory.test(clause))
         ? sponsorshipRule
         : null;
-    const authorizationRule = authorization.exec(clause);
+    const authorizationMatch = authorization.exec(clause);
+    // "Right to work in <span> is required" restricts only when the span
+    // names a place or the country of application, not "the right to work in
+    // a team where ownership is essential".
+    const authorizationRule =
+      authorizationMatch &&
+      /^(?:work autho(?:ri[sz]ation|risation)|right to work)$/iu.test(
+        authorizationMatch[0],
+      ) &&
+      !/^\s*in\s+(?:the\s+|your\s+)?(?:country|countries|jurisdiction)\b/iu.test(
+        clause.slice(authorizationMatch.index + authorizationMatch[0].length),
+      ) &&
+      !authorizationCountries(clause, authorizationMatch).length
+        ? null
+        : authorizationMatch;
     const restriction = sponsorship ?? authorizationRule;
     if (restriction) {
       const explicit = authorizationRule
