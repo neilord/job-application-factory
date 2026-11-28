@@ -109,7 +109,11 @@ describe("prescreen gates", () => {
           "Maintain the catalog.",
           {
             profile: profiles,
-            preferences: { ...preferences, geography_mode: "require" as const },
+            preferences: {
+              ...preferences,
+              geography_mode: "require" as const,
+              remote_geographies: ["anywhere", "US"],
+            },
           },
         ),
       ).toMatchObject([{ gate: "eligibility", result: "pass" }]);

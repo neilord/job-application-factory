@@ -1,6 +1,6 @@
 import type { PreferencesConfig } from "../config/index.js";
 import { JafError } from "../errors.js";
-import { hasPhrase, matchesGeography, roleFamily } from "../matching.js";
+import { hasPhrase, postingGeography, roleFamily } from "../matching.js";
 import { type Job, normalizeIdentity } from "../store/types.js";
 
 export { roleFamily } from "../matching.js";
@@ -19,11 +19,7 @@ export function rankJob(
     day(now.getTime()) - day(Date.parse(job.posted_at ?? job.first_seen_at));
   const signals = {
     role_family: Number(Boolean(family)),
-    geography: Number(
-      preferences.geographies.some((place) =>
-        matchesGeography(job.location ?? "", place),
-      ),
-    ),
+    geography: Number(postingGeography(job, preferences).matches),
     work_mode: Number(
       preferences.work_modes.some((mode) => mode === job.work_mode),
     ),

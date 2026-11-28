@@ -3,10 +3,8 @@ import { seniorityLevels } from "../config/schema.js";
 import {
   hasPhrase,
   leadingCountry,
-  locationCountries,
-  matchesGeography,
+  postingGeography,
   roleFamily,
-  unrestrictedRemote,
 } from "../matching.js";
 import {
   type Job,
@@ -365,12 +363,12 @@ export function screenJob(
   }
 
   const location = job.location ?? "";
-  const countriesAtLocation = locationCountries(location);
-  const remoteAnywhere = unrestrictedRemote(location, job.work_mode);
+  const geography = postingGeography(job, preferences);
+  const countriesAtLocation = geography.countries;
   const authorizationFor = (country: string) =>
     profile.work_authorization[country] ??
     (country === "GB" ? profile.work_authorization.UK : undefined);
-  if (!remoteAnywhere && countriesAtLocation.length) {
+  if (!geography.unrestricted && countriesAtLocation.length) {
     const statuses = countriesAtLocation.map(authorizationFor);
     if (!statuses.some((status) => status?.authorized)) {
       const evidence = `No work authorization on file for the posting location: ${location}.`;
@@ -384,9 +382,8 @@ export function screenJob(
   }
   if (
     preferences.geography_mode === "require" &&
-    preferences.geographies.length &&
-    !remoteAnywhere &&
-    !preferences.geographies.some((place) => matchesGeography(location, place))
+    geography.required &&
+    !geography.matches
   ) {
     block(
       "geography",

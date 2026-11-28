@@ -101,7 +101,9 @@ are `intern`, `junior`, `mid`, `senior`, `staff`, `principal`, `lead`, `manager`
 | `exclusions.titles`                   | List of title phrases to exclude.                                                                                                         |
 | `exclusions.companies`                | List of employers to exclude.                                                                                                             |
 | `exclusions.specialties`              | List of specialty phrases to exclude.                                                                                                     |
-| `geographies`                         | List of preferred locations or countries.                                                                                                 |
+| `geographies`                         | Preferred locations, countries, or region aliases for onsite and hybrid work.                                                             |
+| `geography_aliases.<name>`            | List of current uppercase ISO 3166-1 alpha-2 codes for a place name. Defaults to `{}`.                                                    |
+| `remote_geographies`                  | Preferred remote countries, names, or aliases. Defaults to `null` to reuse `geographies`. Use `[]` for no remote matches.                 |
 | `geography_mode`                      | `rank` (default) scores preferred places. `require` also checks them in screening.                                                        |
 | `allow_unmatched_roles`               | Defaults to `false`. Set to `true` to allow titles outside the configured role families.                                                  |
 | `work_modes`                          | List of preferred `remote`, `hybrid`, or `onsite` modes.                                                                                  |
@@ -150,20 +152,82 @@ When a posting lists countries, screening checks for work authorization in at
 least one of them. Declare each country where you are authorized to work.
 With a populated authorization map, an unlisted country is treated as requiring
 sponsorship. A missing authorization history or an unclear sponsorship status
-for a known country is flagged for review. An explicit worldwide remote posting
-passes the location-based checks. Work authorization and sponsorship requirements
-stated in the posting are evaluated separately.
-
-With `geography_mode: require` and a nonempty `geographies` list, a posting must
-match at least one preferred place or be explicitly worldwide remote. A missing
-or unrecognized location can fail this check. In `rank` mode, this list affects
-only the geography score. An empty list applies no geography preference.
+for a known country is flagged for review. This applies to country-restricted
+remote postings too. Unrestricted remote postings skip location-based
+authorization. Work authorization and sponsorship requirements stated in the
+posting are evaluated separately.
 
 Screening parks titles without a role-family match under `FIT/no_role_family`
 unless `allow_unmatched_roles` is enabled. It uses the highest recognizable
 seniority in the title to check the configured band. Run `jaf screen` and
 `jaf rank` after changing gates or upgrading from an earlier release so
 previously screened postings are reevaluated.
+
+### Location preferences and remote work
+
+Use uppercase ISO country codes, country names, city names, or the aliases below.
+A posting with remote work mode or a remote location label uses
+`remote_geographies`. The default `null` reuses `geographies`. Unrestricted
+remote labels such as `Remote`, `Worldwide`, or `Anywhere` match only when
+the effective remote list includes `anywhere`. For a scoped remote posting,
+at least one posting country must occur in the effective list after expanding
+names and aliases. For example, `remote_geographies: [ES, anywhere]` matches a
+remote role listed in Madrid, Spain, and a worldwide role.
+
+Onsite and hybrid postings use `geographies`. An empty `geographies` list
+imposes no onsite or hybrid geography requirement. A city preference such as
+`Lisbon` can match the city itself for onsite and hybrid work and resolves to
+Portugal for remote country matching. A country or region preference matches
+any of its resolved countries.
+
+In `require` mode, geography mismatches park jobs. An effective remote list
+of `[]` parks every remote job in this mode. In `rank` mode, the same
+mismatches contribute zero geography points.
+
+#### Built-in region aliases
+
+| Alias                                                 | Members                                                                                                                                                                       |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| EU, European Union                                    | The 27 EU member countries.                                                                                                                                                   |
+| EEA, European Economic Area                           | The EU plus Iceland, Liechtenstein and Norway. [Council of the EU](https://www.consilium.europa.eu/en/policies/eu-eea-relations/)                                             |
+| Schengen, Schengen Area                               | The EU except Cyprus and Ireland, plus Iceland, Liechtenstein, Norway and Switzerland. [Council of the EU](https://www.consilium.europa.eu/policies/schengen-area/)           |
+| DACH                                                  | DE, AT, CH                                                                                                                                                                    |
+| Benelux                                               | BE, NL, LU                                                                                                                                                                    |
+| Nordics                                               | DK, FI, IS, NO, SE                                                                                                                                                            |
+| Baltics                                               | EE, LV, LT                                                                                                                                                                    |
+| Iberia                                                | ES, PT                                                                                                                                                                        |
+| UK & Ireland                                          | GB, IE                                                                                                                                                                        |
+| North America                                         | US, CA                                                                                                                                                                        |
+| LATAM, Latin America, Latin America and the Caribbean | UN M49 Latin America and the Caribbean, including its ISO-coded territories. [UN M49](https://unstats.un.org/unsd/methodology/m49/overview/)                                  |
+| APAC, Asia Pacific                                    | UN M49 Eastern, South-eastern and Southern Asia plus Oceania, with Taiwan included and Iran assigned to EMEA. [UN M49](https://unstats.un.org/unsd/methodology/m49/overview/) |
+| EMEA, Europe, Middle East and Africa                  | UN M49 Europe, Africa and Western Asia plus Iran. [UN M49](https://unstats.un.org/unsd/methodology/m49/overview/)                                                             |
+| MENA, Middle East and North Africa                    | AE, BH, DJ, DZ, EG, IL, IQ, IR, JO, KW, LB, LY, MA, MT, OM, PS, QA, SA, SY, TN, YE                                                                                            |
+
+MENA follows the World Bank regional group with Afghanistan and Pakistan
+omitted. [World Bank](https://datahelpdesk.worldbank.org/knowledgebase/articles/906519-world-bank-country-and-lending-groups)
+
+Posting labels such as `Remote - EMEA` and `DACH region` resolve to their
+members. Set `geography_aliases` to add local names or replace the members of
+a built-in alias and its alternate spellings. Alias names are matched
+case-insensitively, with accents and common punctuation normalized. Use current,
+uppercase ISO codes as values.
+
+```yaml
+geographies: [Lisbon]
+geography_aliases:
+  Bay Area: [US]
+  Lisbon: [PT]
+  North America: [US, CA, MX]
+remote_geographies: [Iberia, Bay Area, anywhere]
+```
+
+Country information from the feed takes precedence over city inference. For
+bare places, the [city table](../src/geography/cities.ts) lists national
+capitals and large metro areas, with selected local spellings. It includes a
+shared name only when one city is clearly dominant, such as bare `Paris`
+for France. Names shared by major cities, such as `Santiago` or `San José`,
+need a country or a configured alias. Unrecognized places have no inferred
+country.
 
 ## Canonical CV (`cv.yaml` in the template)
 

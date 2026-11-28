@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isCountryCode } from "../geography/countries.js";
 
 const text = z.string().trim().min(1);
 const country = z
@@ -142,6 +143,18 @@ export const preferencesSchema = z.strictObject({
     specialties: z.array(text),
   }),
   geographies: z.array(text),
+  geography_aliases: z
+    .record(
+      text,
+      z.array(
+        country.refine(
+          isCountryCode,
+          "Expected a current ISO 3166-1 alpha-2 code",
+        ),
+      ),
+    )
+    .default({}),
+  remote_geographies: z.array(text).nullable().default(null),
   geography_mode: z.enum(["rank", "require"]).default("rank"),
   allow_unmatched_roles: z.boolean().default(false),
   work_modes: z.array(workMode),

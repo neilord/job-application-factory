@@ -197,9 +197,15 @@ Ask, grouped:
    "Registered Nurse" can be one family. Use the variant names from the [cv](#cv)
    step for `role_families[].cv_variant`. If they allow unmatched roles, make
    sure the CV step has a usable `default`.
-2. **Places.** Countries and cities (`geographies`), whether those are a
-   preference (`geography_mode: rank`) or a hard filter (`require`), and
-   preferred `work_modes`.
+2. **Places.** Ask where the user accepts onsite or hybrid roles
+   (`geographies`), then ask separately where they accept remote roles
+   (`remote_geographies`). Set the remote list to `null` to use the same
+   places, `[]` for no remote geography matches, or a list of countries,
+   cities, and aliases. Include `anywhere` if they accept worldwide remote
+   roles. Add `geography_aliases` for user-specific places that need a
+   country mapping. Confirm whether geography is a preference
+   (`geography_mode: rank`) or a hard filter (`require`), and ask which
+   `work_modes` they prefer.
 3. **Level.** Seniority range (`seniority.min`/`max` from `intern`, `junior`,
    `mid`, `senior`, `staff`, `principal`, `lead`, `manager`, `director`,
    `executive`, or `null`) and the most years of required experience to
