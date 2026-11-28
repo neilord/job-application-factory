@@ -48,7 +48,11 @@ it("runs scout through the CLI and validates the proposed board before saving it
     const { prompt, args } = invocation();
     expect(args).toContain("read-only");
     expect(args).toContain("shell_tool");
-    expect(prompt).toContain("up to 1 distinct employer job boards");
+    expect(prompt).toContain("up to 1 distinct new employer job boards");
+    expect(prompt).toContain(
+      "https://boards-api.greenhouse.io/v1/boards/<slug>/jobs",
+    );
+    expect(prompt).toContain("Propose similar employers too");
     expect(prompt).not.toContain("Alex Example");
     expect(fetcher.mock.calls.map(([url]) => String(url))).toEqual([
       "https://api.ashbyhq.com/robots.txt",
@@ -61,6 +65,16 @@ it("runs scout through the CLI and validates the proposed board before saving it
       failed: [],
       failure_summary: [],
       empty_boards: [{ ats: "ashby", slug: "example" }],
+      rounds: [
+        {
+          round: 1,
+          requested: 1,
+          proposed: 1,
+          skipped: 0,
+          registered: 1,
+          failed: 0,
+        },
+      ],
     });
     expect(store.listBoards()).toMatchObject([
       { ats: "ashby", slug: "example", added_by: "scout" },
@@ -178,6 +192,11 @@ it("succeeds when at least one board registers and reports the rest", async () =
           count: 1,
           boards: ["ashby:fictional-books"],
         },
+      ],
+      rounds: [
+        { round: 1, requested: 2, proposed: 2, registered: 1, failed: 1 },
+        // The agent repeats both boards; neither is registered again.
+        { round: 2, requested: 1, proposed: 2, skipped: 2, registered: 0 },
       ],
     });
     expect(store.listBoards()).toMatchObject([{ slug: "example" }]);
@@ -357,8 +376,23 @@ it("summarizes scout failures by reason and flags empty boards", () => {
     ],
     failed,
     requested: 10,
+    rounds: [
+      {
+        round: 1,
+        requested: 10,
+        proposed: 6,
+        skipped: 1,
+        registered: 2,
+        failed: 3,
+      },
+    ],
   });
-  expect(report).toContain("Scout registered 2 of 5 proposed board(s)");
+  expect(report).toContain(
+    "Scout registered 2 new board(s) of 5 attempted (target 10).",
+  );
+  expect(report).toContain(
+    "Round 1: 6 proposed, 2 registered, 3 failed, 1 skipped",
+  );
   expect(report).toContain(
     "workable:fictional · postings: 0 (no open postings)",
   );

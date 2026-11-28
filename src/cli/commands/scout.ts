@@ -2,9 +2,11 @@ import { loadPreferences } from "../../config/index.js";
 import { PublicHttp } from "../../discovery/http.js";
 import { JafError } from "../../errors.js";
 import { registerBoards } from "../../registry/index.js";
+import { registeredSpec } from "../../registry/schema.js";
 import {
-  scoutBoards,
+  proposeBoards,
   scoutReport,
+  scoutRounds,
   summarizeFailures,
 } from "../../scout/index.js";
 import {
@@ -29,23 +31,25 @@ export const command: CommandDefinition = {
     }
     const preferences = loadPreferences(context.workspace);
     return context.withStore(async (store) => {
-      const proposals = await scoutBoards(preferences, count);
-      if (!proposals.length)
+      const http = PublicHttp.forWorkspace(context.workspace);
+      const { results, failures, evidence, rounds } = await scoutRounds({
+        count,
+        // Seeded or unsupported boards are never discovered, so their
+        // employers stay open to scout.
+        registered: store
+          .listBoards()
+          .filter((board) => registeredSpec(board))
+          .map(({ ats, slug, company }) => ({ ats, slug, company })),
+        propose: (remaining, known) =>
+          proposeBoards(preferences, remaining, known),
+        register: (specs) => registerBoards(store, http, specs, "scout"),
+      });
+      if (!results.length && !failures.length)
         throw new JafError(
           "DISCOVERY",
-          "Scout found no valid board proposals.",
+          "Scout found no valid new board proposals.",
+          { rounds },
         );
-      const { results, failures } = await registerBoards(
-        store,
-        PublicHttp.forWorkspace(context.workspace),
-        proposals.map(({ spec }) => spec),
-        "scout",
-      );
-      const evidence = proposals.map(({ spec, evidence_url }) => ({
-        ats: spec.ats,
-        slug: spec.slug,
-        evidence_url,
-      }));
       const failed = failures.map(({ ats, slug, message, details }) => ({
         board: { ats, slug },
         reason: message,
@@ -59,8 +63,14 @@ export const command: CommandDefinition = {
           .filter(({ postings }) => postings === 0)
           .map(({ ats, slug }) => ({ ats, slug })),
         requested: count,
+        rounds,
         evidence,
-        [humanOutput]: scoutReport({ results, failed, requested: count }),
+        [humanOutput]: scoutReport({
+          results,
+          failed,
+          requested: count,
+          rounds,
+        }),
       };
       if (!results.length)
         throw new JafError("DISCOVERY", "Scout registered no boards.", result);

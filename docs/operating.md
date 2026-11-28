@@ -66,8 +66,9 @@ the shipped template. If you stopped the workspace, setup reports
    [configuration reference](configuration.md).
 6. **Register relevant employers.** Run `jaf scout` to research employers
    matching your roles, geography, and preferences. The CLI registers each
-   board it can verify and reports failures with reasons. It proposes up to
-   100 boards by default. Use `jaf scout --count 10` for a smaller first run
+   board it can verify and reports failures with reasons. It aims for 100 new
+   boards by default, asking the agent in up to 3 rounds and skipping boards
+   already registered. Use `jaf scout --count 10` for a smaller first run
    and review the results with `jaf boards list`. If scout fails due to
    network or process restrictions in a sandboxed agent, grant the required
    permissions or run it from a normal terminal. You can also register known
