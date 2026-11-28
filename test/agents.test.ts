@@ -140,10 +140,14 @@ it.each(["codex", "claude"] as const)(
           "sandbox_workspace_write.network_access=true",
         ]),
       );
-    else
-      expect(args).toEqual(
-        expect.arrayContaining(["dontAsk", "Bash(jaf *)", "Write(./**)"]),
-      );
+    else {
+      expect(args).toContain("dontAsk");
+      expect(args.slice(args.indexOf("--allowedTools"))).toEqual([
+        "--allowedTools",
+        "Bash(jaf *)",
+        "Edit(./**)",
+      ]);
+    }
   },
 );
 

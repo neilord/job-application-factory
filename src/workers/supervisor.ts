@@ -221,7 +221,12 @@ export async function supervise({
       permission: settings.permission,
       prompt: [
         `Read and follow the packaged application skill at ${JSON.stringify(skill)}.`,
-        `Use JAF_WORKER (${name}) for claims. Use JAF_HOME for workspace files and the workspace browser at JAF_CDP_URL.`,
+        `Use JAF_WORKER (${name}) for claims. JAF_HOME is ${JSON.stringify(workspace.root)}. Use the workspace browser at JAF_CDP_URL.`,
+        ...(settings.agent === "claude" && settings.permission === "scoped"
+          ? [
+              "Scoped Claude Code permits standalone jaf Bash calls. After reading the skill, make `jaf browser start` your first Bash call. Use the worker name and paths given above as literal arguments. Use the file tools to read workspace files and write edit and answer JSON. Skip shell preflight commands and pipelines.",
+            ]
+          : []),
         "Use jaf from PATH for shell commands. Keep the claim token returned by next and pass --claim-token to guarded commands.",
         "Follow the skill's authorization and submit safeguards. If the site rate-limits a claim, stop on that site and record BLOCKED with the observed rate-limit evidence. Exit when the queue is empty or the workspace is stopped.",
       ].join("\n"),
