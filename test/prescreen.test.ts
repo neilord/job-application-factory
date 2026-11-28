@@ -9,6 +9,7 @@ import {
   locationCountries,
   roleFamily,
   singularWord,
+  titleExclusionConflicts,
   titleQualifiers,
 } from "../src/matching.js";
 import { screenJob } from "../src/prescreen/index.js";
@@ -1357,6 +1358,35 @@ describe("role-family title matching", () => {
       );
     });
 
+    it("lets a plural term allow the development qualifier", () => {
+      const plural = family("software", "Software Engineers");
+      expect(roleFamily("Software Development Engineer", [plural])?.name).toBe(
+        "software",
+      );
+      expect(
+        roleFamily("Product Development Engineer", [
+          family("product", "Product Engineers"),
+        ]),
+      ).toBeUndefined();
+    });
+
+    it("does not fold names that end in s", () => {
+      expect(
+        roleFamily("Senior Rails Engineer", [family("rail", "Rail Engineer")]),
+      ).toBeUndefined();
+      expect(
+        roleFamily("Windows Engineer", [family("window", "Window Engineer")]),
+      ).toBeUndefined();
+    });
+
+    it("folds again after the families array changes", () => {
+      const families = [family("other", "Data Analyst")];
+      expect(roleFamily("Solution Engineer", families)).toBeUndefined();
+      expect(
+        roleFamily("Solution Engineer", [...families, solutions])?.name,
+      ).toBe("solutions");
+    });
+
     it("folds only conservative plurals", () => {
       expect(singularWord("solutions")).toBe("solution");
       expect(singularWord("specialists")).toBe("specialist");
@@ -1370,11 +1400,32 @@ describe("role-family title matching", () => {
         "analysis",
         "devops",
         "kubernetes",
+        "rails",
+        "windows",
         "ios",
         "aws",
       ])
         expect(singularWord(word)).toBe(word);
     });
+  });
+
+  it("reports a title exclusion conflict once per term", () => {
+    expect(
+      titleExclusionConflicts({
+        role_families: [
+          {
+            name: "tam",
+            titles: ["Technical Account Manager"],
+            synonyms: ["Technical Account Manager", "Account Manager"],
+            cv_variant: "default",
+          },
+        ],
+        exclusions: { ...preferences.exclusions, titles: ["Manager"] },
+      }),
+    ).toEqual([
+      'exclusions.titles "Manager" also excludes role family title "Technical Account Manager".',
+      'exclusions.titles "Manager" also excludes role family synonym "Account Manager".',
+    ]);
   });
 
   it("screens spaced matches in and still applies title exclusions", () => {

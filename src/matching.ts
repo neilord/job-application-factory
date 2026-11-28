@@ -201,6 +201,34 @@ function withAliases(qualifiers: readonly string[]): string[] {
   return expanded;
 }
 
+// Screening passes the same qualifiers for every posting and term, so keep
+// the last expanded list instead of rebuilding it on each call.
+let lastQualifiers: { key: string; allowed: string[][] } | undefined;
+
+// TITLE_QUALIFIERS plus the user's `qualifiers` and their STACK_ALIASES
+// spellings, as token lists, longest first; a user qualifier containing a
+// FUNCTION_WORDS or TEST_ROLE_WORDS word is dropped.
+function allowedQualifiers(qualifiers: readonly string[]): string[][] {
+  if (!qualifiers.length) return BUILT_IN_QUALIFIERS;
+  const key = qualifiers.join("\u0000");
+  if (lastQualifiers?.key === key) return lastQualifiers.allowed;
+  const userQualifiers = normalizeQualifiers(withAliases(qualifiers)).filter(
+    (qualifier) =>
+      !qualifier.some(
+        (word) =>
+          FUNCTION_WORDS.has(word) ||
+          TEST_ROLE_WORDS.has(word.replace(/\./g, "")),
+      ),
+  );
+  const allowed = userQualifiers.length
+    ? [...BUILT_IN_QUALIFIERS, ...userQualifiers].sort(
+        (a, b) => b.length - a.length,
+      )
+    : BUILT_IN_QUALIFIERS;
+  lastQualifiers = { key, allowed };
+  return allowed;
+}
+
 // Like hasPhrase, but the phrase's words may be spread out, in order, within
 // one title segment, with at most `maxInserted` words inserted between them in
 // total. Every inserted word must belong to an allowed qualifier: one of
@@ -245,27 +273,21 @@ export function hasSpacedPhrase(
     )
   )
     return false;
-  const userQualifiers = normalizeQualifiers(withAliases(qualifiers)).filter(
-    (qualifier) =>
-      !qualifier.some(
-        (word) =>
-          FUNCTION_WORDS.has(word) ||
-          TEST_ROLE_WORDS.has(word.replace(/\./g, "")),
-      ),
-  );
-  const allowed = userQualifiers.length
-    ? [...BUILT_IN_QUALIFIERS, ...userQualifiers].sort(
-        (a, b) => b.length - a.length,
-      )
-    : BUILT_IN_QUALIFIERS;
+  const allowed = allowedQualifiers(qualifiers);
   // Length of the allowed qualifier starting at segment[at], or 0. The term's
-  // previous and next words decide whether "software" and "development" count.
+  // previous and next words decide whether "software" and "development" count;
+  // with `plurals` they compare in singular form, so "Software Engineers"
+  // allows "development" as "Software Engineer" does.
   const qualifierAt = (
     segment: string[],
     at: number,
-    previousWord: string,
-    nextWord: string,
+    previousTermWord: string,
+    nextTermWord: string,
   ) => {
+    const previousWord = plurals
+      ? singularWord(previousTermWord)
+      : previousTermWord;
+    const nextWord = plurals ? singularWord(nextTermWord) : nextTermWord;
     if (segment[at] === "software" && SOFTWARE_DISCIPLINES.has(previousWord))
       return 1;
     if (
@@ -339,13 +361,16 @@ export function titleQualifiers(
 // Words that end in "s" but are not plurals of a role word, or whose
 // singular would name something else: "Sales" is not "Sale", "Operations" and
 // "Systems" are kept apart from "Operation" and "System" on purpose, and
-// "Kubernetes" is a name. Words ending in "ss", "us", "is", "ics" or "ops"
+// "Kubernetes", "Rails", "Windows" and "Jenkins" are names. Words ending in "ss", "us", "is", "ics" or "ops"
 // ("Business", "Status", "Analysis", "Analytics", "DevOps") are kept too.
 const NOT_PLURAL: ReadonlySet<string> = new Set([
   "sales",
   "systems",
   "operations",
   "kubernetes",
+  "rails",
+  "windows",
+  "jenkins",
   "series",
   "news",
   "species",
@@ -368,12 +393,39 @@ export function singularWord(word: string): string {
   return word.slice(0, -1);
 }
 
-function singularWords(value: string): string {
-  return tokens(value).map(singularWord).join(" ");
+interface FoldedTerm {
+  term: string;
+  /** The term's words in singular form (see singularWord). */
+  singular: string;
+  /** Whether folding changes any of the term's words. */
+  folds: boolean;
 }
 
-function familyTerms(family: RoleFamily): string[] {
-  return [...family.titles, ...family.synonyms];
+// Folded terms per families array. Screening calls roleFamily once per
+// posting with the same preferences.role_families, so fold each term once.
+const foldedFamilies = new WeakMap<
+  readonly RoleFamily[],
+  { family: RoleFamily; terms: FoldedTerm[] }[]
+>();
+
+function foldFamilies(families: readonly RoleFamily[]) {
+  let folded = foldedFamilies.get(families);
+  if (!folded) {
+    folded = families.map((family) => ({
+      family,
+      terms: [...family.titles, ...family.synonyms].map((term) => {
+        const raw = tokens(term);
+        const singular = raw.map(singularWord);
+        return {
+          term,
+          singular: singular.join(" "),
+          folds: singular.some((word, index) => word !== raw[index]),
+        };
+      }),
+    }));
+    foldedFamilies.set(families, folded);
+  }
+  return folded;
 }
 
 /**
@@ -400,25 +452,36 @@ function pluralRoleFamily(
   families: readonly RoleFamily[],
   qualifiers: readonly string[],
 ): RoleFamily | undefined {
-  const singular = singularWords(title);
-  if (!singular) return undefined;
+  const raw = tokens(title);
+  if (!raw.length) return undefined;
+  const singularTokens = raw.map(singularWord);
+  const titleFolds = singularTokens.some((word, index) => word !== raw[index]);
+  const singular = singularTokens.join(" ");
   const padded = ` ${singular} `;
+  // When neither the title nor a term changes under folding, the folded
+  // passes compare the same words the unfolded passes already rejected, so
+  // only terms that fold need checking, unless the title folds.
+  const candidates = foldFamilies(families)
+    .map(({ family, terms }) => ({
+      family,
+      terms: titleFolds ? terms : terms.filter((term) => term.folds),
+    }))
+    .filter(({ terms }) => terms.length > 0);
   return (
-    families.find((family) =>
-      familyTerms(family).some((term) => singularWords(term) === singular),
+    candidates.find(({ terms }) =>
+      terms.some((term) => term.singular === singular),
     ) ??
-    families.find((family) =>
-      familyTerms(family).some((term) => {
-        const target = singularWords(term);
-        return target !== "" && padded.includes(` ${target} `);
-      }),
+    candidates.find(({ terms }) =>
+      terms.some(
+        (term) => term.singular !== "" && padded.includes(` ${term.singular} `),
+      ),
     ) ??
-    families.find((family) =>
-      familyTerms(family).some((term) =>
-        hasSpacedPhrase(title, term, qualifiers, 2, true),
+    candidates.find(({ terms }) =>
+      terms.some((term) =>
+        hasSpacedPhrase(title, term.term, qualifiers, 2, true),
       ),
     )
-  );
+  )?.family;
 }
 
 function exactRoleFamily(
@@ -454,6 +517,8 @@ export function titleExclusionConflicts(
   preferences: Pick<PreferencesConfig, "role_families" | "exclusions">,
 ): string[] {
   const warnings: string[] = [];
+  // A term listed as both a title and a synonym is reported once.
+  const seen = new Set<string>();
   for (const exclusion of preferences.exclusions.titles)
     for (const family of preferences.role_families)
       for (const [kind, terms] of [
@@ -461,9 +526,14 @@ export function titleExclusionConflicts(
         ["synonym", family.synonyms],
       ] as const)
         for (const term of terms)
-          if (hasPhrase(term, exclusion))
+          if (
+            hasPhrase(term, exclusion) &&
+            !seen.has(`${exclusion}\u0000${normalizeIdentity(term)}`)
+          ) {
+            seen.add(`${exclusion}\u0000${normalizeIdentity(term)}`);
             warnings.push(
               `exclusions.titles "${exclusion}" also excludes role family ${kind} "${term}".`,
             );
+          }
   return warnings;
 }
