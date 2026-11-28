@@ -28,10 +28,17 @@ const regionNames = new Map(
 const builtInAliases = new Map(
   regionAliases.map(({ names, countries }) => [placeKey(names[0]), countries]),
 );
+const cityGroups = Object.entries(citiesByCountry).flatMap(([code, cities]) =>
+  cities
+    .split("|")
+    .map((city) => ({ code, keys: city.split("=").map(placeKey) })),
+);
 const cityCountries = new Map(
-  Object.entries(citiesByCountry).flatMap(([code, cities]) =>
-    cities.split("|").map((city) => [placeKey(city), code]),
-  ),
+  cityGroups.flatMap(({ code, keys }) => keys.map((key) => [key, code])),
+);
+// Every name of a city, keyed by each of its alternate names.
+const cityNames = new Map(
+  cityGroups.flatMap(({ keys }) => keys.map((key) => [key, keys])),
 );
 const usStates = new Set(
   "AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY".split(
@@ -260,12 +267,13 @@ function matchSegment(
       const city = cityCountries.get(key);
       if (remote) return city !== undefined && countries.includes(city);
       // Retain local place preferences, such as a specific city within a country.
+      const names = cityNames.get(key) ?? [key];
       return (
         key !== "" &&
         locations.some(
           ({ scope, countries }) =>
             (city === undefined || countries.includes(city)) &&
-            ` ${placeKey(scope)} `.includes(` ${key} `),
+            names.some((name) => ` ${placeKey(scope)} `.includes(` ${name} `)),
         )
       );
     }),

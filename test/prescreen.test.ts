@@ -163,6 +163,43 @@ describe("prescreen gates", () => {
     ).toMatchObject([{ gate: "geography", result: "fail" }]);
   });
 
+  it.each([
+    ["Lisboa, Lisboa, Portugal", "Lisbon", "eligibility"],
+    ["Lisbon, Portugal", "Lisboa", "eligibility"],
+    ["München, Bavaria, Germany", "Munich", "eligibility"],
+    ["Munich, Germany", "Muenchen", "eligibility"],
+    ["Köln, Germany", "Cologne", "eligibility"],
+    ["Den Haag, Netherlands", "The Hague", "eligibility"],
+    ["Ciudad de México, Mexico", "CDMX", "eligibility"],
+    ["Porto, Portugal", "Lisbon", "geography"],
+    ["Porto, Portugal", "Lisboa", "geography"],
+    ["Frankfurt, Germany", "Munich", "geography"],
+  ])(
+    "treats alternate city names as one place: %s with preference %s",
+    (location, geography, gate) => {
+      const local = { ...job, location, work_mode: "hybrid" as const };
+      const authorized = { authorized: true, requires_sponsorship: false };
+      expect(
+        screenJob(local, "Maintain the catalog.", {
+          profile: {
+            ...profiles,
+            work_authorization: {
+              PT: authorized,
+              DE: authorized,
+              NL: authorized,
+              MX: authorized,
+            },
+          },
+          preferences: {
+            ...preferences,
+            geographies: [geography],
+            geography_mode: "require" as const,
+          },
+        }),
+      ).toMatchObject([{ gate }]);
+    },
+  );
+
   it("parks unmatched roles by default and can allow them explicitly", () => {
     const unmatched = { ...job, title: "Indexer" };
     expect(
