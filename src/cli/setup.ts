@@ -13,8 +13,12 @@ import {
   profileSchema,
   type WorkspacePaths,
 } from "../config/index.js";
-import { checkCVVariant, cvVariantNames, loadCVSource } from "../cv/index.js";
-import { type CanonicalCV, cvSchema } from "../cv/schema.js";
+import {
+  checkCVVariant,
+  cvVariantNames,
+  loadCVSource,
+  templateCVContent,
+} from "../cv/index.js";
 import type { ClaimCaps } from "../store/types.js";
 import {
   checkPassed,
@@ -132,39 +136,13 @@ async function readProgress(workspace: WorkspacePaths, caps?: ClaimCaps) {
   }
 }
 
-// Any fictional entry or summary left from the template would be rendered
-// into the candidate's PDFs, so a partial edit still counts as the example.
-export function templateCVContent(
-  cv: CanonicalCV,
-  template: CanonicalCV,
-): string[] {
-  const titles = new Set(
-    template.sections.flatMap(({ entries }) =>
-      entries.map(({ title }) => title),
-    ),
-  );
-  return [
-    ...(template.summary !== undefined && cv.summary === template.summary
-      ? ["summary"]
-      : []),
-    ...cv.sections.flatMap(({ entries }, section) =>
-      entries.flatMap(({ title }, entry) =>
-        titles.has(title) ? [`sections.${section}.entries.${entry}`] : [],
-      ),
-    ),
-  ];
-}
-
 async function cvStep(
   workspace: WorkspacePaths,
   profile: ProfileConfig,
   source: ReturnType<typeof loadCVSource>,
   preferences?: PreferencesConfig,
 ): Promise<Step> {
-  const example = templateCVContent(
-    source.cv,
-    loadYamlConfig(templatePath("cv"), cvSchema),
-  );
+  const example = templateCVContent(source.cv);
   if (example.length)
     return step(
       "cv",

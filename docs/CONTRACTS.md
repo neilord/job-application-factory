@@ -608,7 +608,9 @@ renders of the variants it built, and renders of variants the CV source no
 longer generates. A render stays when an attempt records its path or SHA-256.
 Nothing is removed while any attempt is unreleased, because an in-flight
 application may still upload or record an older render, or when the workspace
-database is missing. Supplied
+database is missing. If the database cannot be read or a render cannot be
+deleted, the build still succeeds; an unreadable database adds `warnings`.
+Supplied
 PDFs must be readable regular files, start with `%PDF-`, and be at most 5 MiB.
 Build reports the supplied file's absolute path and SHA-256. `jaf cv list`
 returns `variants` with the same item shape and lists valid supplied PDFs and

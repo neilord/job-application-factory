@@ -12,6 +12,8 @@ Run `jaf init` to create the YAML templates in `JAF_HOME`. The default workspace
 is `~/.jaf`. Relative `JAF_HOME` paths resolve from the invoking directory.
 Replace the fictional profile, answers, and CV with your own information.
 An `example.com` profile email blocks `jaf next --claim` and `jaf form submit`.
+The template CV summary or any entry titled like a template entry blocks
+`jaf next --claim` and `jaf workers start`.
 Run `jaf doctor` after editing. It reports placeholder identities and YAML or
 validation errors with the affected file and field path. It also validates the
 canonical CV at `canonical_cv_source` and the variants referenced by role

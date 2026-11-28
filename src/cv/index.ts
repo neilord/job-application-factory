@@ -11,6 +11,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   type ConfigIssue,
   loadYamlConfig,
@@ -37,6 +38,51 @@ export function loadCVSource(
 ) {
   const source = resolve(workspace.root, profile.canonical_cv_source);
   return { source, cv: loadYamlConfig(source, cvSchema) };
+}
+
+const templateCV = fileURLToPath(
+  new URL("../../templates/cv.example.yaml", import.meta.url),
+);
+
+// Any fictional entry or summary left from the template would be rendered
+// into the candidate's PDFs, so a partial edit still counts as the example.
+export function templateCVContent(
+  cv: CanonicalCV,
+  template = loadYamlConfig(templateCV, cvSchema),
+): string[] {
+  const titles = new Set(
+    template.sections.flatMap(({ entries }) =>
+      entries.map(({ title }) => title),
+    ),
+  );
+  return [
+    ...(template.summary !== undefined && cv.summary === template.summary
+      ? ["summary"]
+      : []),
+    ...cv.sections.flatMap(({ entries }, section) =>
+      entries.flatMap(({ title }, entry) =>
+        titles.has(title) ? [`sections.${section}.entries.${entry}`] : [],
+      ),
+    ),
+  ];
+}
+
+export function assertRealCV(
+  workspace: WorkspacePaths,
+  profile: ProfileConfig,
+): void {
+  const { source, cv } = loadCVSource(workspace, profile);
+  const example = templateCVContent(cv);
+  if (example.length)
+    throw new JafError(
+      "INVALID_CONFIG",
+      "Replace the fictional example in cv.yaml with your own CV, then run jaf cv build.",
+      example.map((path) => ({
+        file: source,
+        path,
+        message: "This is the shipped example content.",
+      })) satisfies ConfigIssue[],
+    );
 }
 
 export function cvVariantNames({ sections, variants }: CanonicalCV): string[] {
@@ -335,8 +381,14 @@ export async function pruneCVs(
   for (const file of stale) {
     const path = join(root, file);
     if (!(await lstat(path).catch(() => null))?.isFile()) continue;
-    await rm(path);
-    removed.push(path);
+    // A viewer may hold an old render open; it can go on the next build.
+    if (
+      await rm(path).then(
+        () => true,
+        () => false,
+      )
+    )
+      removed.push(path);
   }
   return removed;
 }

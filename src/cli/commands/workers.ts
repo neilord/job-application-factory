@@ -3,9 +3,12 @@ import { findAgentCli } from "../../agents/run.js";
 import {
   assertRealProfile,
   loadPreferences,
+  loadYamlConfig,
+  profileSchema,
   workerAgentSchema,
   workerEffortSchema,
 } from "../../config/index.js";
+import { assertRealCV } from "../../cv/index.js";
 import { JafError } from "../../errors.js";
 import {
   readWorkerLog,
@@ -69,7 +72,9 @@ export const command: CommandDefinition = {
           }
           if (values.model !== undefined)
             settings.model = required(values.model, "model");
-          assertRealProfile(workspace);
+          const profile = loadYamlConfig(workspace.profile, profileSchema);
+          assertRealProfile(workspace, profile);
+          assertRealCV(workspace, profile);
           if (!findAgentCli(settings.agent))
             throw new JafError(
               "NOT_FOUND",
