@@ -169,6 +169,38 @@ describe("setup status", () => {
     });
   });
 
+  it("accepts the example sections when every variant is a supplied PDF", async () => {
+    personalize();
+    const { root } = temp.workspace;
+    const template = readFileSync(
+      new URL("../templates/cv.example.yaml", import.meta.url),
+      "utf8",
+    );
+    const sections = template.slice(0, template.indexOf("variants:"));
+    mkdirSync(join(root, "resumes"));
+    writeFileSync(join(root, "resumes", "mine.pdf"), "%PDF-1.7\n");
+    writeFileSync(
+      cvSource,
+      `${sections}variants:\n  default: { file: resumes/mine.pdf }\n  engineering: { file: resumes/mine.pdf }\n`,
+    );
+    expect(await checkStep("cv")).toMatchObject({
+      status: "done",
+      detail: expect.stringContaining("engineering"),
+    });
+
+    // A generated variant would render the example into a PDF.
+    writeFileSync(
+      cvSource,
+      `${sections}variants:\n  default: { file: resumes/mine.pdf }\n  engineering: { include: [trail-guide] }\n`,
+    );
+    expect(await checkStep("cv")).toMatchObject({
+      status: "todo",
+      detail: expect.stringContaining(
+        "shipped example (summary, sections.0.entries.1)",
+      ),
+    });
+  });
+
   it("reports unchanged fields and template role families without blocking", async () => {
     personalize();
     const { profile, preferences } = temp.workspace;

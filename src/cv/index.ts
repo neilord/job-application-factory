@@ -44,12 +44,31 @@ const templateCV = fileURLToPath(
   new URL("../../templates/cv.example.yaml", import.meta.url),
 );
 
-// Any fictional entry or summary left from the template would be rendered
-// into the candidate's PDFs, so a partial edit still counts as the example.
+/**
+ * Lists the shipped example content that a generated variant would render
+ * into the candidate's PDFs. A partial edit still counts as the example, since
+ * any leftover fictional entry or summary would be rendered. Supplied PDF
+ * variants render nothing from cv.yaml, so a workspace whose variants are all
+ * supplied files never reports example content.
+ */
 export function templateCVContent(
   cv: CanonicalCV,
   template = loadYamlConfig(templateCV, cvSchema),
 ): string[] {
+  const generated = cvVariantNames(cv).flatMap((name) => {
+    const variant = cv.variants[name];
+    return variant && "file" in variant ? [] : [variant];
+  });
+  if (!generated.length) return [];
+  // The generated default renders every entry; a named variant renders only
+  // the entries it includes.
+  const rendered = generated.includes(undefined)
+    ? undefined
+    : new Set(
+        generated.flatMap((variant) =>
+          variant && "include" in variant ? variant.include : [],
+        ),
+      );
   const titles = new Set(
     template.sections.flatMap(({ entries }) =>
       entries.map(({ title }) => title),
@@ -60,8 +79,10 @@ export function templateCVContent(
       ? ["summary"]
       : []),
     ...cv.sections.flatMap(({ entries }, section) =>
-      entries.flatMap(({ title }, entry) =>
-        titles.has(title) ? [`sections.${section}.entries.${entry}`] : [],
+      entries.flatMap(({ id, title }, entry) =>
+        titles.has(title) && (rendered?.has(id) ?? true)
+          ? [`sections.${section}.entries.${entry}`]
+          : [],
       ),
     ),
   ];

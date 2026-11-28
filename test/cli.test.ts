@@ -521,6 +521,21 @@ describe("compiled jaf CLI", () => {
       run(["workers", "start", "--foreground"], 2, { ...temp.env, PATH: "" }),
     ).toMatchObject(rejected);
     expect(existsSync(join(temp.workspace.logs, "workers.pid"))).toBe(false);
+
+    // A supplied PDF renders nothing from cv.yaml, so the example may stay.
+    const template = readFileSync(cv, "utf8");
+    mkdirSync(join(temp.workspace.root, "resumes"));
+    writeFileSync(
+      join(temp.workspace.root, "resumes", "mine.pdf"),
+      "%PDF-1.7\n",
+    );
+    writeFileSync(
+      cv,
+      `${template.slice(0, template.indexOf("variants:"))}variants:\n  default: { file: resumes/mine.pdf }\n`,
+    );
+    expect(run(["next", "--claim", "--worker", "operator"])).toMatchObject({
+      ok: true,
+    });
   });
 
   it.skipIf(process.platform === "win32").each(["SIGHUP", "SIGKILL"] as const)(
