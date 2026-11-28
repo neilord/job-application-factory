@@ -243,9 +243,11 @@ const requiredRelocation =
 const relocation =
   /\b(?:or (?:be willing|agree|be able|plan) to relocate|(?:by|before) (?:the |your )?(?:start(?: date)?|first day|starting(?: work)?))\b/iu;
 const aiPolicy =
-  /\b(?:do not|must not|may not|no) (?:use |using )?(?:generative )?(?:ai|chatgpt|artificial intelligence)(?: (?:tools|assistance|generated (?:answers|responses|content)))?\b|\b(?:use of )?(?:generative )?(?:ai|chatgpt|artificial intelligence)(?:[- ](?:generated (?:answers|responses|content)|tools|assistance))?(?: (?:in|during|for) (?:the |your )?(?:application|recruitment|hiring|interview|assessment|submission)(?: process)?)? (?:is |are )?(?:prohibited|forbidden|not (?:permitted|allowed|accepted))\b/iu;
+  /\b(?:do not|must not|may not|no) (?:use |using )?(?:generative )?(?:ai|chatgpt|artificial intelligence)(?: (?:tools|assistance|generated (?:answers|responses|content)))?\b|\bwithout (?:any )?ai(?:[- ]generated)? (?:assistance|help|tools)\b|\b(?:use of )?(?:generative )?(?:ai|chatgpt|artificial intelligence)(?:[- ](?:generated (?:answers|responses|content)|tools|assistance))?(?: (?:in|during|for) (?:the |your )?(?:application|recruitment|hiring|interview|assessment|submission)(?: process)?)? (?:is |are )?(?:prohibited|forbidden|not (?:permitted|allowed|accepted))\b/iu;
 const candidateScope =
-  /\b(?:(?:applicants?|candidates?) (?:must|should|may|are|do not|cannot|can['’]t)|when (?:applying|you apply)|(?:in|during|for|on|with) (?:an? |the |your |this |our )?(?:job applications?|applications?|(?:application|hiring|recruitment|selection) process|(?:job |technical )?interviews?|(?:take-home |technical )?assessments?|résumés?|resumes?|cover letters?)|(?:your|the) (?:job application|cover letter|résumé|resume|interview answers?))\b/iu;
+  /\b(?:(?:applicants?|candidates?) (?:must|should|may|are|do not|cannot|can['’]t)|when (?:applying|you apply)|(?:in|during|for|on|with) (?:an? |the |your |this |our )?(?:job applications?|applications?|(?:application|hiring|recruitment|selection) process|(?:job |technical )?interviews?|(?:take-home |technical )?assessments?|résumés?|resumes?|cover letters?)|(?:your|the) (?:job application|cover letter|résumé|resume|interview answers?)|(?:job )?applications? (?:must|should) be (?:completed|written|submitted)|(?:complete|write|prepare|submit|draft|generate) (?:an? |the |your |this )?(?:job application|application(?: (?:responses?|answers?))?|your (?:responses?|answers?)))\b/iu;
+const applicantAnswers =
+  /\b(?:do not|must not) use ai\b[^.!?;]*\byour (?:responses?|answers?)\b/iu;
 const workplaceScope =
   /\b(?:for|to|when|while|in) (?:[\w-]+ ){0,3}(?:customers?|clients?|production|workplace|customer support|day-to-day work)\b/iu;
 
@@ -300,6 +302,7 @@ function hasApplicationAiPolicy(
     return false;
   return (
     candidateScope.test(clause) ||
+    (applicantAnswers.test(clause) && !workplaceScope.test(clause)) ||
     (applicationSection && !workplaceScope.test(clause))
   );
 }

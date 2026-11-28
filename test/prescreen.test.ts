@@ -3,7 +3,11 @@ import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { preferencesSchema, profileSchema } from "../src/config/index.js";
 import { fetchBoard } from "../src/discovery/adapters.js";
-import { locationCountries } from "../src/matching.js";
+import {
+  countryCode,
+  countryName,
+  locationCountries,
+} from "../src/matching.js";
 import { screenJob } from "../src/prescreen/index.js";
 import { rankJob } from "../src/rank/index.js";
 import { atsSchema } from "../src/registry/schema.js";
@@ -350,6 +354,34 @@ describe("adversarial eligibility calibration", () => {
       "fail",
     ],
     ["How to apply: Do not use ChatGPT.", "ai_policy", "fail"],
+    [
+      "The application must be completed without any AI-generated assistance. Candidates who use it will be disqualified.",
+      "ai_policy",
+      "fail",
+    ],
+    ["Submit your application without AI help.", "ai_policy", "fail"],
+    [
+      "How to apply: Complete the form without any AI tools.",
+      "ai_policy",
+      "fail",
+    ],
+    ["Do not use AI to draft your application.", "ai_policy", "fail"],
+    ["You must not use AI to generate your answers.", "ai_policy", "fail"],
+    [
+      "Application instructions: Do not use AI to write responses.",
+      "ai_policy",
+      "fail",
+    ],
+    [
+      "Our software indexes library records without any AI-generated assistance.",
+      "eligibility",
+      "pass",
+    ],
+    [
+      "Our indexers must not use AI to generate customer support answers.",
+      "eligibility",
+      "pass",
+    ],
     ["Fluent German required, Spanish is a plus.", "language", "fail"],
     [
       "Our team has 10 years of experience, but you need 7 years of experience.",
@@ -491,6 +523,44 @@ describe("adversarial eligibility calibration", () => {
       ).toBe(score);
     }
   });
+});
+
+it.each([
+  ["France", "FR"],
+  ["Germany", "DE"],
+  ["Russia", "RU"],
+  ["Serbia", "RS"],
+  ["Benin", "BJ"],
+  ["Burkina Faso", "BF"],
+  ["Congo - Kinshasa", "CD"],
+  ["Congo-Kinshasa", "CD"],
+  ["DR Congo", "CD"],
+  ["Democratic Republic of the Congo", "CD"],
+  ["Timor-Leste", "TL"],
+  ["Myanmar (Burma)", "MM"],
+  ["Myanmar", "MM"],
+  ["Vietnam", "VN"],
+  ["Yemen", "YE"],
+  ["Zimbabwe", "ZW"],
+  ["Vanuatu", "VU"],
+  ["Curaçao", "CW"],
+  ["United Kingdom", "GB"],
+])("resolves %s to its current country code %s", (name, code) => {
+  expect(countryCode(name)).toBe(code);
+  expect(countryCode(code)).toBe(code);
+  expect(countryCode(countryName(code) ?? "")).toBe(code);
+  expect(locationCountries(`Example City, ${name}`)).toEqual([code]);
+});
+
+it("excludes deprecated, reserved, and user-assigned codes from display names", () => {
+  for (const code of "AN BU CS DD DY FX HV NH NT RH SU TP VD YD YU ZR AC CP DG EA EU IC TA UN XK ZZ".split(
+    " ",
+  )) {
+    expect(countryName(code), code).toBeUndefined();
+    expect(countryCode(code), code).toBeUndefined();
+  }
+  expect(countryName("UK")).toBeUndefined();
+  expect(countryCode("UK")).toBe("GB");
 });
 
 it.each([

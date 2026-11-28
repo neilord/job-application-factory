@@ -1138,6 +1138,14 @@ describe("compiled jaf CLI", () => {
   it("screens, ranks, and claims a discovered posting, then invalidates changed inputs", async () => {
     run(["init"]);
     configureCandidate();
+    const { profile } = temp.workspace;
+    writeFileSync(
+      profile,
+      readFileSync(profile, "utf8").replace(
+        "work_authorization:\n",
+        "work_authorization:\n  FR:\n    authorized: true\n    requires_sponsorship: false\n",
+      ),
+    );
     const spec = { ats: "ashby", slug: "example", company: "Example" } as const;
     const { jobs, source } = await fetchBoard(spec, {
       async json() {
@@ -1158,7 +1166,11 @@ describe("compiled jaf CLI", () => {
         url: boardUrl(spec),
         added_by: "test",
       });
-      const post = { ...posting, title: "Senior Software Engineer" };
+      const post = {
+        ...posting,
+        title: "Senior Software Engineer",
+        location: "Paris, France",
+      };
       const other = { ...post, ats_job_id: "other", title: "Indexer" };
       const overseas = {
         ...post,
@@ -1179,7 +1191,18 @@ describe("compiled jaf CLI", () => {
       expect(run(["rank"])).toMatchObject({ ranked: 1 });
       expect(run(["queue", "--top", "1"])).toMatchObject({
         jobs: [
-          { ats_job_id: post.ats_job_id, score_breakdown: { role_family: 3 } },
+          {
+            ats_job_id: post.ats_job_id,
+            title: post.title,
+            company_norm: "example",
+            location: "Paris, France",
+            url: post.url,
+            score: expect.any(Number),
+            score_breakdown: {
+              role_family: 3,
+              matched_role_family: "software-engineering",
+            },
+          },
         ],
       });
       expect(run(["queue", "--top", "0"], 2)).toMatchObject({
