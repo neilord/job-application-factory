@@ -111,7 +111,7 @@ describe("discovery storage", () => {
       original.fingerprint,
     );
     expect(store.previewQueue(options.caps, 5).jobs).toEqual([]);
-    expect(store.claimNext(options)).toBeNull();
+    expect(store.claimNext({ ...options, worker: "w2" })).toBeNull();
 
     await store.record(
       claim.attempt_id,

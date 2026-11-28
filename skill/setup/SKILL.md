@@ -329,7 +329,10 @@ failed boards by reason; and boards flagged `postings: 0` registered but have
 no open jobs. With `--json`, read `rounds`, `failure_summary`, and
 `empty_boards`. Running scout again only adds employers not yet registered. Review the results with
 `jaf boards list` and confirm any proposed preference changes before scouting
-again.
+again. If the user rejects an employer, run `jaf boards disable <ats> <slug>`:
+discovery skips the board and its jobs leave the queue but stay stored, and
+scout does not propose it again. `jaf boards enable <ats> <slug>` undoes it; run its
+`next_step`, if any, to screen and rank jobs left unranked meanwhile.
 
 If scout fails, show the user the actual error. When the operator is itself
 running inside a sandboxed agent, such as Codex with workspace-write,
@@ -377,9 +380,11 @@ user through
 posting URL, score, and score breakdown. If it shows roles they would
 decline, ask why and use `jaf jobs dismiss <job_id> --reason <text>`. This
 removes every posting with the same normalized company and title from the
-queue. Review these groups with `jaf queue --include-dismissed --json`.
-Use `jaf jobs restore <job_id>` for any posting in the group, then screen
-and rank again if they reconsider. Confirm any broader
+queue. Tell the user about any other job IDs listed in `also_dismissed`.
+Review these groups with `jaf queue --include-dismissed --json`.
+Use `jaf jobs restore <job_id>` for any posting in the group if they
+reconsider. Restored jobs keep their earlier status; run the returned
+`next_step` (screen and rank, or rank) when it is not null. Confirm any broader
 preference changes before saving them. Setup keeps the queue step done once a
 job has been ranked or claimed. If a positive daily cap blocks ranked jobs,
 wait for it to reset.

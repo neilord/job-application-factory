@@ -916,15 +916,43 @@ describe("compiled jaf CLI", () => {
     expect(
       run(["next", "--claim", "--job", "999", "--worker", "operator"], 3),
     ).toMatchObject({ ok: false, error: { code: "NOT_FOUND" } });
-    expect(
-      run(["next", "--claim", "--job", job, "--worker", "operator"]),
-    ).toMatchObject({
+    const claim = run([
+      "next",
+      "--claim",
+      "--job",
+      job,
+      "--worker",
+      "operator",
+    ]);
+    expect(claim).toMatchObject({
       ok: true,
       job: { id: chosen, status: "claimed" },
       claim_token: expect.any(String),
+      resumed: false,
     });
+    // The token leads the object so a truncated read still recovers it.
+    expect(Object.keys(claim).slice(0, 3)).toEqual([
+      "ok",
+      "attempt_id",
+      "claim_token",
+    ]);
+    expect(Object.keys(claim).at(-1)).toBe("snapshot");
+    // Claiming again recovers the same open attempt and token, with or
+    // without --job, and reserves nothing new.
+    for (const args of [["--job", job], []])
+      expect(
+        run(["next", "--claim", ...args, "--worker", "operator"]),
+      ).toMatchObject({
+        attempt_id: claim.attempt_id,
+        claim_token: claim.claim_token,
+        resumed: true,
+        job: { id: chosen, status: "claimed" },
+      });
+    expect(run(["stats"]).rows).toEqual([
+      { key: null, status: "claimed", count: 1 },
+    ]);
     expect(
-      run(["next", "--claim", "--job", job, "--worker", "operator"], 3),
+      run(["next", "--claim", "--job", job, "--worker", "other"], 3),
     ).toMatchObject({
       ok: false,
       error: {
@@ -935,6 +963,86 @@ describe("compiled jaf CLI", () => {
     expect(run(["queue"]).jobs.map((item: { id: number }) => item.id)).toEqual([
       top,
     ]);
+  });
+
+  it("disables and enables a board from the CLI", () => {
+    run(["init"]);
+    const store = Store.open(temp.workspace);
+    let job: number;
+    try {
+      // The fixture job registers its own board, ashby:fixture.
+      job = store.addJob(seed("one", { company: "Fixture" })).job.id;
+    } finally {
+      store.close();
+    }
+    expect(run(["boards", "disable", "ashby", "Fixture"])).toMatchObject({
+      ok: true,
+      board: { ats: "ashby", slug: "fixture", status: "disabled" },
+      changed: true,
+      open_jobs: 1,
+    });
+    expect(run(["boards", "list"]).boards).toEqual([
+      expect.objectContaining({ slug: "fixture", status: "disabled" }),
+    ]);
+    expect(run(["queue"]).jobs).toEqual([]);
+    // Untargeted validation skips the disabled board instead of fetching it.
+    expect(run(["boards", "validate"])).toMatchObject({
+      results: [],
+      failures: [],
+    });
+    expect(run(["boards", "disable", "ashby", "missing"], 3).error.code).toBe(
+      "NOT_FOUND",
+    );
+    expect(run(["boards", "disable", "ashby"], 2).error.code).toBe("USAGE");
+    const enabled = spawnSync(
+      process.execPath,
+      [cli, "boards", "enable", "ashby", "fixture"],
+      { cwd: temp.workspace.root, env: temp.env, encoding: "utf8" },
+    );
+    expect(enabled.status, enabled.stderr).toBe(0);
+    expect(enabled.stdout).toBe(
+      "Enabled ashby:fixture. Discovery includes it again; its ranked jobs return to the queue.\n",
+    );
+    expect(run(["queue"]).jobs.map(({ id }: { id: number }) => id)).toEqual([
+      job,
+    ]);
+  });
+
+  it("names every job a fingerprint dismissal covers and restores their status", () => {
+    run(["init"]);
+    const store = Store.open(temp.workspace);
+    let ids: number[];
+    try {
+      ids = [
+        store.addJob(seed("req-1")).job.id,
+        store.addJob(seed("req-2", { ats: "lever" })).job.id,
+        store.addJob(seed("req-3", { ats: "workable" })).job.id,
+      ];
+    } finally {
+      store.close();
+    }
+    const [first, ...others] = ids as [number, ...number[]];
+    const human = (args: string[]) => {
+      const result = spawnSync(process.execPath, [cli, ...args], {
+        cwd: temp.workspace.root,
+        env: temp.env,
+        encoding: "utf8",
+      });
+      expect(result.status, result.stderr).toBe(0);
+      return result.stdout;
+    };
+    expect(human(["jobs", "dismiss", String(first)])).toBe(
+      `Dismissed job ${first}.\nAlso dismissed 2 other open job(s) with the same company and title: ${others.join(", ")}.\n`,
+    );
+    expect(run(["queue"]).jobs).toEqual([]);
+    expect(human(["jobs", "restore", String(others[0])])).toBe(
+      `Restored job ${others[0]} (ready).\nAlso restored 2 other open job(s) with the same company and title: ${[first, others[1]].join(", ")}.\n`,
+    );
+    expect(
+      run(["queue"]).jobs.map(
+        ({ id, status }: { id: number; status: string }) => [id, status],
+      ),
+    ).toEqual(ids.map((id) => [id, "ready"]));
   });
 
   it("dismisses across feed refreshes, preserves setup progress, and restores for screening", () => {
@@ -973,6 +1081,7 @@ describe("compiled jaf CLI", () => {
         job_id: id,
         status: "dismissed",
         reason: "Declined in review",
+        also_dismissed: [],
       });
       const refreshed = store.getBoard(board.ats, board.slug);
       if (!refreshed) throw new Error("Expected a registered board.");
@@ -993,6 +1102,11 @@ describe("compiled jaf CLI", () => {
         added_by: "fixture",
       });
       store.refreshBoard(mirror, [posting], mirror.url);
+      const db = new DatabaseSync(temp.workspace.db, { readOnly: true });
+      const mirrorId = db
+        .prepare("SELECT id FROM jobs WHERE board_id = ?")
+        .get(mirror.id)?.id;
+      db.close();
       expect(run(["screen"]).screened).toBe(0);
       expect(run(["rank"]).ranked).toBe(0);
       expect(run(["queue"])).toEqual({ ok: true, stopped: false, jobs: [] });
@@ -1008,10 +1122,14 @@ describe("compiled jaf CLI", () => {
         }),
       );
       expect(run(["next", "--claim", "--worker", "fixture"]).job).toBeNull();
+      // The changed posting was reset to new by the refresh, so restore
+      // reports that it needs screening and ranking again.
       expect(run(["jobs", "restore", String(id)])).toEqual({
         ok: true,
         job_id: id,
         status: "new",
+        also_restored: [mirrorId],
+        next_step: "jaf screen && jaf rank",
       });
       expect(run(["queue", "--include-dismissed"])).toMatchObject({
         jobs: [],
@@ -1197,12 +1315,12 @@ describe("compiled jaf CLI", () => {
         suggested_cv_variant: variant,
       });
       expect(claim.language_guess).toBe(guess);
-      expect(run(["next", "--claim", "--worker", "fixture"])).toEqual({
+      expect(run(["next", "--claim", "--worker", "fixture-2"])).toEqual({
         ok: true,
-        job: null,
-        snapshot: null,
         attempt_id: null,
         claim_token: null,
+        job: null,
+        snapshot: null,
         language: null,
         answer_language: null,
         suggested_cv_variant: null,

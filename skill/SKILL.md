@@ -24,7 +24,8 @@ building.
    `rehearsal` is true, follow [Rehearsal](#rehearsal) for this claim. If the claim includes
    `language_guess`, check the language on the live posting and follow the
    claim's `answer_language` and suggested CV. If you lose the claim response,
-   end the session so the supervisor can recover the attempt. Pass
+   run the same `jaf next --claim` command once more: it returns your open
+   attempt and token with `resumed: true` until a submit click is marked. Pass
    `--claim-token <token>` or set `JAF_CLAIM_TOKEN` for this claim whenever
    calling `mark-click`, `record`, `skip`, or `form submit`. Avoid sharing or
    recording the token.

@@ -25,19 +25,23 @@ import {
 import { validate } from "../../validation.js";
 import {
   type CommandDefinition,
+  humanOutput,
   parseOptions,
   readJson,
   required,
 } from "../command.js";
 
 export const command: CommandDefinition = {
-  summary: "Register, list, validate, or import public ATS boards.",
+  summary:
+    "Register, list, validate, import, disable, or enable public ATS boards.",
   usage: [
     "jaf boards add <ats> <slug> --company <name> [--region eu|global]",
     "jaf boards list [--ats <ats>]",
     "jaf boards validate [<ats> <slug>]",
     "jaf boards import <pack.json|example>",
     "jaf boards import registry [--countries <ISO,...>] [--remote]",
+    "jaf boards disable <ats> <slug>",
+    "jaf boards enable <ats> <slug>",
   ].join("\n       "),
   async run([action, ...args], context) {
     switch (action) {
@@ -92,7 +96,11 @@ export const command: CommandDefinition = {
             .filter(
               (board) =>
                 board.ats !== "manual" &&
-                (!slug || board.slug === slug.toLowerCase()),
+                // Untargeted validation skips disabled boards; naming one
+                // still checks it.
+                (slug
+                  ? board.slug === slug.toLowerCase()
+                  : board.status === "active"),
             );
           if (slug && !boards.length)
             throw new JafError("NOT_FOUND", "Board is not registered.");
@@ -171,10 +179,43 @@ export const command: CommandDefinition = {
           ),
         );
       }
+      case "disable":
+      case "enable": {
+        const {
+          positionals: [provider, slug],
+        } = parseOptions(args, {}, 2);
+        const ats = validate(atsSchema, provider, "ATS");
+        const name = required(slug, "slug").trim().toLowerCase();
+        return context.withStore((store) => {
+          const result = store.setBoardEnabled(ats, name, action === "enable");
+          const label = `${ats}:${name}`;
+          return {
+            ...result,
+            [humanOutput]:
+              action === "enable"
+                ? [
+                    `${result.changed ? "Enabled" : "Already enabled:"} ${label}. Discovery includes it again; its ranked jobs return to the queue.`,
+                    ...(result.next_step
+                      ? [
+                          `${result.unranked_jobs} of its ${result.open_jobs} open job(s) are not ranked yet. Run ${result.next_step} to queue them.`,
+                        ]
+                      : []),
+                  ].join("\n")
+                : [
+                    `${result.changed ? "Disabled" : "Already disabled:"} ${label}. Discovery skips it and its ${result.open_jobs} open job(s) are excluded from the queue (kept, not deleted).`,
+                    ...(result.claimed_jobs
+                      ? [
+                          `${result.claimed_jobs} job(s) from it are claimed now; those attempts continue until recorded or skipped.`,
+                        ]
+                      : []),
+                  ].join("\n"),
+          };
+        });
+      }
       default:
         throw new JafError(
           "USAGE",
-          "Expected boards add, list, validate, or import. Run jaf boards --help.",
+          "Expected boards add, list, validate, import, disable, or enable. Run jaf boards --help.",
         );
     }
   },

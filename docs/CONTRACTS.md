@@ -251,6 +251,18 @@ class Store {
 
   addJob(input: AddJobInput): { job: Job; snapshot: JobSnapshot | null };
   addManualJobs(postings: ManualJob[]): { jobs: ManualJobResult[] };
+  setBoardEnabled(
+    ats: string,
+    slug: string,
+    enabled: boolean,
+  ): {
+    board: Board;
+    changed: boolean;
+    open_jobs: number;
+    claimed_jobs: number;
+    unranked_jobs: number;
+    next_step: string | null;
+  };
   dismissJob(
     jobId: number,
     reason: string | null,
@@ -258,8 +270,14 @@ class Store {
     job_id: number;
     status: string;
     reason: string | null;
+    also_dismissed: number[];
   };
-  restoreJob(jobId: number): { job_id: number; status: string };
+  restoreJob(jobId: number): {
+    job_id: number;
+    status: string;
+    also_restored: number[];
+    next_step: string | null;
+  };
   getJob(jobId: number): Job | null;
   getSnapshot(snapshotId: number): JobSnapshot | null;
   getLatestSnapshot(jobId: number): JobSnapshot | null;
@@ -310,17 +328,19 @@ interface ClaimOptions {
   worker: string;
   caps: { per_company: number; daily?: number | null };
   worker_session?: string;
+  job_id?: number;
 }
 interface ClaimOwner {
   claim_token?: string;
   worker?: string;
 }
 interface Claim {
-  job: Job;
-  snapshot: JobSnapshot | null;
   attempt_id: number;
   claim_token: string;
   rehearsal: boolean;
+  resumed: boolean;
+  job: Job;
+  snapshot: JobSnapshot | null;
 }
 interface ManualJob {
   company: string;
@@ -412,11 +432,24 @@ interface StatsSummary {
   `NOT_FOUND` and STOP returns `STOPPED`. Any other refusal returns
   `CONFLICT` with `details: { job_id, reason, ... }`, where `reason` is the
   first failing check in this order: `closed`, `not_ready` (with `status`),
-  `dismissed`, `duplicate`, `ats_hold` (with `until`), `company_cap` and
+  `dismissed`, `board_disabled`, `duplicate`, `ats_hold` (with `until`), `company_cap` and
   `daily_cap` (with `used` and `cap`), then `not_eligible` as a fallback.
   Unlike the default claim, a reached daily cap is a refusal rather than a
   null result. The `attempt.claimed` event payload adds `chosen: true`. `claimableSlots` is a dry run that counts
   distinct eligible jobs up to the remaining company and daily caps.
+- Claiming is idempotent for a lost token. After STOP, drain, and stale
+  reclaim, if the same `worker` with the same `worker_session` (both unset
+  for an interactive claim) holds an open attempt with no click marker,
+  `claimNext` returns that attempt, its original `claim_token`, and snapshot
+  with `resumed: true`. `rehearsal` is the effective flag: true if the attempt
+  was claimed in rehearsal or rehearsal mode is on now. With `job_id`, only an attempt on
+  that job counts; otherwise the newest held attempt is returned. Nothing is
+  reserved and no attempt is created; an `attempt.claim_resumed` event is
+  logged. A different worker or session still gets `CONFLICT` (`not_ready`,
+  status `claimed`) for that job, and a click-marked attempt is never
+  resumed. New claims return `resumed: false`. A resumed attempt keeps its
+  original `claimed_at`, so the 60-minute stale reclaim still counts from
+  the first claim.
 - `markClick`, `record`, and `skip` verify ownership. Pass the claim token
   returned by `next --claim` with `--claim-token` or `JAF_CLAIM_TOKEN`.
   Alternatively, pass the matching worker name with `--worker` or
@@ -557,7 +590,10 @@ normalized company keys.
 
 Use `jaf jobs dismiss <job_id> [--reason <text>]` during queue review to
 exclude a screened or ranked job. It returns
-`{ "ok": true, "job_id": 42, "status": "dismissed", "reason": "Declined" }`.
+`{ "ok": true, "job_id": 42, "status": "dismissed", "reason": "Declined",
+"also_dismissed": [43] }`, where `also_dismissed` lists the other jobs that
+share the fingerprint and leave the queue with it (closed, claimed, and done
+jobs excluded; a claimed sibling's attempt continues). Human output names them too.
 For a claimed job, the worker must skip the attempt. Claimed and done jobs
 return `CONFLICT` on dismissal. Dismissal applies to the whole fingerprint,
 including present or future matches on other feeds. A second dismissal for
@@ -569,11 +605,18 @@ Older events are interpreted using their referenced job's current fingerprint.
 Setup queue progress stays complete once a job has been ranked or claimed.
 
 `jaf jobs restore <job_id>` accepts any job ID for the dismissed fingerprint
-and restores the whole group. Screened, ranked, or parked members return to
-`new`. The response gives the selected job's status, typically
-`{ "ok": true, "job_id": 42, "status": "new" }`. Claimed and done members
-retain their status. Run `jaf screen` and `jaf rank` to make open, eligible
-jobs claimable again.
+and restores the whole group. Dismissal never changes a job's stored status,
+and `screen` and `rank` skip dismissed jobs, so every member keeps the status
+it had when dismissed: a ranked job is claimable again at once. The exception
+is a posting whose feed changed while dismissed, which discovery already
+reset to `new`. The response gives the selected job's status, the other
+members that return to the queue in `also_restored` (closed, claimed, and done
+jobs excluded), and `next_step`: `"jaf screen && jaf rank"` when a
+member is `new`, `"jaf rank"` when one is `screened`, otherwise null, for
+example `{ "ok": true, "job_id": 42, "status": "ready", "also_restored": [43],
+"next_step": null }`. Scores and screen results date from before the
+dismissal; the next `jaf screen` and `jaf rank` refresh them as for any
+ranked job.
 
 ### Status and reason values
 
@@ -668,9 +711,12 @@ Success includes `"ok": true` plus the command's fields. `next --claim`
 accepts `--worker` or `JAF_WORKER`, and `--job <id>` to claim one chosen job
 instead of the top of the queue (refusals are described under the store
 claim contract). `--job` requires `--claim` and a positive integer ID, or
-returns `USAGE`. A claim includes `job`, `snapshot`,
-`attempt_id`, `claim_token`, `language`, `answer_language`, and
-`suggested_cv_variant`. `language` copies the pinned snapshot's ISO 639-1
+returns `USAGE`. A claim includes `attempt_id`, `claim_token`, `rehearsal`,
+`resumed`, `job`, `language`, `answer_language`, `suggested_cv_variant`, and
+`snapshot`, in that key order: the token comes first and the long description
+last, so a truncated read (for example through `head`) still recovers the
+token. If the response is lost anyway, run the same `next --claim` again with
+the same worker to get the open attempt back (see the store claim contract). `language` copies the pinned snapshot's ISO 639-1
 code when its confidence meets the screening threshold (0.2). Below the
 threshold, `language` is null and an available detected code is reported as
 `language_guess`. `answer_language` uses `language` in `posting` mode when
@@ -686,7 +732,9 @@ configuration order breaks ties. When no family matches, the three passes
 run again with simple English plurals folded on both sides, so "Solution
 Engineer" matches "Solutions Engineer". Screening and ranking use the same
 matcher. An empty queue
-returns all seven fields as null and exits zero. A claim also includes
+returns these seven fields as null and exits zero: `attempt_id`,
+`claim_token`, `job`, `snapshot`, `language`, `answer_language`, and
+`suggested_cv_variant`. A claim also includes
 `rehearsal: boolean`; when true, the worker must not submit. `record` reads a JSON
 array of `AnswerInput` and returns the finalized `attempt`. Use `[]` when
 no questions were answered.
@@ -757,6 +805,8 @@ jaf boards list [--ats <ats>]
 jaf boards validate [<ats> <slug>]
 jaf boards import <pack.json|example>
 jaf boards import registry [--countries <ISO,...>] [--remote]
+jaf boards disable <ats> <slug>
+jaf boards enable <ats> <slug>
 jaf scout [--count <1–100>]
 jaf discover [--ats <ats> [--slug <slug>]]
 ```
@@ -785,10 +835,33 @@ boards and `matched` those that passed the filter.
 
 `boards add`, `boards import`, and `scout` register a board after a
 successful public feed read. Empty feeds are accepted. `boards validate`
-checks the feed again and reports its posting count. `discover` refreshes
+checks the feed again and reports its posting count; untargeted, it skips
+disabled boards, while `boards validate <ats> <slug>` checks one anyway. `discover` refreshes
 registered active boards. Untargeted discovery reports how many manually
-seeded or unsupported boards it skipped. Register a supported seed board by
-using the same ATS, slug, and company with `boards add`.
+seeded or unsupported boards it skipped in `skipped`, and disabled boards in
+`disabled`. Register a supported seed board by using the same ATS, slug, and
+company with `boards add`.
+
+`boards disable <ats> <slug>` stops using a registered board without deleting
+it, for example an off-target employer added by scout. The board's `status`
+becomes `disabled` (shown by `boards list`; the column has existed since
+migration 001, so no migration is involved). `discover` skips it, and
+`discover --ats <ats> --slug <slug>` on it returns `CONFLICT`. Its jobs stay
+stored but are excluded from `queue`, claims (`next --claim --job` refuses
+with reason `board_disabled`), and `screen`. A claim already in progress
+continues normally. `boards enable` restores `status: "active"`; its ranked
+(`ready`) jobs return to the queue at once, and the next `discover` refreshes
+the board and closes postings that disappeared meanwhile. `screen` and `rank`
+skip a disabled board, so jobs it left `new` or `screened` still need them:
+enable returns `next_step` `"jaf screen && jaf rank"` when any are `new`,
+`"jaf rank"` when any are `screened`, otherwise null (always null for
+disable). Both return `{ board, changed, open_jobs, claimed_jobs,
+unranked_jobs, next_step }`, where `open_jobs` counts open jobs that are not
+done, `unranked_jobs` those still `new` or `screened`, and `changed` is false
+when the board already had that state, and log `board.disabled` or `board.enabled`. An unknown board
+returns `NOT_FOUND`. Re-registering a board (`boards add`, `boards import`,
+`scout`) never re-enables it, and scout treats a disabled board as already
+registered, so it is not proposed again.
 
 Scout reads `preferences.yaml` and uses its configured Codex CLI or Claude
 Code agent. The prompt contains role, location, work mode, seniority, company,

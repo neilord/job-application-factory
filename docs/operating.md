@@ -75,7 +75,10 @@ the shipped template. If you stopped the workspace, setup reports
    board it can verify and reports failures with reasons. It aims for 100 new
    boards by default, asking the agent in up to 3 rounds and skipping boards
    already registered. Use `jaf scout --count 10` for a smaller first run
-   and review the results with `jaf boards list`. If scout fails due to
+   and review the results with `jaf boards list`. Stop using an off-target
+   board with `jaf boards disable <ats> <slug>`: discovery skips it and its
+   jobs leave the queue without being deleted (`jaf boards enable` undoes
+   it; run the `next_step` it prints if some jobs still need screening or ranking). If scout fails due to
    network or process restrictions in a sandboxed agent, grant the required
    permissions or run it from a normal terminal. You can also register known
    matches with `jaf boards add <ats> <slug> --company <name>`. ATS coverage
@@ -91,8 +94,10 @@ the shipped template. If you stopped the workspace, setup reports
 8. **Inspect the queue.** Run `jaf queue` to preview jobs eligible for a
    claim and review them with the candidate. Dismiss individual jobs with
    `jaf jobs dismiss <job_id> --reason <text>`. Review them with
-   `jaf queue --include-dismissed --json`. To reconsider one, use
-   `jaf jobs restore <job_id>` and run `jaf screen` and `jaf rank` again.
+   `jaf queue --include-dismissed --json`. Dismissal covers every posting
+   with the same company and title; the result lists the others in
+   `also_dismissed`. To reconsider one, use `jaf jobs restore <job_id>`. Jobs
+   keep their earlier status; run the `next_step` it prints, if any.
    Update `preferences.yaml` with the candidate's consent when the review
    reveals a broader preference. `jaf screen --json` lists
    parked jobs with the evidence for each. If the daily cap is reached, wait

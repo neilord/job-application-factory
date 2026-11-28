@@ -191,9 +191,13 @@ const companyUsage = `COALESCE(c.reserved + c.submitted, 0) + (
   WHERE other.company_norm = j.company_norm AND ${possibleSubmission}
     AND a.status IS NOT 'SUBMITTED'
 )`;
+// Jobs from a disabled board stay stored but never reach the queue.
+const boardDisabled = (job: string) =>
+  `EXISTS (SELECT 1 FROM boards b WHERE b.id = ${job}.board_id AND b.status <> 'active')`;
 const readyJobFilter = `
   FROM jobs j LEFT JOIN company_caps c ON c.company_norm = j.company_norm
   WHERE j.status = 'ready' AND j.closed_at IS NULL
+    AND NOT ${boardDisabled("j")}
     AND ${companyUsage} < ?
     AND j.fingerprint NOT IN (SELECT fingerprint FROM (${dismissedFingerprints}))
     AND NOT EXISTS (SELECT 1 FROM ats_holds h WHERE h.ats = j.ats AND h.until_at > ?)
@@ -455,6 +459,63 @@ export class Store {
   }
 
   /**
+   * Disables or re-enables a registered board. Discovery skips a disabled
+   * board and the queue excludes its jobs; nothing is deleted, and claims
+   * already made continue normally.
+   */
+  setBoardEnabled(ats: string, slug: string, enabled: boolean) {
+    return transaction(this.db, () => {
+      const board = this.getBoard(ats, slug);
+      if (!board) throw new JafError("NOT_FOUND", "Board is not registered.");
+      const status = enabled ? "active" : "disabled";
+      const changed = board.status !== status;
+      if (changed) {
+        this.db
+          .prepare("UPDATE boards SET status = ? WHERE id = ?")
+          .run(status, board.id);
+        this.event(
+          new Date().toISOString(),
+          enabled ? "boards enable" : "boards disable",
+          enabled ? "board.enabled" : "board.disabled",
+          board.id,
+          { ats, slug },
+        );
+      }
+      const counts = this.db
+        .prepare(`
+        SELECT count(*) FILTER (WHERE status <> 'done') AS open_jobs,
+          count(*) FILTER (WHERE status = 'claimed') AS claimed_jobs,
+          count(*) FILTER (WHERE status = 'new') AS new_jobs,
+          count(*) FILTER (WHERE status = 'screened') AS screened_jobs
+        FROM jobs WHERE board_id = ? AND closed_at IS NULL
+      `)
+        .get(board.id) as {
+        open_jobs: number;
+        claimed_jobs: number;
+        new_jobs: number;
+        screened_jobs: number;
+      };
+      // Screening and ranking skip a disabled board, so jobs it left new or
+      // screened need those steps before they can be claimed.
+      const unranked = Number(counts.new_jobs) + Number(counts.screened_jobs);
+      return {
+        board: { ...board, status },
+        changed,
+        open_jobs: Number(counts.open_jobs),
+        claimed_jobs: Number(counts.claimed_jobs),
+        unranked_jobs: unranked,
+        next_step: !enabled
+          ? null
+          : Number(counts.new_jobs)
+            ? "jaf screen && jaf rank"
+            : unranked
+              ? "jaf rank"
+              : null,
+      };
+    });
+  }
+
+  /**
    * Registers pre-verified boards in one transaction. A board already
    * registered under the same ATS and slug is left untouched; one registered
    * to a different employer is reported as a conflict.
@@ -704,10 +765,37 @@ export class Store {
         jobId,
         { reason, fingerprint: job.fingerprint },
       );
-      return { job_id: jobId, status: "dismissed", reason };
+      return {
+        job_id: jobId,
+        status: "dismissed",
+        reason,
+        also_dismissed: this.openSiblings(job),
+      };
     });
   }
 
+  /**
+   * Other open jobs that share the job's fingerprint (company and title) and
+   * whose queue membership the decision changes. Claimed and done jobs are
+   * left out: their attempts continue regardless of dismissal.
+   */
+  private openSiblings(job: Job): number[] {
+    return (
+      this.db
+        .prepare(`
+        SELECT id FROM jobs WHERE fingerprint = ? AND id <> ? AND closed_at IS NULL
+          AND status NOT IN ('claimed', 'done')
+        ORDER BY id
+      `)
+        .all(job.fingerprint, job.id) as { id: number }[]
+    ).map(({ id }) => id);
+  }
+
+  /**
+   * Restores a dismissed fingerprint. Dismissal never changes job status and
+   * screening and ranking skip dismissed jobs, so each job keeps the status it
+   * had when dismissed, unless a feed refresh reset a changed posting to new.
+   */
   restoreJob(jobId: number) {
     return transaction(this.db, () => {
       const job = this.getJob(jobId);
@@ -720,12 +808,6 @@ export class Store {
           .get(job.fingerprint)
       )
         throw new JafError("CONFLICT", "Job is not dismissed.");
-      this.db
-        .prepare(`
-        UPDATE jobs SET status = 'new', score = 0, score_breakdown = '{}'
-        WHERE fingerprint = ? AND status IN ('screened', 'ready', 'parked')
-      `)
-        .run(job.fingerprint);
       this.event(
         new Date().toISOString(),
         "jobs restore",
@@ -733,9 +815,20 @@ export class Store {
         jobId,
         { fingerprint: job.fingerprint },
       );
-      const status =
-        job.status === "claimed" || job.status === "done" ? job.status : "new";
-      return { job_id: jobId, status };
+      const also = this.openSiblings(job);
+      const statuses = new Set(
+        [job.id, ...also].map((id) => this.getJob(id)?.status),
+      );
+      return {
+        job_id: jobId,
+        status: job.status,
+        also_restored: also,
+        next_step: statuses.has("new")
+          ? "jaf screen && jaf rank"
+          : statuses.has("screened")
+            ? "jaf rank"
+            : null,
+      };
     });
   }
 
@@ -809,7 +902,8 @@ export class Store {
       const rows = this.db
         .prepare(`
         SELECT * FROM jobs
-        WHERE fingerprint NOT IN (SELECT fingerprint FROM (${dismissedFingerprints})) AND (
+        WHERE fingerprint NOT IN (SELECT fingerprint FROM (${dismissedFingerprints}))
+          AND NOT ${boardDisabled("jobs")} AND (
           status IN ('new', 'screened') OR (status IN ('ready', 'parked') AND ${managed})
         )
         ORDER BY id
@@ -960,7 +1054,8 @@ export class Store {
       const rows = this.db
         .prepare(`
         SELECT * FROM jobs WHERE closed_at IS NULL
-          AND fingerprint NOT IN (SELECT fingerprint FROM (${dismissedFingerprints})) AND (
+          AND fingerprint NOT IN (SELECT fingerprint FROM (${dismissedFingerprints}))
+          AND NOT ${boardDisabled("jobs")} AND (
           status = 'screened' OR (status = 'ready' AND ${managed})
         ) ORDER BY id
       `)
@@ -1191,6 +1286,8 @@ export class Store {
       const time = new Date();
       this.reclaimStaleWithinTransaction(staleClaimMinutes, time);
       const now = time.toISOString();
+      const held = this.heldClaim(worker, worker_session ?? null, job_id, now);
+      if (held) return held;
       const row =
         job_id === undefined
           ? this.eligibleJobs(caps, 1, now)[0]
@@ -1232,13 +1329,58 @@ export class Store {
       });
 
       return {
-        job: unwrapJob({ ...row, status: "claimed" }),
-        snapshot,
         attempt_id: attemptId,
         claim_token: token,
         rehearsal,
+        resumed: false,
+        job: unwrapJob({ ...row, status: "claimed" }),
+        snapshot,
       };
     });
+  }
+
+  /**
+   * The worker's own open attempt that has no click marker, so a lost claim
+   * token can be recovered by claiming again. With `jobId`, only an attempt on
+   * that job counts. The session must match so supervised workers that share
+   * a name never receive each other's tokens.
+   */
+  private heldClaim(
+    worker: string,
+    session: string | null,
+    jobId: number | undefined,
+    now: string,
+  ): Claim | null {
+    const attempt = this.db
+      .prepare(`
+      SELECT * FROM attempts
+      WHERE worker = ? AND worker_session IS ? AND released_at IS NULL
+        AND click_marker_at IS NULL AND status IS NULL
+        AND (? IS NULL OR job_id = ?)
+      ORDER BY claimed_at DESC, id DESC LIMIT 1
+    `)
+      .get(worker, session, jobId ?? null, jobId ?? null) as
+      | AttemptState
+      | undefined;
+    if (!attempt) return null;
+    const row = this.db
+      .prepare("SELECT * FROM jobs WHERE id = ?")
+      .get(attempt.job_id) as unknown as JobRow;
+    this.event(now, worker, "attempt.claim_resumed", attempt.id, {
+      job_id: attempt.job_id,
+    });
+    return {
+      attempt_id: attempt.id,
+      claim_token: attempt.claim_token,
+      // Effective flag: rehearsal turned on after the claim also applies.
+      rehearsal: this.rehearsalAttempt(attempt),
+      resumed: true,
+      job: unwrapJob(row),
+      snapshot:
+        attempt.snapshot_id === null
+          ? null
+          : this.getSnapshot(attempt.snapshot_id),
+    };
   }
 
   /**
@@ -1259,6 +1401,7 @@ export class Store {
       .prepare(`
       SELECT j.status, j.closed_at IS NOT NULL AS closed,
         j.fingerprint IN (SELECT fingerprint FROM (${dismissedFingerprints})) AS dismissed,
+        ${boardDisabled("j")} AS board_disabled,
         (EXISTS (
           SELECT 1 FROM attempts a
           WHERE a.claim_fingerprint = j.fingerprint AND ${protectsDuplicate}
@@ -1276,6 +1419,7 @@ export class Store {
           status: string;
           closed: number;
           dismissed: number;
+          board_disabled: number;
           duplicate: number;
           hold_until: string | null;
           company_used: number;
@@ -1288,6 +1432,7 @@ export class Store {
         status: facts.status,
         closed: Boolean(facts.closed),
         dismissed: Boolean(facts.dismissed),
+        board_disabled: Boolean(facts.board_disabled),
         duplicate: Boolean(facts.duplicate),
         hold_until: facts.hold_until,
         company_used: Number(facts.company_used),

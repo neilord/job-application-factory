@@ -15,7 +15,7 @@ export const command: CommandDefinition = {
   summary:
     "Claim the highest-scoring eligible job, or a chosen job with --job.",
   usage:
-    "jaf next --claim [--job <job_id>] [--worker <name>] (or JAF_WORKER) [--json] (returns claim_token for later commands)",
+    "jaf next --claim [--job <job_id>] [--worker <name>] (or JAF_WORKER) [--json] (returns claim_token for later commands; claiming again returns your open, unmarked attempt)",
   async run(args, { workspace, withStore }) {
     const { values } = parseOptions(args, {
       claim: { type: "boolean" },
@@ -49,12 +49,14 @@ export const command: CommandDefinition = {
         job_id,
       });
     });
+    // attempt_id and claim_token lead the object so a truncated read (for
+    // example through `head`) still recovers them.
     if (!claim)
       return {
-        job: null,
-        snapshot: null,
         attempt_id: null,
         claim_token: null,
+        job: null,
+        snapshot: null,
         language: null,
         answer_language: null,
         suggested_cv_variant: null,
@@ -64,8 +66,14 @@ export const command: CommandDefinition = {
       (claim.snapshot?.language_confidence ?? 0) >= confidentLanguage
         ? detected
         : null;
+    const { attempt_id, claim_token, rehearsal, resumed, job, snapshot } =
+      claim;
     return {
-      ...claim,
+      attempt_id,
+      claim_token,
+      rehearsal,
+      resumed,
+      job,
       language,
       ...(detected && !language && { language_guess: detected }),
       answer_language:
@@ -76,6 +84,8 @@ export const command: CommandDefinition = {
         (language ? cv_language_variants[language] : undefined) ??
         roleFamily(claim.job.title, families, qualifiers)?.cv_variant ??
         null,
+      // The description is the bulk of the output, so it comes last.
+      snapshot,
     };
   },
 };
