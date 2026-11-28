@@ -72,6 +72,7 @@ country codes such as `US`, and the work modes `remote`, `hybrid`, and `onsite`.
 | `education[].graduation_year`                       | Optional positive integer.                                                                                                                                                        |
 | `experience_claims[].claim`                         | Factual statement you can substantiate.                                                                                                                                           |
 | `experience_claims[].evidence`                      | Supporting fact, record, or pointer to evidence.                                                                                                                                  |
+| `skills`                                            | Optional list of core technologies, domains, and credentials the CV evidences, such as `[TypeScript, REST API integrations]`. Unique, case-insensitively. Defaults to `[]`.       |
 | `salary.expectations.<region>.currency`             | Three-letter uppercase currency code. Use `{}` for an empty expectations map.                                                                                                     |
 | `salary.expectations.<region>.min`                  | Nonnegative number.                                                                                                                                                               |
 | `salary.expectations.<region>.max`                  | Optional number at least as large as `min`.                                                                                                                                       |
@@ -473,6 +474,7 @@ All fields in `screening` are optional.
 | Field                               | Value                                                                                                                               |
 | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | `screening.non_english`             | `agent` (default) reviews non-English text after rule screening. `queue` flags the job for review by the worker. `park` blocks it.  |
+| `screening.fit_review`              | `agent` (default) reviews every posting that passes the rule gates for required skills and role fit. `off` skips that review.       |
 | `screening.unknown_sponsorship`     | `queue` (default) keeps postings in countries where you need sponsorship when the posting does not rule it out. `park` blocks them. |
 | `screening.agent_batch_size`        | Integer from 1 to 25. Defaults to 10 jobs per agent call.                                                                           |
 | `screening.agent_limit`             | Nonnegative integer or `null` for no limit. Defaults to 50 jobs sent to the agent per screen run.                                   |
@@ -497,6 +499,41 @@ the live posting. Run
 `jaf screen --no-agent` to use local rules and any applicable cached reviews
 without a new agent call. Jobs still requiring agent review stay out of the
 queue. See the [screening contract](CONTRACTS.md#m3-prescreen-and-rank).
+
+### Fit review
+
+With `screening.fit_review: agent` (the default), every posting that passes
+the rule gates, in English or not, waits in `new` until the agent reviews it
+for fit. The review compares the posting's mandatory requirements and actual
+duties with your role families (titles and synonyms), seniority range, the
+CV `headline`, `about_me`, `education`, experience claims (without their
+evidence notes), and `profile.yaml` `skills`. It reports:
+
+- `skills`: fails when a stated must-have names a core technology, domain or
+  credential your facts give no evidence for; flags a must-have that is only
+  partly evidenced or ambiguous. Nice-to-have, preferred, bonus and "or
+  equivalent" items never fail.
+- `role`: fails when the duties belong to a different job family despite the
+  title (such as a business analyst, a quota-carrying account executive, a
+  people manager, or a pure data scientist); flags mixed roles.
+- `years`: the same limit as the `max_years_required` rule.
+
+When in doubt the agent flags rather than fails. A `skills` or `role` fail
+parks the posting; a flag keeps it eligible but costs one point in ranking.
+A confidently non-English posting under `non_english: agent` gets one
+combined review covering both the eligibility and the fit gates. Under
+`queue` it gets a fit-only review and keeps its language flag.
+
+Fill `skills` from the CV. Without it the review still runs on the other
+facts, and `jaf doctor` and `jaf setup status` warn. Changing any of these
+facts re-reviews postings on the next `jaf screen`.
+
+Cost: one agent call per `agent_batch_size` postings (10 by default), at most
+`agent_limit` postings per run (50 by default), and each review is cached per
+posting snapshot and inputs, so later runs only review new or changed
+postings. With `--no-agent` or an unavailable agent, newly discovered
+postings stay out of the queue until reviewed. Set `fit_review: off` to rank
+rule-passing postings directly, as before.
 
 ## Canonical CV (`cv.yaml` in the template)
 

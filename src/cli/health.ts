@@ -214,6 +214,19 @@ export function sponsorshipWarning(
   return `screening.unknown_sponsorship is park and the candidate is authorized in none of the geographies, so screening will park every posting located in them. ${fix}`;
 }
 
+/**
+ * A warning when the agent fit review runs without profile skills, the facts
+ * it compares mandatory posting requirements against.
+ */
+export function fitReviewWarning(
+  profile: ProfileConfig,
+  preferences: PreferencesConfig,
+): string | undefined {
+  if (preferences.screening.fit_review !== "agent" || profile.skills.length)
+    return undefined;
+  return "screening.fit_review is agent but profile.yaml has no skills, so the fit review judges required skills from the headline, about_me, education and experience claims alone. Add the core technologies, domains and credentials the CV evidences as profile skills.";
+}
+
 async function runCheck(
   run: () => CheckDetail | Promise<CheckDetail>,
   fix: string,
@@ -254,6 +267,7 @@ export async function checkWorkspace(
   }
 
   let warning: string | undefined;
+  let fitWarning: string | undefined;
   let conflicts: string[] | undefined;
   const config = await runCheck(() => {
     const { profile, preferences } = loadConfig(workspace);
@@ -265,6 +279,7 @@ export async function checkWorkspace(
     );
     assertRealProfile(workspace, profile);
     warning = sponsorshipWarning(profile, preferences);
+    fitWarning = fitReviewWarning(profile, preferences);
     return "Workspace configuration is valid.";
   }, "Correct the reported YAML files and run jaf doctor.");
   const screening: Check | undefined =
@@ -280,6 +295,16 @@ export async function checkWorkspace(
             status: "ok",
             detail: "Screening can pass postings in the geographies.",
           };
+  const fitReview: Check | undefined =
+    config.status !== "ok"
+      ? undefined
+      : fitWarning
+        ? {
+            status: "warn",
+            detail: fitWarning,
+            fix: "Fill profile.yaml skills from the CV with the user, then run jaf screen.",
+          }
+        : { status: "ok", detail: "The fit review has the facts it needs." };
   const database: Check = !hasDatabase
     ? { status: "missing", fix: "jaf init" }
     : checkPassed(prerequisites.node)
@@ -314,6 +339,7 @@ export async function checkWorkspace(
     ...prerequisites,
     config,
     ...(screening ? { screening } : {}),
+    ...(fitReview ? { fit_review: fitReview } : {}),
     ...(exclusions ? { exclusions } : {}),
     database,
     browser,

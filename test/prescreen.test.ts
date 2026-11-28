@@ -13,7 +13,7 @@ import {
   titleQualifiers,
 } from "../src/matching.js";
 import { screenJob } from "../src/prescreen/index.js";
-import { rankJob } from "../src/rank/index.js";
+import { FIT_FLAG_PENALTY, rankJob } from "../src/rank/index.js";
 import { atsSchema } from "../src/registry/schema.js";
 import type { Job } from "../src/store/types.js";
 
@@ -54,11 +54,34 @@ const job: Job = {
   status: "new",
 };
 
+it("defaults and validates the optional profile skills", () => {
+  const { skills: _skills, ...withoutSkills } = profiles;
+  expect(profileSchema.parse(withoutSkills).skills).toEqual([]);
+  expect(
+    profileSchema.parse({
+      ...profiles,
+      skills: [" TypeScript ", "Library catalog search"],
+    }).skills,
+  ).toEqual(["TypeScript", "Library catalog search"]);
+  for (const skills of [
+    [""],
+    ["  "],
+    ["TypeScript", "typescript"],
+    "TypeScript",
+    [42],
+    ["x".repeat(121)],
+  ])
+    expect(profileSchema.safeParse({ ...profiles, skills }).success).toBe(
+      false,
+    );
+});
+
 it("defaults and validates the optional screening preferences", () => {
   expect(
     preferencesSchema.parse({ ...preferences, screening: undefined }).screening,
   ).toEqual({
     non_english: "agent",
+    fit_review: "agent",
     unknown_sponsorship: "queue",
     agent_batch_size: 10,
     agent_limit: 50,
@@ -67,6 +90,8 @@ it("defaults and validates the optional screening preferences", () => {
   });
   for (const screening of [
     { non_english: "unknown" },
+    { fit_review: "queue" },
+    { fit_review: null },
     { unknown_sponsorship: "agent" },
     { agent_batch_size: 0 },
     { agent_batch_size: 26 },
@@ -571,6 +596,40 @@ describe("prescreen gates", () => {
       });
     },
   );
+
+  it("ranks a skills or role flag below an otherwise equal posting", () => {
+    const now = new Date("2026-01-02T00:00:00Z");
+    const plain = rankJob(job, "", preferences, now, undefined, [
+      { gate: "eligibility", result: "pass" },
+      { gate: "authorization", result: "flag" },
+    ]);
+    expect(plain.score_breakdown).not.toHaveProperty("fit_flag");
+    for (const gate of ["skills", "role"]) {
+      const flagged = rankJob(job, "", preferences, now, undefined, [
+        { gate, result: "flag" },
+        { gate: "years", result: "flag" },
+      ]);
+      expect(flagged.score).toBe(plain.score - FIT_FLAG_PENALTY);
+      expect(flagged.score_breakdown).toMatchObject({
+        fit_flag: -FIT_FLAG_PENALTY,
+      });
+    }
+    // Two fit flags cost the same as one.
+    expect(
+      rankJob(job, "", preferences, now, undefined, [
+        { gate: "skills", result: "flag" },
+        { gate: "role", result: "flag" },
+      ]).score,
+    ).toBe(plain.score - FIT_FLAG_PENALTY);
+    // The penalty is smaller than the role family or geography signal in the
+    // example weights, so it only reorders postings of similar score.
+    expect(FIT_FLAG_PENALTY).toBeLessThan(
+      Math.min(
+        preferences.ranking_weights.role_family ?? 0,
+        preferences.ranking_weights.geography ?? 0,
+      ),
+    );
+  });
 
   it("uses explainable weighted signals and UTC-day freshness", () => {
     const result = rankJob(

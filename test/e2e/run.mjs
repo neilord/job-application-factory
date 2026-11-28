@@ -142,6 +142,8 @@ async function prepare(workspace, run, agent, origin) {
     preferences.cv_language_variants = { es: spanishVariant };
     // Exercise the schema defaults for agent screening and posting-language answers.
     delete preferences.screening.non_english;
+    // The mock postings exercise the application flow, not the fit review.
+    preferences.screening.fit_review = "off";
     delete preferences.writing;
     preferences.workers.agent = agent;
     preferences.workers.count = 2;

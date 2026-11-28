@@ -1,9 +1,24 @@
-import { loadConfig } from "../../config/index.js";
+import { type Config, loadConfig } from "../../config/index.js";
+import { loadCVSource } from "../../cv/index.js";
 import { JafError } from "../../errors.js";
 import { screenPostings } from "../../prescreen/run.js";
 import { NEAR_MISS_LIMIT, NEAR_MISS_MAX } from "../../prescreen/summary.js";
 import { normalizeCompany } from "../../store/identity.js";
 import { type CommandDefinition, parseOptions } from "../command.js";
+
+// The fit review reads the CV headline as a candidate fact. A missing or
+// invalid CV never blocks screening; the review runs without it.
+function cvHeadline(
+  workspace: Parameters<typeof loadCVSource>[0],
+  config: Config,
+): string | undefined {
+  if (config.preferences.screening.fit_review !== "agent") return undefined;
+  try {
+    return loadCVSource(workspace, config.profile).cv.headline;
+  } catch {
+    return undefined;
+  }
+}
 
 export const command: CommandDefinition = {
   summary: "Prescreen postings against profile and preference gates.",
@@ -26,7 +41,9 @@ export const command: CommandDefinition = {
     config.preferences.exclusions.companies =
       config.preferences.exclusions.companies.map(normalizeCompany);
     const result = await withStore((store) =>
-      screenPostings(store, config, values["no-agent"] ?? false, nearMisses),
+      screenPostings(store, config, values["no-agent"] ?? false, nearMisses, {
+        headline: cvHeadline(workspace, config),
+      }),
     );
     if (!values.summary) return result;
     // --summary drops the per-job lists; counts, gate_summary, near_misses

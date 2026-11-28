@@ -45,6 +45,25 @@ describe("screen summary", () => {
     ]);
   });
 
+  it("reports agent fit review fails under skills and role", () => {
+    const { gate_summary, near_misses } = summarizeParked(
+      [
+        { job_id: 1, findings: [fail("skills"), flag("role")] },
+        { job_id: 2, findings: [fail("role"), fail("skills")] },
+        { job_id: 3, findings: [fail("role")] },
+        { job_id: 4, findings: [fail("skills")] },
+        { job_id: 5, findings: [fail("skills")] },
+      ],
+      new Map(),
+    );
+    expect(gate_summary).toEqual({
+      skills: { parked: 4, alone: 3 },
+      role: { parked: 2, alone: 1 },
+    });
+    expect(Object.keys(gate_summary)).toEqual(["skills", "role"]);
+    expect(near_misses).toEqual([]);
+  });
+
   it("sorts near misses by count, then title, and keeps the top entries", () => {
     const parked = [];
     const titles = new Map<number, string>();

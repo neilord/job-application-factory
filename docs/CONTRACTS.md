@@ -93,6 +93,7 @@ interface ProfileConfig {
     graduation_year?: number;
   }[];
   experience_claims: { claim: string; evidence: string }[];
+  skills: string[]; // optional, defaults to []; unique case-insensitively
   salary: {
     expectations: Record<
       string,
@@ -142,6 +143,7 @@ interface PreferencesConfig {
   max_years_required: number | null;
   screening: {
     non_english: "agent" | "queue" | "park";
+    fit_review: "agent" | "off";
     unknown_sponsorship: "queue" | "park";
     agent_batch_size: number;
     agent_limit: number | null;
@@ -766,7 +768,11 @@ names), since screening would park every posting located there; otherwise
 `ok`. A stopped dedicated browser is a warning. Required check
 failures exit 5 with complete results in `error.details.checks`. On success,
 results are in `checks`. `setup status` adds the same `screening` warning to
-the `preferences` step's `warnings`.
+the `preferences` step's `warnings`. With a valid configuration, doctor also
+reports `fit_review`: `warn` with a string `detail` when
+`screening.fit_review` is `agent` and `profile.skills` is empty, otherwise
+`ok`; `setup status` adds the same warning to the `profile` step's
+`warnings`.
 
 Errors in JSON mode are written to stdout with this shape. The optional
 `details` is a JSON value. Without `--json`, errors are written to stderr.
@@ -1079,6 +1085,45 @@ found by multilingual headings. When text is omitted, a `screening/partial_agent
 flag records the number of original characters sent and the full length.
 Both flags allow ranking and queueing unless another finding fails a gate.
 
+Fit review: with `screening.fit_review: agent` (the default), every posting
+that no rule gate fails is reviewed by the agent before it can be ranked,
+through the same scheduling, batching (`agent_batch_size`), per-run limit
+(`agent_limit`), cache, and `--no-agent` handling as the non-English review.
+A posting awaiting review stays `new` with a `screening/agent_pending` flag.
+Each posting in a batch carries `review`: `fit` for English and
+low-confidence postings, and for confidently non-English postings under
+`non_english: queue` (which keep their `screening/unscreened_language` flag);
+`eligibility_and_fit` for confidently non-English postings under
+`non_english: agent`, so one call covers both. Under `non_english: park` the
+posting parks without a review. A `fit` review reports only the `skills`,
+`role`, and `years` gates; any eligibility-gate finding returned for it is
+discarded, so English eligibility stays with the rule gates. `skills` fails a
+requirement the posting states as mandatory that names a core technology,
+domain, or credential the candidate facts give no evidence for, and flags a
+mandatory requirement that is only partly evidenced or ambiguous; optional,
+preferred, bonus, and "or equivalent" items never fail. `role` fails when the
+duties belong to a job family other than the candidate's role families
+despite the title, and flags mixed duties or a level clearly outside the
+target seniority. `years` uses `max_years_required`. The prompt tells the
+agent to flag rather than fail when in doubt. Findings quote the requirement
+verbatim and are verified as above. A `skills` or `role` fail parks the
+posting and is counted under those keys in `gate_summary`; a flag allows
+ranking (see `fit_flag` below).
+
+The fit review's candidate facts add, to the eligibility facts, the role
+families (`name`, `titles`, `synonyms`), `target_seniority` (`seniority.min`
+and `max`), the CV `headline` when `cv.yaml` loads, `about_me`, `education`,
+`experience_claims` as claim strings without evidence, and `profile.skills`.
+Identity and contact details are never sent. Fit reviews add English
+requirement headings ("what you'll bring", "about you", "key skills", and
+similar) to the excerpt cues. The cache key also covers the review scope, so
+a change to any fact, the CV headline, or the scope re-reviews the posting.
+With `fit_review: off` the prompt, schema, facts, excerpt, and cache keys are
+exactly those of the eligibility-only review, and English postings that pass
+the rules are not sent to the agent. Expected cost: one agent call per
+`agent_batch_size` postings (10 by default) for up to `agent_limit` postings
+(50 by default) per run; only new or changed postings are reviewed again.
+
 Location-based authorization: when the candidate is authorized in none of the
 posting location's countries and needs sponsorship in all of them (listed with
 `requires_sponsorship: true`, or unlisted in a populated
@@ -1152,10 +1197,17 @@ stores the sum and its components, then makes the jobs `ready`. Set
 | `freshness`   | Starts at 1 and falls to 0 over 30 UTC days from publication or first discovery |
 
 Each signal contributes its value times its weight. Omitted weights are
-zero. Stack and domain terms default to empty lists. Existing
-`profile.yaml` and `preferences.yaml` files can omit the new settings.
-Run `screen` followed by `rank` after editing gates or ranking
-preferences or adding manual postings.
+zero. When the latest screen of a posting has a `skills` or `role` flag from
+the fit review, `score_breakdown` also has `fit_flag: -1` (the
+`FIT_FLAG_PENALTY` in `src/rank`), applied once however many such flags
+there are. With the example weights (role family 3, geography 2, freshness
+
+1. it equals 30 days of freshness, so a flagged posting ranks below
+   unflagged postings of similar score but above one missing the role family or
+   geography signal. The key is absent otherwise. Stack and domain terms default to empty lists. Existing
+   `profile.yaml` and `preferences.yaml` files can omit the new settings.
+   Run `screen` followed by `rank` after editing gates or ranking
+   preferences or adding manual postings.
 
 `queue` previews up to 20 jobs by default. It uses the same eligibility
 checks as the next claim, including caps, duplicate guards, ATS holds, and

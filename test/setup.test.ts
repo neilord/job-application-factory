@@ -264,6 +264,40 @@ describe("setup status", () => {
     });
   });
 
+  it("warns when the fit review runs without profile skills", async () => {
+    personalize();
+    const { profile, preferences } = temp.workspace;
+    const warning = expect.stringContaining(
+      "screening.fit_review is agent but profile.yaml has no skills",
+    );
+    const doctor = async () =>
+      (await checkWorkspace(temp.workspace)).fit_review;
+    const profileWarnings = async () => (await checkStep("profile")).warnings;
+
+    // The template ships no skills.
+    expect(await doctor()).toMatchObject({ status: "warn", detail: warning });
+    expect(await profileWarnings()).toContainEqual(warning);
+
+    edit(profile, "skills: []", "skills: [TypeScript]");
+    expect(await doctor()).toMatchObject({ status: "ok" });
+    expect(await profileWarnings()).not.toContainEqual(warning);
+
+    edit(profile, "skills: [TypeScript]", "skills: []");
+    edit(preferences, "fit_review: agent", "fit_review: off");
+    expect(await doctor()).toMatchObject({ status: "ok" });
+    expect(await profileWarnings()).not.toContainEqual(warning);
+  });
+
+  it("asks for skills from the CV during onboarding", () => {
+    const setup = readFileSync(
+      new URL("../skill/setup/SKILL.md", import.meta.url),
+      "utf8",
+    );
+    const profile = setup.split("\n## profile\n")[1]?.split("\n## ")[0];
+    expect(profile).toMatch(/`skills(?:\[\])?`/u);
+    expect(profile).toMatch(/fit review/iu);
+  });
+
   it("warns when park mode would park every posting in the geographies", async () => {
     personalize();
     const { profile, preferences } = temp.workspace;

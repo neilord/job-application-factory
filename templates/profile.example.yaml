@@ -25,6 +25,11 @@ education: []
 experience_claims:
   - claim: Built a prototype for a community library catalog.
     evidence: Portfolio project notes.
+# Core technologies, domains and credentials your CV evidences. The screening
+# fit review compares a posting's mandatory requirements against them, so list
+# only what you can back up. Example:
+#   [TypeScript, REST API integrations, PostgreSQL, Public library systems]
+skills: []
 salary:
   expectations: {}
   current_salary_policy: decline

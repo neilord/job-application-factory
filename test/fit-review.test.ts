@@ -1,0 +1,353 @@
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { parse, stringify } from "yaml";
+import { command } from "../src/cli/commands/screen.js";
+import { preferencesSchema, prepareWorkspace } from "../src/config/index.js";
+import { fitScreenSchema } from "../src/prescreen/agent.js";
+import { FIT_FLAG_PENALTY, rankJob } from "../src/rank/index.js";
+import { Store } from "../src/store/index.js";
+import { fakeAgents } from "./fake-agent.js";
+import { postings } from "./fixtures/posting-languages.js";
+import { seed, temporaryWorkspace } from "./workspace.js";
+
+let temp: ReturnType<typeof temporaryWorkspace>;
+let store: Store;
+let fake: ReturnType<typeof fakeAgents>;
+
+beforeEach(() => {
+  temp = temporaryWorkspace();
+  prepareWorkspace(temp.workspace);
+  store = Store.open(temp.workspace, { create: true });
+  fake = fakeAgents(temp.workspace.root);
+  for (const [key, value] of Object.entries({
+    ...fake.env,
+    JAF_HOME: temp.workspace.root,
+  }))
+    vi.stubEnv(key, value);
+});
+
+afterEach(() => {
+  store.close();
+  temp.cleanup();
+  vi.unstubAllEnvs();
+});
+
+function configure(screening: object) {
+  const original = parse(readFileSync(temp.workspace.preferences, "utf8"));
+  writeFileSync(
+    temp.workspace.preferences,
+    stringify({
+      ...original,
+      screening: { ...original.screening, ...screening },
+    }),
+  );
+}
+
+function editProfile(change: (profile: Record<string, unknown>) => void) {
+  const profile = parse(readFileSync(temp.workspace.profile, "utf8"));
+  change(profile);
+  writeFileSync(temp.workspace.profile, stringify(profile));
+}
+
+function add(description: string, id: string, title?: string) {
+  const job = seed(id);
+  return store.addJob({
+    ...job,
+    job: { ...job.job, status: "new", ...(title && { title }) },
+    snapshot: { description, source: "fixture" },
+  }).job.id;
+}
+
+const run = (...args: string[]) =>
+  command.run(args, {
+    workspace: temp.workspace,
+    async withStore(callback) {
+      return callback(store);
+    },
+  });
+
+function invocations(): { args: string[]; prompt: string }[] {
+  return existsSync(fake.log)
+    ? readFileSync(fake.log, "utf8")
+        .trim()
+        .split(/\r?\n/u)
+        .map((line) => JSON.parse(line))
+    : [];
+}
+
+const promptPostings = (prompt = "") =>
+  JSON.parse(prompt.split("\nPostings:\n")[1] ?? "[]") as {
+    job_id: number;
+    review?: string;
+    description: string;
+  }[];
+const promptFacts = (prompt = "") =>
+  JSON.parse(
+    prompt.split("\nCandidate facts:\n")[1]?.split("\nPostings:\n")[0] ?? "{}",
+  );
+
+const findings = (value: object[]) =>
+  vi.stubEnv("JAF_TEST_SCREEN_FINDINGS", JSON.stringify(value));
+
+const golang = "5+ years of full-stack development with Golang is required.";
+const english = `${postings.en}\nRequirements:\n- ${golang}`;
+
+describe("agent fit review scheduling", () => {
+  it("reviews an English posting by default and parks a skills fail", async () => {
+    editProfile((profile) => {
+      profile.skills = ["TypeScript", "Library catalog search"];
+      profile.education = [
+        { institution: "Example College", qualification: "BSc" },
+      ];
+    });
+    const id = add(english, "golang");
+    findings([{ gate: "skills", result: "fail", evidence: golang }]);
+    const result = await run();
+    expect(result).toMatchObject({
+      screened: 0,
+      parked: [
+        {
+          job_id: id,
+          findings: [{ gate: "skills", result: "fail", evidence: golang }],
+        },
+      ],
+      gate_summary: { skills: { parked: 1, alone: 1 } },
+      agent_screened: 1,
+      agent_remaining: 0,
+    });
+    const [invocation] = invocations();
+    expect(promptPostings(invocation?.prompt)).toMatchObject([
+      { job_id: id, review: "fit" },
+    ]);
+    const facts = promptFacts(invocation?.prompt);
+    expect(facts).toMatchObject({
+      skills: ["TypeScript", "Library catalog search"],
+      role_families: [
+        {
+          name: "software-engineering",
+          titles: ["Software Engineer"],
+          synonyms: ["Software Developer"],
+        },
+      ],
+      target_seniority: { min: "mid", max: "senior" },
+      headline: "Software Developer",
+      about_me: "I enjoy making public information easier to find.",
+      education: [{ institution: "Example College", qualification: "BSc" }],
+      experience_claims: ["Built a prototype for a community library catalog."],
+      max_years_required: 5,
+    });
+    // Claims go without their evidence notes, and identity never leaves.
+    expect(invocation?.prompt).not.toContain("Portfolio project notes");
+    expect(invocation?.prompt).not.toContain("Alex Example");
+    expect(invocation?.prompt).not.toContain("alex@example.com");
+    expect(invocation?.prompt).toMatch(/flag rather than fail/iu);
+    expect(invocation?.prompt).toMatch(/nice to have/iu);
+  });
+
+  it("holds an English posting in new until reviewed, as with --no-agent", async () => {
+    const id = add(english, "pending");
+    expect(await run("--no-agent")).toMatchObject({
+      screened: 0,
+      agent_remaining: 1,
+      unscreened: [
+        {
+          job_id: id,
+          findings: [
+            {
+              gate: "screening/agent_pending",
+              evidence: expect.stringContaining("--no-agent"),
+            },
+          ],
+        },
+      ],
+    });
+    expect(store.getJob(id)?.status).toBe("new");
+    expect(invocations()).toEqual([]);
+  });
+
+  it("ranks English postings directly when the fit review is off", async () => {
+    configure({ fit_review: "off" });
+    add(english, "direct");
+    expect(await run()).toMatchObject({
+      screened: 1,
+      agent_screened: 0,
+      agent_remaining: 0,
+    });
+    expect(invocations()).toEqual([]);
+  });
+
+  it("sends one combined review for a non-English posting in the same batch", async () => {
+    const german = add(postings.de, "german");
+    const englishId = add(english, "english");
+    findings([]);
+    expect(await run()).toMatchObject({ screened: 2, agent_screened: 2 });
+    const calls = invocations();
+    expect(calls).toHaveLength(1);
+    expect(promptPostings(calls[0]?.prompt)).toMatchObject([
+      { job_id: german, review: "eligibility_and_fit" },
+      { job_id: englishId, review: "fit" },
+    ]);
+  });
+
+  it("keeps the eligibility-only prompt for non-English postings when the fit review is off", async () => {
+    configure({ fit_review: "off" });
+    add(postings.de, "german");
+    await run();
+    const [invocation] = invocations();
+    const [posting] = promptPostings(invocation?.prompt);
+    expect(posting).not.toHaveProperty("review");
+    const facts = promptFacts(invocation?.prompt);
+    expect(Object.keys(facts).sort()).toEqual([
+      "country_of_residence",
+      "languages",
+      "max_years_required",
+      "security_clearances",
+      "willing_to_relocate",
+      "work_authorization",
+    ]);
+  });
+
+  it("fit-reviews a queued non-English posting and keeps its language flag", async () => {
+    configure({ non_english: "queue" });
+    const id = add(postings.de, "queued");
+    findings([]);
+    expect(await run()).toMatchObject({
+      screened: 1,
+      flagged: [
+        {
+          job_id: id,
+          findings: [{ gate: "screening/unscreened_language" }],
+        },
+      ],
+    });
+    expect(promptPostings(invocations()[0]?.prompt)).toMatchObject([
+      { job_id: id, review: "fit" },
+    ]);
+  });
+
+  it("ignores eligibility findings for a fit-only posting", async () => {
+    const quote = "We cannot provide visa sponsorship.";
+    const id = add(`${english}\n${quote}`, "eligible");
+    findings([{ gate: "sponsorship", result: "fail", evidence: quote }]);
+    const result = (await run()) as {
+      flagged: { findings: { source: string }[] }[];
+      parked: { findings: { source: string }[] }[];
+    };
+    expect(result).toMatchObject({ screened: 1, parked: [] });
+    expect(
+      result.flagged
+        .concat(result.parked)
+        .flatMap(({ findings }) =>
+          findings.filter(({ source }) => source === "agent"),
+        ),
+    ).toEqual([]);
+    expect(store.getJob(id)?.status).toBe("screened");
+  });
+
+  it("keeps a role flag eligible and penalizes it in ranking", async () => {
+    const duties = "Write functional specifications for business stakeholders.";
+    const flagged = add(`${english}\n${duties}`, "analyst");
+    findings([{ gate: "role", result: "flag", evidence: duties }]);
+    expect(await run()).toMatchObject({
+      screened: 1,
+      flagged: [
+        {
+          job_id: flagged,
+          findings: expect.arrayContaining([
+            expect.objectContaining({ gate: "role", source: "agent" }),
+          ]),
+        },
+      ],
+    });
+    const seen: string[][] = [];
+    store.rankJobs((job, description, now, latest) => {
+      seen.push(latest.map(({ gate }) => gate));
+      return rankJob(job, description, preferences(), now, undefined, latest);
+    });
+    expect(seen).toEqual([["role"]]);
+    expect(store.getJob(flagged)?.score_breakdown).toMatchObject({
+      fit_flag: -FIT_FLAG_PENALTY,
+    });
+  });
+});
+
+describe("agent fit review excerpt", () => {
+  it("keeps an English requirements section past the opening", async () => {
+    const filler = `${postings.en}
+`.repeat(40);
+    const decoy = "If you have a disability, tell us how we can help.";
+    const section = `What you'll bring:
+- ${golang}`;
+    const description = `${filler}${decoy}
+${filler}${section}`;
+    expect(description.indexOf(section)).toBeGreaterThan(6000);
+    add(description, "long");
+    findings([]);
+    await run();
+    const [posting] = promptPostings(invocations()[0]?.prompt);
+    expect(posting?.description).toContain(golang);
+    expect(posting?.description).not.toContain(decoy);
+  });
+});
+
+describe("agent fit review cache", () => {
+  it("reuses a review and re-reviews when the skills change", async () => {
+    add(english, "cached");
+    findings([]);
+    expect(await run()).toMatchObject({ agent_screened: 1 });
+    expect(await run()).toMatchObject({ agent_screened: 0, screened: 1 });
+    expect(await run("--no-agent")).toMatchObject({
+      agent_screened: 0,
+      screened: 1,
+    });
+    expect(invocations()).toHaveLength(1);
+
+    editProfile((profile) => {
+      profile.skills = ["Golang"];
+    });
+    expect(await run()).toMatchObject({ agent_screened: 1 });
+    expect(invocations()).toHaveLength(2);
+
+    // The CV headline is a fact too.
+    const cv = `${temp.workspace.root}/cv.yaml`;
+    writeFileSync(
+      cv,
+      readFileSync(cv, "utf8").replace(
+        "headline: Software Developer",
+        "headline: Integration Engineer",
+      ),
+    );
+    expect(await run()).toMatchObject({ agent_screened: 1 });
+    expect(promptFacts(invocations()[2]?.prompt).headline).toBe(
+      "Integration Engineer",
+    );
+  });
+
+  it("screens without a headline when the CV cannot load", async () => {
+    writeFileSync(`${temp.workspace.root}/cv.yaml`, "headline: [unclosed");
+    add(english, "no-cv");
+    findings([]);
+    expect(await run()).toMatchObject({ agent_screened: 1, screened: 1 });
+    expect(promptFacts(invocations()[0]?.prompt)).not.toHaveProperty(
+      "headline",
+    );
+  });
+});
+
+describe("fit review schema", () => {
+  it("accepts skills and role gates and rejects unknown gates", () => {
+    const row = (gate: string) => ({
+      jobs: [
+        { job_id: 1, findings: [{ gate, result: "flag", evidence: "x" }] },
+      ],
+    });
+    for (const gate of ["skills", "role", "years", "language"])
+      expect(fitScreenSchema.safeParse(row(gate)).success).toBe(true);
+    expect(fitScreenSchema.safeParse(row("seniority")).success).toBe(false);
+  });
+});
+
+const preferences = () =>
+  preferencesSchema.parse(
+    parse(readFileSync(temp.workspace.preferences, "utf8")),
+  );
