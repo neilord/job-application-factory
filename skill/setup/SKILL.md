@@ -208,8 +208,12 @@ Ask, grouped:
    titles such as "Pflegefachkraft" when the search includes Germany. Include
    short core phrases such as "Backend Engineer" and "Backend Developer" as
    synonyms: matching allows up to two qualifying words inside a term
-   (seniority, programming languages, cloud platforms, or the user's ranking
-   terms) but never other words, and never swaps one word for another. Use the
+   (seniority, cloud platforms, or the user's ranking terms) but never other
+   words, and never swaps one word for another. Programming languages count
+   only when they are in `ranking_terms.stack`, so list every language the
+   user would work in there: with stack `[TypeScript, Go]`, "Senior Backend
+   Golang Engineer" matches "Senior Backend Engineer" but "Senior Backend
+   Python Engineer" does not. Use the
    variant names from the [cv](#cv)
    step for `role_families[].cv_variant`. If they allow unmatched roles, make
    sure the CV step has a usable `default`.

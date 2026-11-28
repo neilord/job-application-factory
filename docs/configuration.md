@@ -53,7 +53,7 @@ country codes such as `US`, and the work modes `remote`, `hybrid`, and `onsite`.
 | `work_authorization.<country>.requires_sponsorship` | Boolean for whether employer sponsorship is required.                                       |
 | `availability.notice_days`                          | Nonnegative integer or `null`.                                                              |
 | `availability.start_date`                           | ISO calendar date `YYYY-MM-DD` or `null`. Quote dates in YAML.                              |
-| `availability.willing_to_relocate`                  | Boolean.                                                                                    |
+| `availability.willing_to_relocate`                  | Boolean. When false, titles requiring a move ("Relocation to Cyprus") fail screening.       |
 | `availability.work_modes`                           | List of work modes the candidate can accept.                                                |
 | `security_clearances`                               | List of current clearances. Defaults to `[]`.                                               |
 | `primary_language`                                  | Optional lowercase ISO 639-1 answer language, such as `en` or `de`.                         |
@@ -153,14 +153,20 @@ inserted-words match must lie within one part of the title, where `/`, `|`,
 `,`, `(`, `)` and a hyphen or dash with spaces on both sides separate parts.
 Every inserted word must be an allowed qualifier: a seniority or level word
 ("Senior", "Sr", "Junior", "Lead", "Principal", "Staff", "Chief", "Mid-Level",
-"II"), a programming language, runtime or frontend framework ("Python", "Go",
-"Java", "Node.js", "C++", ".NET", "SQL", "React"), a cloud platform
-("Cloud", "AWS", "GCP", "Azure", "Kubernetes"), "Software" after a software
+"Intermediate", "II"), a cloud platform ("Cloud", "AWS", "GCP", "Azure",
+"Kubernetes"), "Software" after a software
 discipline ("Backend", "Frontend", "Full Stack", "Web", "Mobile", "iOS",
 "Android", "ML", "AI", "Data", "Platform", "Software"), "Development" after
 one of those disciplines other than "Data" and "Platform" and before
 "Engineer" or "Developer", or one of your own `ranking_terms.stack` and
-`ranking_terms.domain` terms, compared without regard to case. A multi-word
+`ranking_terms.domain` terms, compared without regard to case. Programming
+languages, runtimes and frameworks are not built in: "Python" in "Senior
+Backend Python Engineer" names a different stack, so it counts only when it
+is one of your `ranking_terms.stack` terms. Common spellings of a stack term
+count as that term: `Go`/`Golang`, `Node`/`NodeJS`/`Node.js`,
+`TypeScript`/`TS`, `JavaScript`/`JS`, `.NET`/`dotnet`, `PostgreSQL`/`Postgres`,
+`Ruby`/`Rails`/`Ruby on Rails`/`RoR`, `C#`/`CSharp`, `C++`/`CPP`,
+`React`/`ReactJS`/`React.js` and `Vue`/`VueJS`/`Vue.js`. A multi-word
 term counts each of its words toward the two. Your ranking terms widen title
 matching, so a term that names a different function would let that role in:
 a term containing "Marketing", "Sales", "Operations", "Ops", "Support",
@@ -175,11 +181,12 @@ Engineer" does not match "Product Engineer". The full built-in list is
 words are not checked, except that a testing word ("QA", "QC", "Quality",
 "Assurance", "Test", "Testing", "Tester", "SDET", "Verification",
 "Validation", including dotted forms such as "Q.A.") anywhere in the title
-outside the term's own words fails the match. For example, "Senior Backend
-Python Developer" and "Senior Python Backend Developer" match the synonym
-"Senior Backend Developer", "Software Development Engineer II" matches
-"Software Engineer", and "Senior Backend Java Engineer, Customer Platform"
-matches "Backend Engineer". "Senior Data Engineer" does not match "Senior
+outside the term's own words fails the match. For example, with stack
+`Python`, "Senior Backend Python Developer" and "Senior Python Backend
+Developer" match the synonym "Senior Backend Developer"; with stack
+`TypeScript`, `Go` and `PostgreSQL` they do not, while "Senior Backend Golang
+Engineer" matches "Senior Backend Engineer". "Software Development Engineer
+II" matches "Software Engineer". "Senior Data Engineer" does not match "Senior
 Backend Engineer", "Backend Lead / Data Engineer" does not match "Backend
 Engineer", "Software Safety Engineer" and "Software Development Engineer in
 Test" do not match "Software Engineer", "Product Category Manager" and
@@ -193,8 +200,13 @@ allowlist errs toward rejecting: "Backend Services Engineer" and "Data
 Platform Engineer" do not match "Backend Engineer" or "Data Engineer" unless
 you add the title as a synonym or the word as a ranking term. These rules only
 apply to inserted-words matches: an exact or whole-phrase match, such as
-"Senior QA Data Engineer" for "Data Engineer", still counts. Title exclusions
-still apply to every match.
+"Senior QA Data Engineer" for "Data Engineer", still counts. So does a
+language named outside the matched words: "Backend Engineer (Ruby)" and
+"Senior Java Software Engineer" still match "Backend Engineer" and "Software
+Engineer" whatever your stack, because the matched words are contiguous. Add
+such languages to `exclusions.titles` (for example `Ruby`) when you never
+want them, or dismiss them in queue review. Title exclusions still apply to
+every match.
 Unknown ranking weights are configuration errors.
 `freshness` falls to zero over 30 UTC days. See the
 [scoring contract](CONTRACTS.md#m3-prescreen-and-rank). A cap of zero blocks
@@ -248,7 +260,12 @@ posting are evaluated separately.
 
 Screening parks titles without a role-family match under `FIT/no_role_family`
 unless `allow_unmatched_roles` is enabled. It uses the highest recognizable
-seniority in the title to check the configured band. Run `jaf screen` and
+seniority in the title to check the configured band. "Intermediate", as in
+"Intermediate Backend Engineer", counts as `mid`, like "Mid" and "Mid-Level".
+Numbered levels such as "Engineer II" or "Engineer III" carry no seniority,
+because the same number means different levels at different employers; add
+them under `screening.seniority_terms` if your target employers use one
+ladder. Run `jaf screen` and
 `jaf rank` after changing gates or upgrading from an earlier release so
 previously screened postings are reevaluated.
 

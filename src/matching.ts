@@ -18,17 +18,18 @@ export function hasPhrase(value: string, phrase: string): boolean {
 const TITLE_SEGMENT = /\s+[-\u2013\u2014]\s+|[/|,()]/u;
 
 // Words a spaced match may insert between a term's own words, because they
-// qualify the role without changing it: seniority and level, programming
-// languages, runtimes and frontend frameworks, and major cloud platforms.
-// Anything else inserted, such as "Category" in "Product Category Manager",
-// "Safety" in "Software Safety Engineer" or "Payable" in "Account Payable
-// Executive", fails the match. "Software" and "Development" are allowed only
-// after a software discipline (see SOFTWARE_DISCIPLINES). The user's own
-// ranking_terms.stack and ranking_terms.domain terms are allowed too, unless
-// they name a different function (see FUNCTION_WORDS). "R" is left out
-// because "R&D" splits into "r" and "d", and "Head" because "Head of" is a
-// different role. Entries go through words(), so "Objective-C" is two words
-// and ".NET", "Node.js", "C++" and "C#" keep their symbols.
+// qualify the role without changing it: seniority and level, and major cloud
+// platforms. Anything else inserted, such as "Category" in "Product Category
+// Manager", "Safety" in "Software Safety Engineer" or "Payable" in "Account
+// Payable Executive", fails the match. "Software" and "Development" are
+// allowed only after a software discipline (see SOFTWARE_DISCIPLINES). The
+// user's own ranking_terms.stack and ranking_terms.domain terms are allowed
+// too, unless they name a different function (see FUNCTION_WORDS).
+// Programming languages, runtimes and frameworks are deliberately not built
+// in: "Senior Backend Python Engineer" is a Python role, so it matches "Senior
+// Backend Engineer" only when the user lists Python in ranking_terms.stack
+// (spellings in STACK_ALIASES count as the same term). "Head" is left out
+// because "Head of" is a different role. Entries go through words().
 export const TITLE_QUALIFIERS: readonly string[] = [
   // Seniority and level
   "senior",
@@ -37,6 +38,7 @@ export const TITLE_QUALIFIERS: readonly string[] = [
   "jr",
   "mid",
   "mid level",
+  "intermediate",
   "lead",
   "principal",
   "staff",
@@ -48,41 +50,6 @@ export const TITLE_QUALIFIERS: readonly string[] = [
   "1",
   "2",
   "3",
-  // Languages and runtimes
-  "python",
-  "go",
-  "golang",
-  "java",
-  "kotlin",
-  "scala",
-  "rust",
-  "ruby",
-  "rails",
-  "node",
-  "nodejs",
-  "node.js",
-  "typescript",
-  "javascript",
-  "php",
-  "elixir",
-  "erlang",
-  "clojure",
-  "haskell",
-  "c",
-  "c++",
-  "c#",
-  ".net",
-  "dotnet",
-  "swift",
-  "objective-c",
-  "dart",
-  "perl",
-  "sql",
-  "jvm",
-  // Frontend frameworks
-  "react",
-  "vue",
-  "angular",
   // Cloud platforms
   "cloud",
   "aws",
@@ -90,6 +57,25 @@ export const TITLE_QUALIFIERS: readonly string[] = [
   "azure",
   "kubernetes",
   "k8s",
+];
+
+// Spellings of one stack term. A user's stack or domain term that matches any
+// spelling in a group allows every spelling in it as an inserted word, so
+// stack ["Go"] lets "Senior Golang Backend Engineer" match and stack
+// ["Node.js"] lets "Backend NodeJS Engineer" match. Entries go through
+// words(), so ".NET", "C++" and "Node.js" keep their symbols.
+const STACK_ALIASES: readonly (readonly string[])[] = [
+  ["go", "golang"],
+  ["node", "nodejs", "node.js"],
+  ["typescript", "ts"],
+  ["javascript", "js"],
+  [".net", "dotnet"],
+  ["postgresql", "postgres"],
+  ["ruby", "ruby on rails", "rails", "ror"],
+  ["c#", "csharp"],
+  ["c++", "cpp"],
+  ["react", "reactjs", "react.js"],
+  ["vue", "vuejs", "vue.js"],
 ];
 
 // "Software" qualifies a term word that names a software discipline:
@@ -183,21 +169,36 @@ function normalizeQualifiers(qualifiers: readonly string[]): string[][] {
 
 const BUILT_IN_QUALIFIERS = normalizeQualifiers(TITLE_QUALIFIERS);
 
+const ALIAS_GROUPS = STACK_ALIASES.map((group) =>
+  group.map((alias) => tokens(alias).join(" ")),
+);
+
+// The given terms plus every other spelling of each (see STACK_ALIASES).
+function withAliases(qualifiers: readonly string[]): string[] {
+  const expanded = [...qualifiers];
+  for (const qualifier of qualifiers) {
+    const key = tokens(qualifier).join(" ");
+    const group = ALIAS_GROUPS.find((spellings) => spellings.includes(key));
+    if (group) expanded.push(...group);
+  }
+  return expanded;
+}
+
 // Like hasPhrase, but the phrase's words may be spread out, in order, within
 // one title segment, with at most `maxInserted` words inserted between them in
 // total. Every inserted word must belong to an allowed qualifier: one of
-// TITLE_QUALIFIERS or `qualifiers` (each word of a multi-word qualifier
-// counts; a qualifier containing a FUNCTION_WORDS or TEST_ROLE_WORDS word is
-// ignored), "software" after a SOFTWARE_DISCIPLINES word, or "development"
+// TITLE_QUALIFIERS or `qualifiers` and their STACK_ALIASES spellings (each
+// word of a multi-word qualifier counts; a qualifier containing a
+// FUNCTION_WORDS or TEST_ROLE_WORDS word is ignored), "software" after a SOFTWARE_DISCIPLINES word, or "development"
 // after a DEVELOPMENT_DISCIPLINES word and before "engineer" or "developer".
 // Words before or after the matched words are not checked, except that the
 // title may not contain a testing word (TEST_ROLE_WORDS) outside the phrase's
-// own words. "Senior Backend Python Developer" contains "Senior Backend
-// Developer", but "Senior Data Engineer" does not contain "Senior Backend
-// Engineer", "Backend Lead / Data Engineer" does not contain "Backend
-// Engineer", "Product Category Manager" does not contain "Product Manager",
-// and "Software Development Engineer in Test" does not contain "Software
-// Engineer".
+// own words. With qualifiers ["Python"], "Senior Backend Python Developer"
+// contains "Senior Backend Developer"; without them it does not. "Senior
+// Data Engineer" does not contain "Senior Backend Engineer", "Backend Lead /
+// Data Engineer" does not contain "Backend Engineer", "Product Category
+// Manager" does not contain "Product Manager", and "Software Development
+// Engineer in Test" does not contain "Software Engineer".
 export function hasSpacedPhrase(
   value: string,
   phrase: string,
@@ -214,7 +215,7 @@ export function hasSpacedPhrase(
     )
   )
     return false;
-  const userQualifiers = normalizeQualifiers(qualifiers).filter(
+  const userQualifiers = normalizeQualifiers(withAliases(qualifiers)).filter(
     (qualifier) =>
       !qualifier.some(
         (word) =>

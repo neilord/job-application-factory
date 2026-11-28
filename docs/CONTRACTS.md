@@ -795,7 +795,14 @@ changed result with source `rule` or `agent`. A later pass allows a parked
 job to be ranked.
 
 Gates check closure, description availability, configured title, company
-and specialty exclusions, known work mode, and recognizable title seniority.
+and specialty exclusions, known work mode, and recognizable title seniority
+("Intermediate" is `mid`; numbered levels such as "II" carry none). A title
+that requires a move, such as "- Relocation to Cyprus", "(Relocate to
+Berlin)" or a bare "(Relocation)", fails the `residency` gate when
+`availability.willing_to_relocate` is false, unless the destination names
+the profile's own country or city. A title part that offers relocation
+("Relocation Package", "Relocation support") or remote work as an alternative
+does not.
 Description checks look for explicit language, minimum experience,
 work-authorization, sponsorship, current security-clearance, country
 residency, and application AI-policy requirements. The checks recognize

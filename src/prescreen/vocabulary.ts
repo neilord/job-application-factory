@@ -6,7 +6,11 @@ type Seniority = (typeof seniorityLevels)[number];
 const seniorityTerms: Record<Seniority, string[]> = {
   intern: ["intern", "internship"],
   junior: ["junior", "jr", "júnior"],
-  mid: ["mid", "mid-level", "mid level"],
+  // "Intermediate" is a mid-level title at some employers, such as
+  // "Intermediate Backend Engineer". Numbered levels ("Engineer II", "III")
+  // are not mapped: the same number means junior at one company and senior at
+  // another, so add them under screening.seniority_terms if needed.
+  mid: ["mid", "mid-level", "mid level", "intermediate"],
   senior: ["senior", "sr", "sênior", "sénior"],
   staff: ["staff"],
   principal: ["principal"],
