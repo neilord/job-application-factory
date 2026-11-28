@@ -237,7 +237,7 @@ it("migrates a version-one database with a manually seeded job", () => {
         added_by: "test",
       });
       expect(store.refreshBoard(board, [], src).closed).toBe(0);
-      expect(Store.check(temp.workspace)).toEqual({ schema_version: 5 });
+      expect(Store.check(temp.workspace)).toEqual({ schema_version: 6 });
       expect(store.getJob(1)).toMatchObject({
         status: "ready",
         score: 3,
