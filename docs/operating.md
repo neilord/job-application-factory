@@ -96,7 +96,11 @@ the shipped template. If you stopped the workspace, setup reports
    at most `agent_limit` per run, with each review cached. Postings awaiting
    that review stay out of the queue, including after `jaf screen --no-agent`
    or when the agent is unavailable; run `jaf screen` again until
-   `agent_remaining` is 0. Fill `skills` in `profile.yaml` so the review has
+   `agent_remaining` is 0. The first `jaf screen` after upgrading to the fit
+   review, or after editing skills, role families, seniority, `about_me`,
+   education, experience claims or the CV headline, sends every
+   rule-passing posting back for review, so the queue empties and refills
+   over several runs. Fill `skills` in `profile.yaml` so the review has
    something to compare against. See the [manual posting commands](CONTRACTS.md#manual-postings-and-queue-review).
 8. **Inspect the queue.** Run `jaf queue` to preview jobs eligible for a
    claim and review them with the candidate. Dismiss individual jobs with

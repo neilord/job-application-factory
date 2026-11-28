@@ -474,7 +474,8 @@ it.each([
       screened: 1,
       agent_screened: 0,
       agent_remaining: 2,
-      agent_failed: 1,
+      // Unusable output is retried per posting until two fail in a row.
+      agent_failed: mode === "screen-incomplete" ? 2 : 1,
       warnings: [expect.stringContaining(reason)],
       unscreened: [german, french].map((job_id) => ({
         job_id,
@@ -492,7 +493,9 @@ it.each([
     );
     expect(store.getJob(german)?.status).toBe("new");
     expect(store.getJob(french)?.status).toBe("new");
-    expect(invocations()).toHaveLength(mode === "missing" ? 0 : 1);
+    expect(invocations()).toHaveLength(
+      mode === "missing" ? 0 : mode === "screen-incomplete" ? 2 : 1,
+    );
   },
 );
 

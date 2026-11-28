@@ -2,10 +2,19 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parse, stringify } from "yaml";
 import { command } from "../src/cli/commands/screen.js";
-import { preferencesSchema, prepareWorkspace } from "../src/config/index.js";
-import { fitScreenSchema } from "../src/prescreen/agent.js";
+import {
+  loadConfig,
+  preferencesSchema,
+  prepareWorkspace,
+} from "../src/config/index.js";
+import {
+  agentScreenInput,
+  candidateFacts,
+  fitScreenSchema,
+} from "../src/prescreen/agent.js";
 import { FIT_FLAG_PENALTY, rankJob } from "../src/rank/index.js";
 import { Store } from "../src/store/index.js";
+import type { Job, JobSnapshot } from "../src/store/types.js";
 import { fakeAgents } from "./fake-agent.js";
 import { postings } from "./fixtures/posting-languages.js";
 import { seed, temporaryWorkspace } from "./workspace.js";
@@ -88,6 +97,9 @@ const promptFacts = (prompt = "") =>
 
 const findings = (value: object[]) =>
   vi.stubEnv("JAF_TEST_SCREEN_FINDINGS", JSON.stringify(value));
+
+const GOLDEN_HASH =
+  "0a83f24eca3fe5b50760ce0838cf7d8129e9c3e531ac7dd7d1e21d45b93a3ef6";
 
 const golang = "5+ years of full-stack development with Golang is required.";
 const english = `${postings.en}\nRequirements:\n- ${golang}`;
@@ -323,14 +335,110 @@ describe("agent fit review cache", () => {
     );
   });
 
-  it("screens without a headline when the CV cannot load", async () => {
+  it("screens without a headline and warns when the CV is not valid YAML", async () => {
     writeFileSync(`${temp.workspace.root}/cv.yaml`, "headline: [unclosed");
     add(english, "no-cv");
     findings([]);
-    expect(await run()).toMatchObject({ agent_screened: 1, screened: 1 });
+    expect(await run()).toMatchObject({
+      agent_screened: 1,
+      screened: 1,
+      warnings: [expect.stringContaining("CV headline could not be read")],
+    });
     expect(promptFacts(invocations()[0]?.prompt)).not.toHaveProperty(
       "headline",
     );
+  });
+
+  it("keeps the cache when an unrelated CV field is invalid", async () => {
+    add(english, "stable");
+    findings([]);
+    expect(await run()).toMatchObject({ agent_screened: 1 });
+    const cv = `${temp.workspace.root}/cv.yaml`;
+    writeFileSync(cv, `${readFileSync(cv, "utf8")}\nunknown_field: true\n`);
+    expect(await run()).toMatchObject({
+      agent_screened: 0,
+      screened: 1,
+      warnings: [],
+    });
+    expect(invocations()).toHaveLength(1);
+  });
+
+  it("keeps the eligibility-only cache key byte-identical when the fit review is off", () => {
+    configure({ fit_review: "off" });
+    const facts = candidateFacts(loadConfig(temp.workspace));
+    const job = {
+      id: 7,
+      title: "Software Engineer",
+      location: "Remote",
+    } as Job;
+    const snapshot = {
+      id: 3,
+      description: postings.de,
+      language: "de",
+      hash: "fictional-snapshot-hash",
+    } as JobSnapshot;
+    // Computed with the eligibility-only review that predates fit reviews.
+    expect(agentScreenInput(facts, job, snapshot).hash).toBe(GOLDEN_HASH);
+  });
+});
+
+describe("agent fit review failures", () => {
+  it("keeps English postings pending when the agent cannot run", async () => {
+    vi.stubEnv("JAF_TEST_AGENT_MODE", "limit");
+    const first = add(english, "first");
+    const second = add(english, "second");
+    const result = await run();
+    expect(result).toMatchObject({
+      screened: 0,
+      agent_screened: 0,
+      agent_failed: 2,
+      agent_remaining: 2,
+      warnings: [expect.stringContaining("usage limit")],
+      unscreened: [first, second].map((job_id) => ({
+        job_id,
+        findings: [{ gate: "screening/agent_pending" }],
+      })),
+    });
+    for (const id of [first, second])
+      expect(store.getJob(id)?.status).toBe("new");
+    expect(invocations()).toHaveLength(1);
+  });
+
+  it("retries a batch one posting at a time so one bad posting cannot stall the queue", async () => {
+    vi.stubEnv("JAF_TEST_SCREEN_DROP_TITLE", "Confusing");
+    const before = add(english, "before", "Software Engineer A");
+    const poison = add(english, "poison", "Software Engineer, Confusing");
+    const after = add(english, "after", "Software Engineer B");
+    findings([]);
+    const result = await run();
+    expect(result).toMatchObject({
+      screened: 2,
+      agent_screened: 2,
+      agent_failed: 1,
+      agent_remaining: 1,
+      unscreened: [{ job_id: poison }],
+      warnings: [expect.stringContaining("exactly one result per posting")],
+    });
+    expect(store.getJob(before)?.status).toBe("screened");
+    expect(store.getJob(after)?.status).toBe("screened");
+    expect(store.getJob(poison)?.status).toBe("new");
+    // The batch, then each posting alone.
+    expect(
+      invocations().map(({ prompt }) => promptPostings(prompt).length),
+    ).toEqual([3, 1, 1, 1]);
+  });
+
+  it("stops after two single-posting output failures in a row", async () => {
+    vi.stubEnv("JAF_TEST_AGENT_MODE", "screen-incomplete");
+    const ids = ["a", "b", "c", "d"].map((id) => add(english, id));
+    expect(await run()).toMatchObject({
+      screened: 0,
+      agent_screened: 0,
+      agent_failed: 2,
+      agent_remaining: 4,
+    });
+    for (const id of ids) expect(store.getJob(id)?.status).toBe("new");
+    expect(invocations()).toHaveLength(3);
   });
 });
 

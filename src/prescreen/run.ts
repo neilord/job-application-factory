@@ -2,6 +2,7 @@ import type { Config } from "../config/index.js";
 import type { Store } from "../store/index.js";
 import type { Job, ScreenDecision, ScreenFinding } from "../store/types.js";
 import {
+  AgentOutputError,
   agentScreenInput,
   candidateFacts,
   type ReviewScope,
@@ -39,7 +40,10 @@ export async function screenPostings(
   config: Config,
   noAgent: boolean,
   nearMisses = NEAR_MISS_LIMIT,
-  { headline }: { headline?: string | undefined } = {},
+  {
+    headline,
+    warning,
+  }: { headline?: string | undefined; warning?: string | undefined } = {},
 ) {
   const { screening, workers } = config.preferences;
   const fitReview = screening.fit_review === "agent";
@@ -127,7 +131,7 @@ export async function screenPostings(
       .map((row) => [row.job_id, row]),
   );
 
-  const warnings: string[] = [];
+  const warnings: string[] = warning ? [warning] : [];
   let agent_screened = 0;
   let agent_failed = 0;
   let superseded = 0;
@@ -153,27 +157,50 @@ export async function screenPostings(
     return true;
   };
 
-  for (let i = 0; i < scheduled.length; i += screening.agent_batch_size) {
-    const batch = scheduled.slice(i, i + screening.agent_batch_size);
+  // Batches run in job-id order. When the agent cannot run at all, every
+  // remaining posting stays pending. When it runs but its output for a batch
+  // is unusable, which a single posting can cause, the batch's postings are
+  // retried one at a time so that posting cannot hold back the rest of the
+  // queue. Two single-posting failures in a row mean the problem is not one
+  // posting, and the run stops there.
+  const queue: (typeof scheduled)[] = [];
+  for (let i = 0; i < scheduled.length; i += screening.agent_batch_size)
+    queue.push(scheduled.slice(i, i + screening.agent_batch_size));
+  const failure = (message: string) => {
+    if (!warnings.includes(message)) warnings.push(message);
+    return message.split("\n", 1)[0] ?? message;
+  };
+  let outputFailures = 0;
+  for (let unit = queue.shift(); unit; unit = queue.shift()) {
     let screened: Awaited<ReturnType<typeof screenBatch>>;
     try {
       screened = await screenBatch(
-        batch.map(({ input }) => input),
+        unit.map(({ input }) => input),
         facts,
         workers,
       );
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      warnings.push(message);
-      agent_failed += batch.length;
-      for (const candidate of scheduled.slice(i))
-        finish(
-          candidate,
-          pending(candidate.rules, message.split("\n", 1)[0] ?? message),
-        );
+      const reason = failure(message);
+      if (error instanceof AgentOutputError) {
+        if (unit.length > 1) {
+          queue.unshift(...unit.map((candidate) => [candidate]));
+          continue;
+        }
+        if (++outputFailures < 2) {
+          agent_failed += unit.length;
+          for (const candidate of unit)
+            finish(candidate, pending(candidate.rules, reason));
+          continue;
+        }
+      }
+      agent_failed += unit.length;
+      for (const candidate of [unit, ...queue].flat())
+        finish(candidate, pending(candidate.rules, reason));
       break;
     }
-    for (const candidate of batch) {
+    outputFailures = 0;
+    for (const candidate of unit) {
       const findings = screened.get(candidate.job.id);
       if (
         findings &&

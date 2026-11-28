@@ -491,14 +491,16 @@ include `Júnior`, `Sênior`, and `Sénior`. Record any actual clearances in
 
 Agent review uses `workers.agent`, `workers.model`, and `workers.effort` and
 counts toward the configured agent's usage. Each batch sends excerpts from
-the postings and the candidate facts needed to check eligibility. For long
+the postings and the candidate facts needed to check eligibility (and, with
+the [fit review](#fit-review), fit). For long
 descriptions jaf sends the first 6,000 characters unbroken and adds up to
 4,000 characters from later requirement and qualification sections. Partial reviews and unverifiable
 quotes are flagged. Flagged jobs can rank and queue, and the worker checks
 the live posting. Run
 `jaf screen --no-agent` to use local rules and any applicable cached reviews
 without a new agent call. Jobs still requiring agent review stay out of the
-queue. See the [screening contract](CONTRACTS.md#m3-prescreen-and-rank).
+queue; with the default `fit_review: agent` that is every rule-passing
+posting without a cached review, English ones included. See the [screening contract](CONTRACTS.md#m3-prescreen-and-rank).
 
 ### Fit review
 
@@ -531,9 +533,22 @@ facts re-reviews postings on the next `jaf screen`.
 Cost: one agent call per `agent_batch_size` postings (10 by default), at most
 `agent_limit` postings per run (50 by default), and each review is cached per
 posting snapshot and inputs, so later runs only review new or changed
-postings. With `--no-agent` or an unavailable agent, newly discovered
-postings stay out of the queue until reviewed. Set `fit_review: off` to rank
-rule-passing postings directly, as before.
+postings. If the agent's output for a batch is unusable, jaf retries that
+batch one posting at a time, so one posting cannot hold back the rest; two
+single-posting failures in a row end the run, as does an agent that cannot
+run at all. With `--no-agent` or an unavailable agent, postings without a
+cached review stay out of the queue until reviewed. Set `fit_review: off` to
+rank rule-passing postings directly, as before.
+
+**After upgrading, or after editing any fit fact**, expect the queue to
+shrink before it refills. No posting has a cached fit review yet (or the
+edit changed the cache key), so the next `jaf screen` moves every previously
+screened rule-passing posting back to `new` with `screening/agent_pending`,
+and reviews at most `agent_limit` of them per run. Run `jaf screen` (not
+`--no-agent`) repeatedly, or temporarily raise `screening.agent_limit`, until
+`agent_remaining` is 0. Editing `cv.yaml` changes the key only through its
+`headline`; if `cv.yaml` cannot be parsed, `jaf screen` warns and reviews run
+without the headline.
 
 ## Canonical CV (`cv.yaml` in the template)
 

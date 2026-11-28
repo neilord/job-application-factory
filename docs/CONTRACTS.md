@@ -1065,8 +1065,10 @@ as a heading: one that ends with a colon, is a recognized heading (with or
 without a bullet or number such as "2. Requirements"), or opens with a
 requirement heading phrase such as "What you need to succeed". An offer of language
 classes, lessons or courses is not a language requirement unless the same
-part of the clause states a proficiency level. English and low-confidence
-descriptions use the rule result. For confidently non-English descriptions with no rule failure,
+part of the clause states a proficiency level. For English and
+low-confidence descriptions the rule result decides the eligibility gates;
+with the default `screening.fit_review: agent` they still get the agent fit
+review described below before ranking. For confidently non-English descriptions with no rule failure,
 `screening.non_english: queue` adds the flag `screening/unscreened_language`
 and allows ranking, and `park` blocks with `screening/unsupported_language`.
 In the default `agent` mode, a structured review checks language proficiency,
@@ -1120,7 +1122,17 @@ similar) to the excerpt cues. The cache key also covers the review scope, so
 a change to any fact, the CV headline, or the scope re-reviews the posting.
 With `fit_review: off` the prompt, schema, facts, excerpt, and cache keys are
 exactly those of the eligibility-only review, and English postings that pass
-the rules are not sent to the agent. Expected cost: one agent call per
+the rules are not sent to the agent. When a batch fails because the agent's
+output is unusable (not JSON, the wrong shape, or not exactly one result per
+posting), its postings are retried one per call; a posting whose own call
+fails stays pending and counts in `agent_failed`, and two such failures in a
+row, or any failure to run the agent, leave every remaining posting pending
+for the run. Repeated identical warnings are reported once. Because the fit
+review now covers every rule-passing posting, the first `screen` after
+enabling it (or after a fact changes) returns previously screened postings
+to `new` until their review completes. Only the CV `headline` is read for the
+facts, so other `cv.yaml` errors do not change cache keys; a `cv.yaml` that
+cannot be read or parsed adds a warning and omits the headline. Expected cost: one agent call per
 `agent_batch_size` postings (10 by default) for up to `agent_limit` postings
 (50 by default) per run; only new or changed postings are reviewed again.
 
@@ -1155,7 +1167,7 @@ The JSON response includes these fields.
 | `unscreened`      | Postings awaiting agent review, with a finding explaining the reason.                      |
 | `agent_screened`  | Count of newly completed agent reviews in this run, including failures found by the agent. |
 | `agent_remaining` | Count of jobs left awaiting agent review for any reason.                                   |
-| `agent_failed`    | Count of jobs in an agent batch that failed to return usable results.                      |
+| `agent_failed`    | Count of jobs whose last agent call failed to return usable results (later jobs deferred). |
 | `warnings`        | Agent failures or reviews superseded by a concurrent update.                               |
 
 In `gate_summary`, `parked` counts the parked postings with a failing
@@ -1200,14 +1212,13 @@ Each signal contributes its value times its weight. Omitted weights are
 zero. When the latest screen of a posting has a `skills` or `role` flag from
 the fit review, `score_breakdown` also has `fit_flag: -1` (the
 `FIT_FLAG_PENALTY` in `src/rank`), applied once however many such flags
-there are. With the example weights (role family 3, geography 2, freshness
-
-1. it equals 30 days of freshness, so a flagged posting ranks below
-   unflagged postings of similar score but above one missing the role family or
-   geography signal. The key is absent otherwise. Stack and domain terms default to empty lists. Existing
-   `profile.yaml` and `preferences.yaml` files can omit the new settings.
-   Run `screen` followed by `rank` after editing gates or ranking
-   preferences or adding manual postings.
+there are. With the example weights (role family weight 3, geography
+weight 2, freshness weight 1), the penalty equals 30 days of freshness, so a
+flagged posting ranks below unflagged postings of similar score but above one
+missing the role family or geography signal. The key is absent otherwise.
+Stack and domain terms default to empty lists. Existing `profile.yaml` and
+`preferences.yaml` files can omit the new settings. Run `screen` followed by
+`rank` after editing gates or ranking preferences or adding manual postings.
 
 `queue` previews up to 20 jobs by default. It uses the same eligibility
 checks as the next claim, including caps, duplicate guards, ATS holds, and

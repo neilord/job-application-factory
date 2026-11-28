@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { constants } from "node:fs";
+import { constants, readFileSync } from "node:fs";
 import {
   lstat,
   mkdir,
@@ -12,6 +12,7 @@ import {
 } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseDocument } from "yaml";
 import {
   type ConfigIssue,
   loadYamlConfig,
@@ -38,6 +39,42 @@ export function loadCVSource(
 ) {
   const source = resolve(workspace.root, profile.canonical_cv_source);
   return { source, cv: loadYamlConfig(source, cvSchema) };
+}
+
+/**
+ * Reads only the CV headline, for the screening fit review. Unlike
+ * `loadCVSource` it ignores the rest of the file, so an unrelated schema
+ * error in cv.yaml (say, mid-edit) leaves the headline, and therefore every
+ * fit-review cache key, unchanged. A file that cannot be read or parsed as
+ * YAML returns a warning instead of a headline.
+ */
+export function loadCVHeadline(
+  workspace: WorkspacePaths,
+  profile: ProfileConfig,
+): { headline?: string; warning?: string } {
+  const source = resolve(workspace.root, profile.canonical_cv_source);
+  const failed = (reason: string) => ({
+    warning: `The CV headline could not be read (${reason}). Fit reviews omit it until ${profile.canonical_cv_source} is fixed, so postings whose cached review included it are reviewed again.`,
+  });
+  let text: string;
+  try {
+    text = readFileSync(source, "utf8");
+  } catch (error) {
+    return failed((error as NodeJS.ErrnoException).code ?? "unreadable");
+  }
+  const document = parseDocument(text, { prettyErrors: false });
+  if (document.errors.length > 0) return failed("invalid YAML");
+  let value: unknown;
+  try {
+    value = document.toJS();
+  } catch {
+    return failed("invalid YAML");
+  }
+  if (value === null || typeof value !== "object" || Array.isArray(value))
+    return failed("not a mapping");
+  const headline = (value as { headline?: unknown }).headline;
+  if (typeof headline !== "string" || !headline.trim()) return {};
+  return { headline: headline.trim() };
 }
 
 const templateCV = fileURLToPath(

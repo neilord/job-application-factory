@@ -227,6 +227,14 @@ function normalizedEvidence(text: string) {
   ).toLowerCase();
 }
 
+/**
+ * The agent ran but its output was unusable for this batch (not JSON, the
+ * wrong shape, or not one result per posting). Unlike a failure to run the
+ * agent at all, this can be caused by a single posting, so the caller retries
+ * the batch's postings one at a time.
+ */
+export class AgentOutputError extends Error {}
+
 export async function screenBatch(
   batch: ReturnType<typeof agentScreenInput>[],
   facts: CandidateFacts,
@@ -248,18 +256,18 @@ ${JSON.stringify(batch.map(({ posting }) => posting))}`,
   try {
     output = JSON.parse(raw);
   } catch {
-    throw new Error("Screening agent did not return valid JSON.");
+    throw new AgentOutputError("Screening agent did not return valid JSON.");
   }
   const parsed = schema.safeParse(output);
   if (!parsed.success)
-    throw new Error(
+    throw new AgentOutputError(
       "Screening agent output did not match the required schema.",
     );
   const jobs = new Map(
     parsed.data.jobs.map((row) => [row.job_id, row.findings]),
   );
   if (jobs.size !== parsed.data.jobs.length || jobs.size !== batch.length)
-    throw new Error(
+    throw new AgentOutputError(
       "Screening agent did not return exactly one result per posting.",
     );
 
@@ -267,7 +275,7 @@ ${JSON.stringify(batch.map(({ posting }) => posting))}`,
   for (const { posting, description, reviewed, scope } of batch) {
     const findings = jobs.get(posting.job_id);
     if (!findings)
-      throw new Error(
+      throw new AgentOutputError(
         "Screening agent returned a result for an unexpected job ID.",
       );
     const texts = [description, posting.title].map(normalizedEvidence);
