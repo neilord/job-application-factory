@@ -219,7 +219,9 @@ Ask, grouped:
    places, `[]` for no remote geography matches, or a list of countries,
    cities, and aliases. Include `anywhere` if they accept worldwide remote
    roles, including postings labeled only `Remote`. A posting can offer
-   both a location and remote work as separate choices. Add
+   both a location and remote work as separate choices. A home city in
+   `geographies` also matches postings labeled only with its country when no
+   work mode is known. Add
    `geography_aliases` for user-specific places that need a
    country mapping. Confirm whether geography is a preference
    (`geography_mode: rank`) or a hard filter (`require`), and ask which
@@ -301,7 +303,10 @@ For employer sites and boards jaf cannot discover, add only postings that
 match the user's preferences. Use `jaf jobs add --json <file>` or pass
 `--company`, `--title`, `--url`, and `--description-file` to `jaf jobs add`.
 Capture the posting text and include the application URL, location, and
-work mode when the posting gives them. Manual postings enter the same
+work mode when the posting gives them. Without a work mode, screening infers
+one for geography from explicit statements such as `100% remote` or
+`#LI-Hybrid`, and a bare country label can match a city in that country.
+Manual postings enter the same
 screening and ranking flow. See the [manual posting commands](../../docs/CONTRACTS.md#manual-postings-and-queue-review).
 
 ## queue

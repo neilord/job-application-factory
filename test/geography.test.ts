@@ -372,7 +372,7 @@ describe("authorization and remote scope", () => {
     (geography_mode) => {
       const job = {
         ...baseJob,
-        location: "Berlin, Germany; Remote",
+        location: "Berlin, Germany (Hybrid); Remote",
         work_mode: "remote" as const,
       };
       const mode = {
@@ -412,6 +412,18 @@ describe("authorization and remote scope", () => {
           }),
         ).toMatchObject([{ gate: "geography", result: "fail" }]);
       }
+      // An unlabeled segment inherits the remote posting's work mode, so
+      // Berlin is checked against the remote list rather than as an office.
+      const untagged = "Berlin, Germany; Remote";
+      expect(geographyScore(untagged, mode, "remote")).toBe(0);
+      expect(
+        geographyScore(
+          untagged,
+          { ...mode, remote_geographies: ["DE"] },
+          "remote",
+        ),
+      ).toBe(2);
+      expect(geographyScore(untagged, mode, null)).toBe(2);
     },
   );
 

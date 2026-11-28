@@ -257,9 +257,10 @@ previously screened postings are reevaluated.
 Use uppercase ISO country codes, country names, city names, or the aliases below.
 Jaf evaluates semicolon-separated location segments individually. For example,
 `Berlin, Germany; Remote` checks Berlin as a local option and Remote as a
-worldwide option. When a multi-location label gives explicit work modes,
-unlabeled segments are local. When all segments are unlabeled, they inherit the
-posting's work mode. Remote segments use `remote_geographies`. The default
+worldwide option. A segment labeled `Remote`, `Hybrid`, or `Onsite` keeps its
+own label. Unlabeled segments inherit the posting's work mode, so in
+`UK (Remote); EMEA` a remote posting reads EMEA as remote. They are local only
+when no work mode is known. Remote segments use `remote_geographies`. The default
 `null` reuses `geographies`. Unrestricted
 remote labels such as `Remote`, `Worldwide`, or `Anywhere` match only when
 the effective remote list includes `anywhere`. For a scoped remote posting,
@@ -270,9 +271,32 @@ remote role listed in Madrid, Spain, and a worldwide role.
 Onsite and hybrid segments use `geographies`. An empty `geographies` list
 imposes no onsite or hybrid geography requirement. A city preference such as
 `Lisbon` can match the city itself for onsite and hybrid work and resolves to
-Portugal for remote country matching. A country or region preference matches
+Portugal for remote country matching. When neither the posting nor the segment
+states a work mode, a city preference also matches a segment that names only
+its own country, so `Lisbon` matches `Portugal; Spain`. A different city in
+that country (`Porto, Portugal`) or another country never matches, and the
+candidate still needs authorization for the country. A country or region preference matches
 any of its resolved countries. Lists joined by `or` or `and` resolve all named
 alternatives. Complete place names such as `Trinidad and Tobago` stay intact.
+
+Some feeds, such as Greenhouse, never give a work mode. When the feed gives
+none, screening and ranking infer one from explicit statements in the
+description, for geography only:
+
+- Remote: `#LI-Remote`, `100% remote`, `fully remote`, `remote-first`, a
+  `remote-only` company or role, `this role is remote`,
+  `this is a remote position`, and `work remotely from anywhere in`.
+- Hybrid: `#LI-Hybrid`, or `hybrid role` in a sentence about the office or
+  days per week.
+- Onsite: `#LI-Onsite` and `on-site role`.
+
+A remote phrase is ignored in a sentence that also says `but`, `however`,
+`except`, `although`, `unless`, `hybrid`, `on-site`, `in-office`, or `office`
+(LinkedIn's `#LI-Remote` tag always counts). A denial such as `not a remote position`
+or `we do not offer remote-only roles` rules out remote. Conflicting markers
+infer nothing. The inferred mode is never stored and never replaces a work
+mode from the feed. The `work_mode` gate and ranking signal read only the
+feed's work mode.
 
 In `require` mode, at least one segment must meet its geography settings.
 An effective remote list of `[]` rules out remote segments. In `rank` mode,

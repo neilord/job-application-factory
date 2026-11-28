@@ -806,12 +806,21 @@ references leave authorization for later review. A missing description
 parks the job until a subsequent discovery run supplies one.
 
 Prescreen and rank share the geography matcher. Each semicolon-separated
-location segment is evaluated individually. Remote segments use
+location segment is evaluated individually. The matcher uses the posting's
+`work_mode`, or, when the feed gives none, a mode inferred from explicit
+description markers such as `#LI-Remote`, `100% remote`, or `#LI-Hybrid`.
+Denials such as `we do not offer remote-only roles` rule out remote, and
+conflicting markers infer nothing. The inferred mode is not stored, and the
+`work_mode` gate and ranking signal use only the stored value. A segment
+labeled with a work mode keeps it; unlabeled segments inherit the posting's
+mode. Remote segments use
 `remote_geographies` (`null` defaults to `geographies`). An empty effective
 remote list matches no remote segments. Unrestricted remote work, including a
 bare `Remote` segment, matches only `anywhere`. Scoped remote locations require
 an intersection of resolved countries. Onsite and hybrid segments use
 `geographies`. An empty list imposes no geography requirement on them.
+With no known work mode, a city preference also matches a segment that names
+only the city's country.
 One matching segment earns geography points. In `require` mode, the gate
 fails if no segment meets its geography settings. Location-based work
 authorization uses the countries in the segments that meet those settings.

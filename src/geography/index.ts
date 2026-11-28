@@ -241,6 +241,20 @@ function namesPlace(scope: string, key: string, names: readonly string[]) {
   );
 }
 
+// The work mode a location label states for itself, such as "London (Hybrid)".
+function segmentMode(location: string): Job["work_mode"] {
+  const modes = new Set<NonNullable<Job["work_mode"]>>();
+  if (/\bremote\b/iu.test(location)) modes.add("remote");
+  if (/\bhybrid\b/iu.test(location)) modes.add("hybrid");
+  if (/\bon[- ]?site\b/iu.test(location)) modes.add("onsite");
+  return modes.size === 1 ? ([...modes][0] ?? null) : null;
+}
+
+// A place that names only a country, such as "Portugal" in "Portugal; Spain".
+function countryOnly(scope: string, code: string): boolean {
+  return countryCode(scope) === code;
+}
+
 function taggedMode(location: string): boolean {
   return (
     workModeLabel.test(location) ||
@@ -261,6 +275,8 @@ function matchSegment(
   const countries = locations.flatMap(({ countries }) => countries);
   const remote =
     unrestricted || workMode === "remote" || remoteLocation(location);
+  // Neither the posting nor this label says remote, hybrid, or onsite.
+  const unknownMode = workMode === null && segmentMode(location) === null;
   const places = remote
     ? (preferences.remote_geographies ?? preferences.geographies)
     : preferences.geographies;
@@ -288,6 +304,14 @@ function matchSegment(
         )
       )
         return true;
+      // With no stated work mode, a label that names only the city's country
+      // ("Portugal") may include that city. A city elsewhere never matches.
+      if (
+        unknownMode &&
+        city !== undefined &&
+        locations.some(({ scope }) => countryOnly(scope, city))
+      )
+        return true;
       // A city qualified by its country ("Lisbon, Portugal" or "Lisboa, PT").
       const head = placeKey(scopeParts(place)[0] ?? "");
       const headNames = cityNames.get(head);
@@ -299,8 +323,9 @@ function matchSegment(
         qualifier.includes(headCountry) &&
         locations.some(
           ({ scope, countries }) =>
-            countries.includes(headCountry) &&
-            namesPlace(scope, head, headNames),
+            (unknownMode && countryOnly(scope, headCountry)) ||
+            (countries.includes(headCountry) &&
+              namesPlace(scope, head, headNames)),
         )
       );
     }),
@@ -321,8 +346,16 @@ export function postingGeography(
   const aliases = configuredAliases(preferences.geography_aliases);
   const locations = locationSegments(job.location ?? "");
   const mixed = locations.length > 1 && locations.some(taggedMode);
+  // In a mixed list, a tagged segment keeps its own label and an untagged one
+  // inherits the posting's work mode, so "UK (Remote); EMEA" reads EMEA as
+  // remote when the posting is remote.
   const segments = locations.map((location) =>
-    matchSegment(location, mixed ? null : job.work_mode, preferences, aliases),
+    matchSegment(
+      location,
+      mixed && taggedMode(location) ? null : job.work_mode,
+      preferences,
+      aliases,
+    ),
   );
   const matching = segments.filter(
     ({ matches, required }) => matches || !required,

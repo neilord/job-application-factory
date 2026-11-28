@@ -288,6 +288,7 @@ export {
   postingGeography,
   unrestrictedRemote,
 } from "./geography/index.js";
+export { effectiveWorkMode, inferWorkMode } from "./geography/work-mode.js";
 
 type RoleFamily = PreferencesConfig["role_families"][number];
 
