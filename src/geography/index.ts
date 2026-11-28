@@ -230,6 +230,17 @@ export function locationCountries(
   ];
 }
 
+// The preference's own spelling may appear anywhere in the location, but an
+// alternate name must be a whole comma part, so "Frankfurt am Main" does not
+// match "Frankfurt (Oder)".
+function namesPlace(scope: string, key: string, names: readonly string[]) {
+  const parts = scope.split(/\s*,\s*/u).map(placeKey);
+  return (
+    ` ${placeKey(scope)} `.includes(` ${key} `) ||
+    names.some((name) => parts.includes(name))
+  );
+}
+
 function taggedMode(location: string): boolean {
   return (
     workModeLabel.test(location) ||
@@ -268,12 +279,28 @@ function matchSegment(
       if (remote) return city !== undefined && countries.includes(city);
       // Retain local place preferences, such as a specific city within a country.
       const names = cityNames.get(key) ?? [key];
-      return (
+      if (
         key !== "" &&
         locations.some(
           ({ scope, countries }) =>
             (city === undefined || countries.includes(city)) &&
-            names.some((name) => ` ${placeKey(scope)} `.includes(` ${name} `)),
+            namesPlace(scope, key, names),
+        )
+      )
+        return true;
+      // A city qualified by its country ("Lisbon, Portugal" or "Lisboa, PT").
+      const head = placeKey(scopeParts(place)[0] ?? "");
+      const headNames = cityNames.get(head);
+      const headCountry = cityCountries.get(head);
+      const qualifier = countriesInScope(place, aliases);
+      return (
+        headNames !== undefined &&
+        headCountry !== undefined &&
+        qualifier.includes(headCountry) &&
+        locations.some(
+          ({ scope, countries }) =>
+            countries.includes(headCountry) &&
+            namesPlace(scope, head, headNames),
         )
       );
     }),

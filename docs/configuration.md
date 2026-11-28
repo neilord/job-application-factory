@@ -283,8 +283,11 @@ with that same code. Canadian province abbreviations, such as `Toronto, ON`,
 still resolve to Canada. For bare places, the [city table](../src/geography/cities.ts) lists national
 capitals and large metro areas, with selected local spellings. Alternate names
 of one city, such as `Lisbon` and `Lisboa` or `Munich`, `München` and
-`Muenchen`, count as the same place, so a city preference matches postings
-that use any of them. It includes a
+`Muenchen`, count as the same place, so a city preference, bare or qualified
+by its country as in `Lisbon, Portugal`, matches postings that use any of
+them. An alternate name must fill a whole comma-separated part of the posting
+location, so `Frankfurt am Main` does not match `Frankfurt (Oder), Germany`.
+It includes a
 shared name only when one city is clearly dominant, such as bare `Paris`
 for France. Names shared by major cities, such as `Santiago` or `San José`,
 need a country or a configured alias. Unrecognized places have no inferred
