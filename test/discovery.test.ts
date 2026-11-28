@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import { fetchBoard } from "../src/discovery/adapters.js";
+import { fetchBoard, greenhouseApplyUrl } from "../src/discovery/adapters.js";
 import { robotsPolicy } from "../src/discovery/robots.js";
 import { locationCountries } from "../src/geography/index.js";
 import { type Ats, boardSchema } from "../src/registry/schema.js";
@@ -88,6 +88,67 @@ describe("ATS adapters", () => {
       expect(locationCountries(jobs[0]?.location ?? "")).toEqual(countries);
     },
   );
+
+  it.each([
+    [
+      "an employer careers site",
+      "https://example.com/careers/job?gh_jid=152&gh_src=feed",
+      "https://example.com/careers/job?gh_jid=152",
+      "https://job-boards.greenhouse.io/embed/job_app?for=example&token=152",
+    ],
+    [
+      "Greenhouse's hosted board",
+      "https://job-boards.greenhouse.io/example/jobs/152",
+      "https://job-boards.greenhouse.io/example/jobs/152",
+      "https://job-boards.greenhouse.io/embed/job_app?for=example&token=152",
+    ],
+    [
+      "the legacy board host",
+      "https://boards.greenhouse.io/example/jobs/152?gh_jid=152",
+      "https://boards.greenhouse.io/example/jobs/152?gh_jid=152",
+      "https://job-boards.greenhouse.io/embed/job_app?for=example&token=152",
+    ],
+    [
+      "an EU-hosted board",
+      "https://job-boards.eu.greenhouse.io/example/jobs/152",
+      "https://job-boards.eu.greenhouse.io/example/jobs/152",
+      "https://job-boards.eu.greenhouse.io/embed/job_app?for=example&token=152",
+    ],
+  ])(
+    "applies to Greenhouse postings on %s through the hosted form",
+    async (_, absolute, url, apply) => {
+      const payload = fixture("greenhouse") as {
+        jobs: Record<string, unknown>[];
+      };
+      const { jobs } = await fetchBoard(spec("greenhouse"), {
+        json: async () => ({
+          jobs: [{ ...payload.jobs[0], absolute_url: absolute }],
+        }),
+      });
+      expect(jobs[0]).toMatchObject({ url, apply_url: apply });
+    },
+  );
+
+  it("builds the Greenhouse form URL from the board slug and numeric ID", () => {
+    expect(greenhouseApplyUrl("example-co", "4401", null)).toBe(
+      "https://job-boards.greenhouse.io/embed/job_app?for=example-co&token=4401",
+    );
+    expect(greenhouseApplyUrl("example", 4401, "not a url")).toBe(
+      "https://job-boards.greenhouse.io/embed/job_app?for=example&token=4401",
+    );
+    // Only Greenhouse's own EU hosts select the EU form host.
+    expect(
+      greenhouseApplyUrl(
+        "example",
+        1,
+        "https://example.eu.greenhouse.io.test/",
+      ),
+    ).toBe(
+      "https://job-boards.greenhouse.io/embed/job_app?for=example&token=1",
+    );
+    for (const id of ["abc", "1&for=other", "", -3, 1.5, null])
+      expect(greenhouseApplyUrl("example", id, null)).toBeNull();
+  });
 
   it("finishes Lever pagination on the regional host", async () => {
     const posting = (fixture("lever") as Record<string, unknown>[])[0];

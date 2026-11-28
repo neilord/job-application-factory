@@ -41,14 +41,17 @@ const server = createServer(async (request, response) => {
     );
     return;
   }
+  const path = new URL(request.url, "http://fixture").pathname;
   const page =
-    request.url === "/greenhouse"
+    path === "/greenhouse"
       ? "greenhouse"
-      : request.url === "/buttons"
+      : path === "/buttons"
         ? "buttons"
-        : request.url === "/yesno"
+        : path === "/yesno"
           ? "yesno"
-          : "ashby";
+          : path === "/react-select"
+            ? "react-select"
+            : "ashby";
   response.end(await readFile(join(fixtures, `${page}.html`)));
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -57,6 +60,7 @@ const ashby = `${origin}/ashby`;
 const greenhouse = `${origin}/greenhouse`;
 const buttons = `${origin}/buttons`;
 const yesno = `${origin}/yesno`;
+const reactSelect = `${origin}/react-select`;
 
 async function run(args, expected = 0, overrides) {
   let stdout;
@@ -79,10 +83,10 @@ async function run(args, expected = 0, overrides) {
   return JSON.parse(stdout);
 }
 
-async function waitForTitle(targetId, title) {
+async function waitForTitle(targetId, title, overrides) {
   const deadline = performance.now() + 15_000;
   do {
-    const { tabs } = await run(["browser", "tabs"]);
+    const { tabs } = await run(["browser", "tabs"], 0, overrides);
     if (tabs.some((tab) => tab.targetId === targetId && tab.title === title))
       return;
     await setTimeout(100);
@@ -726,8 +730,270 @@ try {
   assert.equal(body.get("source"), "site");
   assert.equal(body.get("consent"), "on");
 
+  // Greenhouse's hosted form: react-select comboboxes, reached through the
+  // job's apply_url while its url is the employer's posting page.
+  const second = { JAF_WORKER: "smoke2" };
+  const run2 = (args, expected = 0) => run(args, expected, second);
+  const rsJob = join(workspace, "react-select-job.json");
+  await writeFile(
+    rsJob,
+    JSON.stringify({
+      company: "Sample Co",
+      title: "Software Engineer",
+      url: `${origin}/careers/software-engineer`,
+      apply_url: reactSelect,
+      description: "Build a library catalog.",
+    }),
+  );
+  const {
+    jobs: [{ job_id: rsJobId }],
+  } = await run(["jobs", "add", "--json", rsJob]);
+  await run(["screen", "--no-agent"]);
+  await run(["rank"]);
+  const rsClaim = await run2(["next", "--claim", "--job", String(rsJobId)]);
+  assert.equal(rsClaim.job.apply_url, reactSelect);
+
+  const { targetId: rsTab } = await run2(["browser", "open", reactSelect]);
+  await waitForTitle(rsTab, "React-select application", second);
+  const rsTarget = ["--tab", rsTab, "--url", reactSelect];
+  const rsInspect = await run2(["form", "inspect", ...rsTarget]);
+  assert.deepEqual(
+    rsInspect.choices.map(({ kind, label, selector, value, options }) => [
+      kind,
+      label,
+      selector,
+      value,
+      options,
+    ]),
+    [
+      [
+        "combobox",
+        "Are you legally authorized to work in Exampleland?*",
+        "#authorized",
+        "",
+        [],
+      ],
+      [
+        "combobox",
+        "Will you now or in the future require sponsorship?*",
+        "#sponsorship",
+        "",
+        [],
+      ],
+      [
+        "combobox",
+        "Have you previously worked for Example Co?*",
+        "#previous",
+        "",
+        [],
+      ],
+      ["combobox", "Country of residence", "#country", "", []],
+      ["combobox", "Location (City)", "#location", "", []],
+    ],
+    JSON.stringify(rsInspect.choices),
+  );
+  assert.equal(byLabel(rsInspect.choices, "Will you now").required, true);
+
+  // An option the list lacks reports the options that opening showed.
+  const rsMissing = await run2(
+    [
+      "form",
+      "fill",
+      ...rsTarget,
+      "--fields",
+      await editsFile("react-select-missing", [
+        {
+          label: "Have you previously worked for Example Co?",
+          choose: "Maybe",
+        },
+      ]),
+    ],
+    7,
+  );
+  assert.match(rsMissing.error.message, /No option matches/);
+  assert.deepEqual(rsMissing.error.details.options, ["Yes", "No"]);
+
+  const rsChoices = [
+    // The menu filters by case-sensitive prefix, so typing this lists nothing.
+    {
+      label: "Are you legally authorized to work in Exampleland?",
+      choose: "yes, i am authorized to work in exampleland",
+    },
+    {
+      label: "Will you now or in the future require sponsorship?",
+      choose: "No",
+    },
+    { label: "Have you previously worked for Example Co?", choose: "No" },
+    // Below the menu's scroll fold.
+    { label: "Country of residence", choose: "Specimenia" },
+    // Options load only after typing.
+    { label: "Location (City)", choose: "Springfield, Exampleland" },
+  ];
+  const rsEdits = await editsFile("react-select", [
+    { selector: "#first_name", value: "Sam Example" },
+    ...rsChoices,
+  ]);
+  const rsFilled = await run2([
+    "form",
+    "fill",
+    ...rsTarget,
+    "--fields",
+    rsEdits,
+  ]);
+  assert.equal(rsFilled.verified, true, JSON.stringify(rsFilled));
+  const rsValues = [
+    "Yes, I am authorized to work in Exampleland",
+    "No",
+    "No",
+    "Specimenia",
+    "Springfield, Exampleland",
+  ];
+  assert.deepEqual(
+    rsFilled.fields.slice(1).map(({ value }) => value),
+    rsValues,
+  );
+  // Each value was committed by a pointer click, the text boxes are empty,
+  // and every menu closed.
+  const rsState = `[
+    [...document.querySelectorAll('input[type=hidden]')].map((input) => input.value),
+    [...document.querySelectorAll('.select__input')].map((input) => input.value),
+    document.querySelectorAll('[role=listbox]').length,
+  ]`;
+  assert.deepEqual(await inPage(rsTab, rsState), [
+    rsValues,
+    ["", "", "", "", ""],
+    0,
+  ]);
+  assert.deepEqual(
+    (await run2(["form", "inspect", ...rsTarget])).choices.map(
+      ({ value }) => value,
+    ),
+    rsValues,
+  );
+
+  // Filling again leaves the committed answers alone, even while a chosen
+  // control keeps focus with its transparent text box.
+  await inPage(
+    rsTab,
+    `window.reopened = 0;
+    document.querySelector('#previous').focus();
+    for (const control of document.querySelectorAll('.select__control'))
+      control.addEventListener('mousedown', () => window.reopened++);`,
+  );
+  assert.equal(
+    await inPage(rsTab, "document.querySelector('#previous').style.opacity"),
+    "0",
+  );
+  const rsAgain = await run2([
+    "form",
+    "fill",
+    ...rsTarget,
+    "--fields",
+    rsEdits,
+  ]);
+  assert.equal(rsAgain.verified, true, JSON.stringify(rsAgain));
+  assert.equal(await inPage(rsTab, "window.reopened"), 0);
+  // Changing an answer reopens the control and replaces the value.
+  const rsChanged = await run2([
+    "form",
+    "fill",
+    ...rsTarget,
+    "--fields",
+    await editsFile("react-select-change", [
+      { label: "Have you previously worked for Example Co?", choose: "Yes" },
+    ]),
+  ]);
+  assert.equal(rsChanged.verified, true, JSON.stringify(rsChanged));
+  const rsMismatch = await run2([
+    "form",
+    "check",
+    ...rsTarget,
+    "--fields",
+    rsEdits,
+  ]);
+  assert.equal(rsMismatch.verified, false);
+  assert.deepEqual(
+    rsMismatch.fields
+      .filter(({ matches }) => !matches)
+      .map(({ value }) => value),
+    ["Yes"],
+  );
+  await run2(["form", "fill", ...rsTarget, "--fields", rsEdits]);
+
+  // The CV attaches on the hosted form because it is the job's apply_url,
+  // but not on another URL of the same site.
+  const cvFile = join(workspace, "fixture-cv.pdf");
+  const embed = `${reactSelect}?for=other&token=1`;
+  const { targetId: embedTab } = await run2(["browser", "open", embed]);
+  await waitForTitle(embedTab, "React-select application", second);
+  const refusedAttach = await run2(
+    [
+      "form",
+      "attach",
+      "--tab",
+      embedTab,
+      "--url",
+      embed,
+      "--selector",
+      "#resume",
+      "--file",
+      cvFile,
+    ],
+    3,
+  );
+  assert.match(refusedAttach.error.message, /matching the tab URL/);
+  const rsAttached = await run2([
+    "form",
+    "attach",
+    ...rsTarget,
+    "--selector",
+    "#resume",
+    "--file",
+    cvFile,
+  ]);
+  assert.equal(rsAttached.attempt_id, rsClaim.attempt_id);
+  assert.equal(rsAttached.verified, true);
+
+  // Submit verifies the react-select answers before clicking.
+  const rsSubmit = [
+    "form",
+    "submit",
+    String(rsClaim.attempt_id),
+    ...rsTarget,
+    "--selector",
+    "#submit_app",
+    "--claim-token",
+    rsClaim.claim_token,
+  ];
+  const rsRefused = await run2(
+    [
+      ...rsSubmit,
+      "--fields",
+      await editsFile("react-select-wrong", [
+        {
+          label: "Will you now or in the future require sponsorship?",
+          choose: "Yes",
+        },
+      ]),
+    ],
+    7,
+  );
+  assert.deepEqual(rsRefused.error.details.mismatches, [
+    "Will you now or in the future require sponsorship?",
+  ]);
+  assert.equal(submissions.length, 1);
+  const rsSubmitted = await run2([...rsSubmit, "--fields", rsEdits]);
+  assert.equal(rsSubmitted.clicked, true);
+  await waitForTitle(rsTab, confirmation, second);
+  assert.equal(submissions.length, 2);
+  const rsBody = new URLSearchParams(submissions[1]);
+  assert.equal(rsBody.get("first_name"), "Sam Example");
+  assert.equal(rsBody.get("sponsorship"), "No");
+  assert.equal(rsBody.get("previous"), "No");
+  assert.equal(rsBody.get("location"), "Springfield, Exampleland");
+
   console.log(
-    "Comboboxes, custom and native radio groups, checkbox groups, button groups, native selects, and guarded choice submission passed.",
+    "Comboboxes, react-select comboboxes, custom and native radio groups, checkbox groups, button groups, native selects, and guarded choice submission passed.",
   );
 } finally {
   try {

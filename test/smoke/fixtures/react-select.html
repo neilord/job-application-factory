@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>React-select application</title>
+<style>
+  /* Greenhouse smooth-scrolls, so a scroll is not finished when it returns. */
+  html { scroll-behavior: smooth; }
+  body { font: 14px sans-serif; margin: 16px; }
+  .intro { height: 1400px; }
+  .field { margin: 24px 0; width: 420px; }
+  .select__control { display: flex; align-items: center; border: 1px solid #888; min-height: 34px; cursor: default; }
+  .select__value-container { display: grid; flex: 1; padding: 2px 8px; }
+  .select__placeholder, .select__single-value, .select__input-container { grid-area: 1 / 1 / 2 / 3; }
+  .select__placeholder { color: #777; }
+  .select__input { border: 0; outline: 0; padding: 0; width: 100%; font: inherit; background: transparent; }
+  .select__menu { position: absolute; z-index: 10; background: #fff; border: 1px solid #888; width: 420px; }
+  .select__menu-list { max-height: 160px; overflow-y: auto; }
+  .select__option { padding: 6px 8px; }
+  .select__menu-notice { padding: 6px 8px; color: #777; }
+  .outro { height: 600px; }
+</style>
+</head>
+<body>
+<h1>Fictional application form</h1>
+<!-- Greenhouse's current form uses react-select comboboxes. Options mount
+     only after a pointer press on the control, typing while closed opens
+     nothing, the menu renders elsewhere in the DOM and closes on blur, and a
+     chosen value is shown beside an emptied (and transparent) text box. -->
+<form id="application_form" method="post">
+  <div class="intro">Fictional posting text for Sam Example.</div>
+  <div class="field">
+    <label for="first_name">First Name</label>
+    <input id="first_name" name="first_name">
+  </div>
+  <div class="field" data-select="authorized" data-label="Are you legally authorized to work in Exampleland?" data-required
+    data-options="Yes, I am authorized to work in Exampleland|No, I am not authorized"></div>
+  <div class="field" data-select="sponsorship" data-label="Will you now or in the future require sponsorship?" data-required
+    data-options="Yes|No"></div>
+  <div class="field" data-select="previous" data-label="Have you previously worked for Example Co?" data-required
+    data-options="Yes|No"></div>
+  <div class="field" data-select="country" data-label="Country of residence"
+    data-options="Exampleland|Fictionland|Nowhereland|Placeholderia|Sampleton|Testovia|Mockistan|Demoland|Specimenia|Notaria|Imaginaria|Pretendia"></div>
+  <div class="field" data-select="location" data-label="Location (City)" data-async
+    data-options="Springfield, Exampleland|Springfield Heights, Fictionland|Shelbyville, Exampleland|Ogdenville, Exampleland"></div>
+  <div class="field">
+    <label for="resume">Resume/CV</label>
+    <input id="resume" name="resume" type="file">
+  </div>
+  <div class="outro"></div>
+  <button type="submit" id="submit_app">Submit application</button>
+</form>
+<script>
+  function reactSelect(field) {
+    const id = field.dataset.select;
+    const all = field.dataset.options.split("|");
+    const async = field.hasAttribute("data-async");
+    const listboxId = `react-select-${id}-listbox`;
+    field.innerHTML = `
+      <label id="${id}-label" for="${id}">${field.dataset.label}${field.hasAttribute("data-required") ? "*" : ""}</label>
+      <div class="select__container">
+        <div class="select__control">
+          <div class="select__value-container">
+            <div class="select__placeholder" id="react-select-${id}-placeholder">Select...</div>
+            <div class="select__input-container">
+              <input class="select__input" id="${id}" type="text" autocomplete="off" role="combobox"
+                aria-autocomplete="list" aria-expanded="false" aria-haspopup="true"
+                aria-labelledby="${id}-label" aria-required="${field.hasAttribute("data-required")}"
+                aria-describedby="react-select-${id}-placeholder">
+            </div>
+          </div>
+          <button type="button" class="icon-button" aria-label="Toggle flyout" tabindex="-1">&#9662;</button>
+        </div>
+        <input type="hidden" name="${id}">
+      </div>`;
+    const control = field.querySelector(".select__control");
+    const input = field.querySelector(".select__input");
+    const hidden = field.querySelector("input[type=hidden]");
+    const placeholder = field.querySelector(".select__placeholder");
+    let menu = null;
+    let chosen = "";
+    let timer;
+
+    function matching(query) {
+      if (async) {
+        if (query.length < 2) return [];
+        const lower = query.toLowerCase();
+        return all.filter((label) => label.toLowerCase().includes(lower));
+      }
+      // A case-sensitive prefix filter: typing "yes" finds nothing.
+      return all.filter((label) => label.startsWith(query));
+    }
+    function render(labels) {
+      if (!menu) return;
+      const list = menu.firstElementChild;
+      list.replaceChildren();
+      if (!labels.length) {
+        const notice = document.createElement("div");
+        notice.className = "select__menu-notice";
+        notice.textContent = async && input.value.length < 2 ? "Type to search" : "No options";
+        list.append(notice);
+      }
+      labels.forEach((label, index) => {
+        const option = document.createElement("div");
+        option.className = "select__option";
+        option.id = `react-select-${id}-option-${index}`;
+        option.setAttribute("role", "option");
+        option.setAttribute("aria-disabled", "false");
+        option.tabIndex = -1;
+        option.textContent = label;
+        option.addEventListener("click", (event) => {
+          // Only a trusted pointer click commits.
+          if (!event.isTrusted) return;
+          chosen = label;
+          hidden.value = label;
+          input.value = "";
+          close();
+          paint();
+        });
+        list.append(option);
+      });
+    }
+    function open() {
+      if (menu) return;
+      menu = document.createElement("div");
+      menu.className = "select__menu";
+      const list = document.createElement("div");
+      list.className = "select__menu-list";
+      list.setAttribute("role", "listbox");
+      list.id = listboxId;
+      menu.append(list);
+      menu.addEventListener("mousedown", (event) => event.preventDefault());
+      const rect = control.getBoundingClientRect();
+      menu.style.left = `${rect.left + scrollX}px`;
+      menu.style.top = `${rect.bottom + scrollY}px`;
+      // A portal: the menu lives at the end of the body.
+      document.body.append(menu);
+      input.setAttribute("aria-expanded", "true");
+      input.setAttribute("aria-controls", listboxId);
+      render(async ? [] : matching(input.value));
+      paint();
+    }
+    function close() {
+      clearTimeout(timer);
+      menu?.remove();
+      menu = null;
+      input.setAttribute("aria-expanded", "false");
+      input.removeAttribute("aria-controls");
+    }
+    function paint() {
+      field.querySelector(".select__single-value")?.remove();
+      placeholder.style.display = chosen || input.value ? "none" : "";
+      if (chosen && !input.value) {
+        const value = document.createElement("div");
+        value.className = "select__single-value";
+        value.textContent = chosen;
+        placeholder.after(value);
+      }
+      // React-select hides the focused text box while it shows a value.
+      input.style.opacity = chosen && !input.value && document.activeElement === input ? "0" : "1";
+    }
+    control.addEventListener("mousedown", (event) => {
+      if (event.target !== input) event.preventDefault();
+      input.focus();
+      if (menu && event.target !== input) close();
+      else open();
+      paint();
+    });
+    input.addEventListener("focus", paint);
+    input.addEventListener("input", () => {
+      // Typing while the menu is closed opens nothing.
+      paint();
+      if (!menu) return;
+      clearTimeout(timer);
+      if (async) timer = setTimeout(() => render(matching(input.value)), 300);
+      else render(matching(input.value));
+    });
+    input.addEventListener("blur", () => {
+      input.value = "";
+      close();
+      paint();
+    });
+  }
+  document.querySelectorAll("[data-select]").forEach(reactSelect);
+</script>
+</body>
+</html>

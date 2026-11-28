@@ -93,6 +93,72 @@ describe("discovery storage", () => {
     });
   });
 
+  it("moves stored Greenhouse jobs to the hosted form and accepts it as the claimed URL", async () => {
+    const greenhouse = { ...spec, ats: "greenhouse" } as const;
+    const employer = "https://example.com/careers/job?gh_jid=4401";
+    const hosted =
+      "https://job-boards.greenhouse.io/embed/job_app?for=example-company&token=4401";
+    const { job } = store.addJob(
+      seed("4401", { ats: "greenhouse", title: "Catalog Engineer" }),
+    );
+    const board = register(greenhouse);
+    const greenhousePosting = {
+      ...posting,
+      ats_job_id: "4401",
+      url: employer,
+      apply_url: employer,
+    };
+    store.refreshBoard(board, [greenhousePosting], src);
+    const claim = store.claimNext({ worker: "w1", caps: { per_company: 3 } });
+    expect(claim?.job.id).toBe(job.id);
+    const attempt = claim?.attempt_id ?? 0;
+    const attach = (url: string) =>
+      store.attachCv(url, "cv.pdf", async () => ({ attachment: null }));
+    // The employer page embeds the form in an iframe; the hosted form is not
+    // yet the claimed URL.
+    await expect(attach(hosted)).rejects.toThrow("one active attempt");
+    await expect(
+      store.attachCv(
+        hosted,
+        "cv.pdf",
+        async () => ({ attachment: null }),
+        attempt,
+      ),
+    ).rejects.toThrow("must match the claimed posting or application URL");
+
+    // The next discovery stores the hosted form while the claim stays open.
+    store.refreshBoard(
+      reload(board),
+      [{ ...greenhousePosting, apply_url: hosted }],
+      src,
+    );
+    expect(store.getJob(job.id)).toMatchObject({
+      url: employer,
+      apply_url: hosted,
+      status: "claimed",
+    });
+    expect((await attach(hosted)).attempt_id).toBe(attempt);
+    expect((await attach(`${hosted}#application`)).attempt_id).toBe(attempt);
+    expect((await attach(employer)).attempt_id).toBe(attempt);
+    for (const other of [
+      "https://job-boards.greenhouse.io/embed/job_app?for=example-company&token=4402",
+      "https://job-boards.greenhouse.io/embed/job_app?for=other-company&token=4401",
+      "https://job-boards.greenhouse.io/example-company/jobs/4401",
+      "https://example.com/careers/job?gh_jid=4402",
+    ])
+      await expect(
+        store.attachCv(
+          other,
+          "cv.pdf",
+          async () => ({ attachment: null }),
+          attempt,
+        ),
+      ).rejects.toThrow("must match the claimed posting or application URL");
+    expect(
+      store.markClick(attempt, hosted, null, { worker: "w1" }).click_marker_at,
+    ).not.toBeNull();
+  });
+
   it("blocks both the original and refreshed titles while claimed and after submission", async () => {
     const board = register(spec);
     const original = store.addJob(

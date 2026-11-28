@@ -167,9 +167,13 @@ interface StepResult {
   committed?: boolean;
   matches?: boolean;
   valid?: boolean;
+  editable?: boolean;
 }
 
 const optionTimeout = 5_000;
+// How long an opened list may show no match before an editable combobox
+// gets a search typed.
+const openTime = 1_000;
 const commitTimeout = 3_000;
 const pollInterval = 100;
 const settleTime = 2_000;
@@ -225,15 +229,33 @@ async function choose(evaluate: Evaluate, input: PageInput, edit: ChoiceEdit) {
     return;
   }
 
+  // The start step opens the list with a click, or types a search when the
+  // control cannot be clicked. An editable combobox gets a search typed once
+  // the open list shows no match (or right away when the edit names one).
+  let typed = result.type !== undefined;
   if (result.type !== undefined) await input.type(result.type);
   else if (result.click) await input.click(result.click);
+  let deadline = performance.now() + optionTimeout;
+  let seen: string | undefined;
+  let since = performance.now();
+  const opened = performance.now();
+  // The open list before a search, reported if the search finds nothing.
+  let listed: StepResult | undefined;
+  const search = async () => {
+    const searched = await step({ phase: "search" });
+    if (searched.type === undefined) return false;
+    await input.type(searched.type);
+    typed = true;
+    deadline = performance.now() + optionTimeout;
+    seen = undefined;
+    since = performance.now();
+    return true;
+  };
+  if (!typed && edit.search !== undefined) await search();
 
   // Wait for the option list to settle after debounced searches. Click a
   // match once two polls agree. Give up early when a non-empty list without a
   // match stays unchanged.
-  const deadline = performance.now() + optionTimeout;
-  let seen: string | undefined;
-  let since = performance.now();
   for (;;) {
     result = await step({ phase: "options" });
     const options = JSON.stringify(result.options ?? []);
@@ -244,11 +266,27 @@ async function choose(evaluate: Evaluate, input: PageInput, edit: ChoiceEdit) {
     const now = performance.now();
     if (options !== seen) since = now;
     seen = options;
+    // Opening showed nothing usable: no list, an empty list (an async
+    // lookup), or a steady list without the option. Search instead.
+    if (
+      !typed &&
+      result.editable &&
+      !result.click &&
+      !result.busy &&
+      now - (result.options?.length ? since : opened) > openTime
+    ) {
+      if (result.options?.length) listed = result;
+      if (await search()) {
+        await sleep(pollInterval);
+        continue;
+      }
+    }
     const settled =
       Boolean(result.options?.length) &&
       !result.busy &&
       now - since > settleTime;
     if (now > deadline || (settled && !result.click)) {
+      if (!result.options?.length && listed) result = listed;
       const message = !result.options?.length
         ? "No options appeared for the combobox."
         : result.ambiguous

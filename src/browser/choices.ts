@@ -171,6 +171,7 @@ export interface Point {
 export type ChoiceStep =
   | { phase: "start" }
   | { phase: "options" }
+  | { phase: "search" }
   | { phase: "commit"; option: string }
   | { phase: "verify" };
 
@@ -379,7 +380,14 @@ export function choiceKit(
               "input:not([type=hidden])",
             ) ?? undefined);
       const element = input ?? candidate;
-      if (found.has(element) || !visible(element)) continue;
+      // React-select makes its focused text box transparent while it shows
+      // the chosen value; the visible wrapper still shows the control.
+      const shown =
+        visible(element) ||
+        (element.checkVisibility({ visibilityProperty: true }) &&
+          element.parentElement !== null &&
+          visible(element.parentElement));
+      if (found.has(element) || !shown) continue;
       if (input?.type === "hidden") continue;
       found.set(element, {
         kind: "combobox",
@@ -608,10 +616,44 @@ export function choiceKit(
     );
   }
 
+  // The combobox's own field wrapper: its nearest ancestors that hold no
+  // other question's control. React-select draws the control, its chosen
+  // value, and its toggle button inside it.
+  function shell(choice: Choice): HTMLElement {
+    let current: HTMLElement = choice.container ?? choice.element;
+    const own = (node: Element) =>
+      node === choice.element ||
+      node === choice.input ||
+      Boolean(choice.container?.contains(node));
+    for (let depth = 0; depth < 4; depth++) {
+      const parent: HTMLElement | null = current.parentElement;
+      if (
+        !parent ||
+        parent === document.body ||
+        !Array.from(parent.querySelectorAll(inputs)).every(own)
+      )
+        break;
+      current = parent;
+    }
+    return current;
+  }
+
+  // React-select empties its text input once an option is chosen and shows
+  // the choice in a sibling "single value" element instead. The placeholder
+  // ("Select...") is never a value.
+  function displayed(choice: Choice): string {
+    const value = shell(choice).querySelector(
+      "[class*=single-value i], [class*=singlevalue i]",
+    );
+    return value && !value.contains(choice.element) && visible(value)
+      ? clean(value.textContent)
+      : "";
+  }
+
   function committed(choice: Choice): ChoiceValue {
     if (choice.kind === "combobox")
       return choice.input
-        ? clean(choice.input.value)
+        ? clean(choice.input.value) || displayed(choice)
         : clean(
             choice.element.getAttribute("aria-valuetext") ??
               choice.element.textContent,
@@ -790,9 +832,18 @@ export function choiceKit(
 
   // Scrolls an element into view and returns its center when a click there
   // reaches the element rather than an overlay. Refuses a click that would
-  // submit a form.
-  function point(element: HTMLElement): Point | { error: string } {
-    element.scrollIntoView({ block: "center", inline: "center" });
+  // submit a form. A hit anywhere inside `within`, such as a combobox's own
+  // field wrapper, also counts. Scrolling is instant, because pages with
+  // `scroll-behavior: smooth` would otherwise report the old position.
+  function point(
+    element: HTMLElement,
+    within: HTMLElement = element,
+  ): Point | { error: string } {
+    element.scrollIntoView({
+      block: "center",
+      inline: "center",
+      behavior: "instant",
+    });
     const rect = element.getBoundingClientRect();
     const x = rect.left + Math.min(rect.width / 2, 20);
     const y = rect.top + rect.height / 2;
@@ -806,7 +857,7 @@ export function choiceKit(
     )
       return { error: "The control is outside the visible page." };
     const hit = document.elementFromPoint(x, y);
-    if (!hit || !(element === hit || element.contains(hit)))
+    if (!hit || !(element.contains(hit) || within.contains(hit)))
       return { error: "Another element covers the control." };
     const activated = [hit.closest("button, input, label"), element];
     if (activated.some((node) => node && submits(node)))
@@ -906,17 +957,25 @@ export function choiceKit(
       active instanceof HTMLElement &&
       (active === choice.element ||
         Boolean(choice.container?.contains(active)));
+    const search = () => {
+      if (!editable(choice) || !choice.input) return {};
+      clearText(choice.input);
+      return { type: edit.search ?? want.labels[0] ?? "" };
+    };
     if (request.phase === "start") {
-      // Leave a committed answer alone, as value edits do.
-      if (!focused && matches(choice, edit.choose)) return { done: true };
-      if (editable(choice) && choice.input) {
-        clearText(choice.input);
-        return { type: edit.search ?? want.labels[0] ?? "" };
-      }
+      // Leave a committed answer alone, as value edits do. Focus matters
+      // only while the text box holds typed text that may not be committed.
+      if ((!focused || !choice.input?.value) && matches(choice, edit.choose))
+        return { done: true };
       if (expanded(choice)) return {};
-      const at = point(choice.element);
-      return "error" in at ? at : { click: at };
+      // Open the list first: react-select style widgets mount their options
+      // only after a pointer press on the control and ignore typing while
+      // closed, and a short Yes/No list may filter to nothing.
+      const at = point(choice.element, shell(choice));
+      if (!("error" in at)) return { click: at };
+      return editable(choice) ? search() : at;
     }
+    if (request.phase === "search") return search();
     if (request.phase === "options") {
       const options = listOptions(choice);
       const names = options.map((option) => option.label);
@@ -926,14 +985,18 @@ export function choiceKit(
         choice.container,
         ...options.map((o) => o.element.closest("[role=listbox]")),
       ].some((element) => element?.getAttribute("aria-busy") === "true");
-      if (!names.length) return { options: names, busy };
+      // The host types a search into an editable combobox when the open
+      // list has no match.
+      const state = {
+        options: names,
+        busy,
+        editable: editable(choice),
+        expanded: expanded(choice),
+      };
+      if (!names.length) return state;
       const found = match(names, want.labels[0] ?? "");
       if (!("index" in found))
-        return {
-          options: names,
-          busy,
-          ambiguous: found.error === "ambiguous",
-        };
+        return { ...state, ambiguous: found.error === "ambiguous" };
       const option = options[found.index] as ChoiceOption;
       if (option.disabled)
         return {
@@ -942,7 +1005,7 @@ export function choiceKit(
         };
       const at = point(option.element);
       if ("error" in at) return { ...at, options: names };
-      return { options: names, click: at, option: option.label };
+      return { ...state, click: at, option: option.label };
     }
     const chosen = request.phase === "commit" ? request.option : "";
     if (!chosen) return {};
