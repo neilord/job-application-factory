@@ -22,6 +22,13 @@ export const regionAliases = [
       "CH",
     ],
   },
+  {
+    names: ["Europe"],
+    countries: `BY BG CZ HU PL MD RO RU SK UA
+      AX DK EE FO FI GG IS IE IM JE LV LT NO SJ SE GB
+      AL AD BA HR GI GR VA IT MT ME MK PT SM RS SI ES
+      AT BE FR DE LI LU MC NL CH`.split(/\s+/u),
+  },
   { names: ["DACH"], countries: ["DE", "AT", "CH"] },
   { names: ["Benelux"], countries: ["BE", "NL", "LU"] },
   { names: ["Nordics"], countries: ["DK", "FI", "IS", "NO", "SE"] },

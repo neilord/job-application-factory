@@ -653,7 +653,7 @@ it.each([
   ["Remote - United States", ["US"]],
   ["Remote Spain", ["ES"]],
   ["Hybrid Netherlands", ["NL"]],
-  ["Remote Spain or Portugal", ["ES"]],
+  ["Remote Spain or Portugal", ["ES", "PT"]],
   ["Spain Remote", ["ES"]],
   ["Remote", []],
   ["Germany, Canada", ["DE", "CA"]],

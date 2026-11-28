@@ -181,8 +181,11 @@ Setup checks that every mapped variant is usable.
 
 ### Screening by authorization, geography, role, and seniority
 
-When a posting lists countries, screening checks for work authorization in at
-least one of them. Declare each country where you are authorized to work.
+When a posting has a matching location segment, screening checks for work
+authorization in at least one country from the matching segments. A scoped
+segment can offer several countries. In `rank` mode, if none of the locations
+match, screening still checks authorization across the posting's locations.
+Declare each country where you are authorized to work.
 With a populated authorization map, an unlisted country is treated as requiring
 sponsorship. A missing authorization history or an unclear sponsorship status
 for a known country is flagged for review. This applies to country-restricted
@@ -199,23 +202,28 @@ previously screened postings are reevaluated.
 ### Location preferences and remote work
 
 Use uppercase ISO country codes, country names, city names, or the aliases below.
-A posting with remote work mode or a remote location label uses
-`remote_geographies`. The default `null` reuses `geographies`. Unrestricted
+Jaf evaluates semicolon-separated location segments individually. For example,
+`Berlin, Germany; Remote` checks Berlin as a local option and Remote as a
+worldwide option. When a multi-location label gives explicit work modes,
+unlabeled segments are local. When all segments are unlabeled, they inherit the
+posting's work mode. Remote segments use `remote_geographies`. The default
+`null` reuses `geographies`. Unrestricted
 remote labels such as `Remote`, `Worldwide`, or `Anywhere` match only when
 the effective remote list includes `anywhere`. For a scoped remote posting,
 at least one posting country must occur in the effective list after expanding
 names and aliases. For example, `remote_geographies: [ES, anywhere]` matches a
 remote role listed in Madrid, Spain, and a worldwide role.
 
-Onsite and hybrid postings use `geographies`. An empty `geographies` list
+Onsite and hybrid segments use `geographies`. An empty `geographies` list
 imposes no onsite or hybrid geography requirement. A city preference such as
 `Lisbon` can match the city itself for onsite and hybrid work and resolves to
 Portugal for remote country matching. A country or region preference matches
-any of its resolved countries.
+any of its resolved countries. Lists joined by `or` or `and` resolve all named
+alternatives. Complete place names such as `Trinidad and Tobago` stay intact.
 
-In `require` mode, geography mismatches park jobs. An effective remote list
-of `[]` parks every remote job in this mode. In `rank` mode, the same
-mismatches contribute zero geography points.
+In `require` mode, at least one segment must meet its geography settings.
+An effective remote list of `[]` rules out remote segments. In `rank` mode,
+at least one matching segment earns the geography points.
 
 #### Built-in region aliases
 
@@ -224,6 +232,7 @@ mismatches contribute zero geography points.
 | EU, European Union                                    | The 27 EU member countries.                                                                                                                                                   |
 | EEA, European Economic Area                           | The EU plus Iceland, Liechtenstein and Norway. [Council of the EU](https://www.consilium.europa.eu/en/policies/eu-eea-relations/)                                             |
 | Schengen, Schengen Area                               | The EU except Cyprus and Ireland, plus Iceland, Liechtenstein, Norway and Switzerland. [Council of the EU](https://www.consilium.europa.eu/policies/schengen-area/)           |
+| Europe                                                | Geographic UN M49 Europe, including GB, CH, NO, UA and the other ISO-coded countries and territories in the region. [UN M49](https://unstats.un.org/unsd/methodology/m49/overview/) |
 | DACH                                                  | DE, AT, CH                                                                                                                                                                    |
 | Benelux                                               | BE, NL, LU                                                                                                                                                                    |
 | Nordics                                               | DK, FI, IS, NO, SE                                                                                                                                                            |
@@ -243,7 +252,8 @@ Posting labels such as `Remote - EMEA` and `DACH region` resolve to their
 members. Set `geography_aliases` to add local names or replace the members of
 a built-in alias and its alternate spellings. Alias names are matched
 case-insensitively, with accents and common punctuation normalized. Use current,
-uppercase ISO codes as values.
+uppercase ISO codes as values. A qualified alias such as `Bay Area, CA` uses
+its alias membership and ignores the state or country qualifier.
 
 ```yaml
 geographies: [Lisbon]
@@ -254,8 +264,11 @@ geography_aliases:
 remote_geographies: [Iberia, Bay Area, anywhere]
 ```
 
-Country information from the feed takes precedence over city inference. For
-bare places, the [city table](../src/geography/cities.ts) lists national
+Country information from the feed takes precedence over city inference unless
+a configured alias supplies the countries. A US state or DC abbreviation after
+a city resolves to the US unless the table recognizes the city in the country
+with that same code. Canadian province abbreviations, such as `Toronto, ON`,
+still resolve to Canada. For bare places, the [city table](../src/geography/cities.ts) lists national
 capitals and large metro areas, with selected local spellings. It includes a
 shared name only when one city is clearly dominant, such as bare `Paris`
 for France. Names shared by major cities, such as `Santiago` or `San José`,

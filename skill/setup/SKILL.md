@@ -206,7 +206,9 @@ Ask, grouped:
    (`remote_geographies`). Set the remote list to `null` to use the same
    places, `[]` for no remote geography matches, or a list of countries,
    cities, and aliases. Include `anywhere` if they accept worldwide remote
-   roles. Add `geography_aliases` for user-specific places that need a
+   roles, including postings labeled only `Remote`. A posting can offer
+   both a location and remote work as separate choices. Add
+   `geography_aliases` for user-specific places that need a
    country mapping. Confirm whether geography is a preference
    (`geography_mode: rank`) or a hard filter (`require`), and ask which
    `work_modes` they prefer.

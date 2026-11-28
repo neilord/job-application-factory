@@ -762,17 +762,20 @@ clearances to `profile.yaml` as `security_clearances`, for example
 references leave authorization for later review. A missing description
 parks the job until a subsequent discovery run supplies one.
 
-Prescreen and rank share the geography matcher. Remote work mode or a
-remote location label selects `remote_geographies` (`null` defaults to
-`geographies`). An empty effective remote list matches no remote jobs.
-Unrestricted remote labels require `anywhere` in that list. Scoped remote
-locations require an intersection of resolved countries. Other jobs use
-`geographies`; an empty list imposes no required geography for those jobs.
-In `require` mode a mismatch against a required geography fails the gate.
-In `rank` mode geography affects the score only. The same country scope
-feeds the location-based work authorization check, which requires
-authorization in at least one named country and skips unrestricted remote
-postings. Explicit authorization requirements in the description still apply.
+Prescreen and rank share the geography matcher. Each semicolon-separated
+location segment is evaluated individually. Remote segments use
+`remote_geographies` (`null` defaults to `geographies`). An empty effective
+remote list matches no remote segments. Unrestricted remote work, including a
+bare `Remote` segment, matches only `anywhere`. Scoped remote locations require
+an intersection of resolved countries. Onsite and hybrid segments use
+`geographies`. An empty list imposes no geography requirement on them.
+One matching segment earns geography points. In `require` mode, the gate
+fails if no segment meets its geography settings. Location-based work
+authorization uses the countries in the segments that meet those settings.
+It requires authorization in at least one named country unless a qualifying
+segment is unrestricted remote. In `rank` mode, if no segment matches,
+authorization uses all segments. Explicit authorization requirements in the
+description still apply.
 The [configuration guide](configuration.md#location-preferences-and-remote-work)
 defines alias precedence, region membership and city inference.
 
