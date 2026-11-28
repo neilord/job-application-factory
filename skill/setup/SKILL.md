@@ -184,8 +184,9 @@ Offer two options, and allow both:
   role family. Show the user the drafted content and get approval.
 
 Replace the shipped example in `cv.yaml` before the first build; setup keeps
-this step open, and claims and workers stay blocked, while any example entry
-or the example summary remains.
+this step open, and claims and workers stay blocked, while a generated
+variant would render any example entry or the example summary. When every
+variant is a supplied PDF, the unused example sections do not block setup.
 Run `jaf cv build --json`. It renders generated variants and validates and
 hashes file variants, and removes superseded renders that no attempt used.
 Open each returned PDF with the user and fix anything they flag. If the build reports characters the font cannot render, use their
