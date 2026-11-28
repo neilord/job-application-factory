@@ -168,6 +168,7 @@ interface StepResult {
   matches?: boolean;
   valid?: boolean;
   editable?: boolean;
+  moving?: boolean;
 }
 
 const optionTimeout = 5_000;
@@ -192,7 +193,12 @@ function editKey(edit: FormEdit) {
     : { selector: edit.selector ?? "" };
 }
 
-async function choose(evaluate: Evaluate, input: PageInput, edit: ChoiceEdit) {
+async function choose(
+  evaluate: Evaluate,
+  input: PageInput,
+  edit: ChoiceEdit,
+  attempt = 1,
+): Promise<void> {
   const step = async (phase: Extract<Request, { kind: "choice" }>["step"]) =>
     (await evaluate({ kind: "choice", edit, step: phase })).value as StepResult;
   const failure = (message: string, details: object = {}) =>
@@ -254,15 +260,20 @@ async function choose(evaluate: Evaluate, input: PageInput, edit: ChoiceEdit) {
   if (!typed && edit.search !== undefined) await search();
 
   // Wait for the option list to settle after debounced searches. Click a
-  // match once two polls agree. Give up early when a non-empty list without a
-  // match stays unchanged.
+  // match once two polls agree on the list and on where the option is: pages
+  // keep scrolling for a moment after a menu opens, and a click computed
+  // during that motion lands on a neighbouring option. Give up early when a
+  // non-empty list without a match stays unchanged.
+  let point: string | undefined;
   for (;;) {
     result = await step({ phase: "options" });
     const options = JSON.stringify(result.options ?? []);
-    if (result.click && options === seen && result.option) {
-      await input.click(result.click);
+    const at = result.click ? `${result.click.x},${result.click.y}` : undefined;
+    if (at && at === point && options === seen && result.option) {
+      await input.click(result.click as Point);
       break;
     }
+    point = at;
     const now = performance.now();
     if (options !== seen) since = now;
     seen = options;
@@ -284,14 +295,17 @@ async function choose(evaluate: Evaluate, input: PageInput, edit: ChoiceEdit) {
     const settled =
       Boolean(result.options?.length) &&
       !result.busy &&
+      !result.moving &&
       now - since > settleTime;
     if (now > deadline || (settled && !result.click)) {
       if (!result.options?.length && listed) result = listed;
       const message = !result.options?.length
         ? "No options appeared for the combobox."
-        : result.ambiguous
-          ? "More than one option matches. Use the full option label."
-          : "No option matches the requested value.";
+        : result.moving
+          ? "The option list kept moving, so no option was clicked."
+          : result.ambiguous
+            ? "More than one option matches. Use the full option label."
+            : "No option matches the requested value.";
       throw failure(message, { options: result.options ?? [] });
     }
     await sleep(pollInterval);
@@ -302,12 +316,16 @@ async function choose(evaluate: Evaluate, input: PageInput, edit: ChoiceEdit) {
   for (;;) {
     const state = await step({ phase: "commit", option });
     if (state.committed) return;
-    if (performance.now() > committed)
+    if (performance.now() > committed) {
+      // A click that still missed (the page moved after the last poll) is
+      // retried once from the start, which reopens the list.
+      if (attempt < 2) return choose(evaluate, input, edit, attempt + 1);
       throw failure("The combobox did not keep the chosen option.", {
         option,
         value: state.value,
         expanded: state.expanded,
       });
+    }
     await sleep(pollInterval);
   }
 }

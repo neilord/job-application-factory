@@ -18,7 +18,7 @@
   .select__menu-list { max-height: 160px; overflow-y: auto; }
   .select__option { padding: 6px 8px; }
   .select__menu-notice { padding: 6px 8px; color: #777; }
-  .outro { height: 600px; }
+  .outro { height: 1200px; }
 </style>
 </head>
 <body>
@@ -45,7 +45,7 @@
     data-options="Springfield, Exampleland|Springfield Heights, Fictionland|Shelbyville, Exampleland|Ogdenville, Exampleland"></div>
   <!-- Greenhouse's phone country picker shows only the dialing code. -->
   <div class="field" data-select="phone-country" data-label="Country" data-display="code"
-    data-options="Exampleland +31|Fictionland +32|Sampleton +33"></div>
+    data-options="Exampleland +31|Fictionland +32|Mockland +32|Sampleton +33"></div>
   <div class="field">
     <label for="resume">Resume/CV</label>
     <input id="resume" name="resume" type="file">
@@ -142,6 +142,24 @@
       input.setAttribute("aria-controls", listboxId);
       render(async ? [] : matching(input.value));
       paint();
+      scrollToMenu();
+    }
+    // React-select's menuShouldScrollIntoView: after opening, an eased
+    // animation writes an absolute scroll position every frame, overriding
+    // any other scroll until it ends, so options keep moving for a while.
+    let animation = 0;
+    function scrollToMenu() {
+      cancelAnimationFrame(animation);
+      const from = scrollY;
+      const distance = 200;
+      const started = performance.now();
+      const frame = (now) => {
+        const t = Math.min(1, (now - started) / 400);
+        const eased = 1 - (1 - t) ** 3;
+        window.scrollTo({ top: from + distance * eased, behavior: "instant" });
+        if (t < 1) animation = requestAnimationFrame(frame);
+      };
+      animation = requestAnimationFrame(frame);
     }
     function close() {
       clearTimeout(timer);

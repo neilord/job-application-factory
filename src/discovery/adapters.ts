@@ -157,10 +157,10 @@ function httpUrl(value: unknown): URL | null {
  * Greenhouse's own hosted application form for a posting. A board's
  * `absolute_url` often points at the employer's careers site, which loads the
  * form in a cross-origin iframe that jaf cannot fill, and the hosted
- * `job-boards.greenhouse.io/<board>/jobs/<id>` page redirects there too. The
- * embed page renders the full form directly on every board and is served
- * without a redirect from `job-boards.greenhouse.io`; boards hosted in the EU
- * keep their EU host.
+ * `job-boards.greenhouse.io/<board>/jobs/<id>` posting page may send such
+ * boards to the employer too. The embed page rendered the full form directly,
+ * without a redirect from `job-boards.greenhouse.io`, on every board checked;
+ * boards hosted in the EU keep their EU host.
  */
 export function greenhouseApplyUrl(
   slug: string,

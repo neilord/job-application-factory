@@ -849,10 +849,11 @@ Greenhouse's hosted form,
 `https://job-boards.greenhouse.io/embed/job_app?for=<slug>&token=<id>`
 (`job-boards.eu.greenhouse.io` when `absolute_url` is on an
 `*.eu.greenhouse.io` host). Employer careers pages load the form in a
-cross-origin frame that `form` commands cannot reach, and the
-`job-boards.greenhouse.io/<slug>/jobs/<id>` page redirects there for boards
-with a custom careers site, while the embed form renders the whole form
-without a redirect on every board.
+cross-origin frame that `form` commands cannot reach. The embed form renders
+the posting and the whole form directly, without a redirect, on every board
+checked (boards with and without a custom careers site, US and EU), so it is
+used rather than the `job-boards.greenhouse.io/<slug>/jobs/<id>` posting
+page, which may send boards with a custom careers site to the employer.
 
 `boards disable <ats> <slug>` stops using a registered board without deleting
 it, for example an off-target employer added by scout. The board's `status`
@@ -1241,16 +1242,27 @@ A combobox waits up to 5 seconds for
 options. It stops after 2 seconds if a list with no match stops changing and is
 not `aria-busy`. When a typed search lists nothing, the error's
 `details.options` are the options the open list showed before the search. It
-clicks the match once two polls agree. It passes only when,
-after leaving the field, the value equals the clicked option label (ignoring
-case and spacing) and the list is closed (3 seconds). Verification (`form
+clicks the match once two polls 100 ms apart agree on the option list and on
+the option's on-screen point. The option is measured where it is: its list is
+scrolled when it clips the option, and the page (instantly, to the center)
+only when the option is off screen or covered, and a poll that scrolled
+clicks nothing. Pages that animate a scroll after a menu opens (react-select's
+`menuShouldScrollIntoView`) thus finish moving before the click. It passes
+only when, after leaving the field, the value equals the clicked option label
+(ignoring case and spacing) and the list is closed (3 seconds); otherwise the
+whole combobox edit is retried once from opening the list. Verification (`form
 fill`, `form check`, and `form submit --fields`) requires a combobox's
 committed value to equal `choose` ignoring case and spacing. A substring is
 not a match, so pass the full option label. The one exception is a phone
 country picker whose committed value is only a dialing code such as `+32`:
 it matches an option label ending in that code, such as `Belgium +32`.
-A combobox that already shows a
-matching value is left unchanged unless it is focused with text typed into it.
+Countries can share a code (`United States +1`, `Canada +1`), so within the
+command that chose the option the code matches only the label chosen, and
+verification in a later command (`form check`, `form submit --fields`)
+cannot tell countries with the same code apart. A combobox that already shows
+a matching value is left unchanged unless it is focused with text typed into
+it; a bare dialing code never counts as already matching, so a phone country
+picker is always opened and its option chosen again.
 Radio and checkbox
 options are clicked, or their visible label when the input is hidden, until
 the checked set matches. A button group option is clicked once unless it is

@@ -600,14 +600,31 @@ export function choiceKit(
   // spacing. A substring is not enough: "Amsterdam, New York" is not
   // "Amsterdam". The one exception is a phone country picker (Greenhouse's
   // "Country" next to the phone field), which lists "Belgium +32" but shows
-  // only the dialing code "+32" once chosen.
-  function same(current: string, label: string): boolean {
+  // only the dialing code "+32" once chosen. Several countries share a code
+  // ("United States +1", "Canada +1"), so a bare code proves the country only
+  // when this command chose it; otherwise `codes` decides: the start step
+  // re-picks ("reject"), while commit and verify accept the code ("accept").
+  // A later command's verify therefore cannot tell countries with one code
+  // apart.
+  const chosenCodes = new WeakMap<
+    HTMLElement,
+    { label: string; value: string }
+  >();
+  function same(
+    current: string,
+    label: string,
+    choice?: Choice,
+    codes: "accept" | "reject" = "accept",
+  ): boolean {
     const wanted = clean(label).toLowerCase();
-    return (
-      current !== "" &&
-      (current.toLowerCase() === wanted ||
-        (/^\+\d{1,4}$/.test(current) && wanted.endsWith(` ${current}`)))
-    );
+    if (current === "") return false;
+    if (current.toLowerCase() === wanted) return true;
+    if (!/^\+\d{1,4}$/.test(current) || !wanted.endsWith(` ${current}`))
+      return false;
+    const known = choice && chosenCodes.get(choice.element);
+    if (known?.value === current)
+      return clean(known.label).toLowerCase() === wanted;
+    return codes === "accept";
   }
 
   function editable(choice: Choice): boolean {
@@ -786,13 +803,17 @@ export function choiceKit(
     return { indexes };
   }
 
-  function matches(choice: Choice, value: ChoiceValue): boolean {
+  function matches(
+    choice: Choice,
+    value: ChoiceValue,
+    codes: "accept" | "reject" = "accept",
+  ): boolean {
     const want = wanted(choice, value);
     if ("error" in want) return false;
     if (choice.kind === "combobox") {
       const current = committed(choice) as string;
       const label = want.labels[0] ?? "";
-      return !expanded(choice) && same(current, label);
+      return !expanded(choice) && same(current, label, choice, codes);
     }
     const picked = pick(choice.options, want.labels);
     if ("error" in picked) return false;
@@ -843,12 +864,14 @@ export function choiceKit(
   function point(
     element: HTMLElement,
     within: HTMLElement = element,
+    scroll = true,
   ): Point | { error: string } {
-    element.scrollIntoView({
-      block: "center",
-      inline: "center",
-      behavior: "instant",
-    });
+    if (scroll)
+      element.scrollIntoView({
+        block: "center",
+        inline: "center",
+        behavior: "instant",
+      });
     const rect = element.getBoundingClientRect();
     const x = rect.left + Math.min(rect.width / 2, 20);
     const y = rect.top + rect.height / 2;
@@ -875,6 +898,43 @@ export function choiceKit(
         error: "The control is a link. Choice edits never follow links.",
       };
     return { x, y };
+  }
+
+  // Brings an option fully into view: scrolls its list when the list clips
+  // it, and the page only when the option is off screen. True when anything
+  // scrolled, so its position is not settled yet.
+  function reveal(option: HTMLElement): boolean {
+    let scrolled = false;
+    const list = option.closest<HTMLElement>("[role=listbox]");
+    if (list && list.scrollHeight > list.clientHeight) {
+      const box = list.getBoundingClientRect();
+      const rect = option.getBoundingClientRect();
+      const shift =
+        rect.top < box.top
+          ? rect.top - box.top
+          : rect.bottom > box.bottom
+            ? Math.min(rect.bottom - box.bottom, rect.top - box.top)
+            : 0;
+      if (shift) {
+        list.scrollTo({ top: list.scrollTop + shift, behavior: "instant" });
+        scrolled = true;
+      }
+    }
+    const rect = option.getBoundingClientRect();
+    if (
+      rect.top < 0 ||
+      rect.left < 0 ||
+      rect.bottom > window.innerHeight ||
+      rect.right > window.innerWidth
+    ) {
+      option.scrollIntoView({
+        block: "center",
+        inline: "nearest",
+        behavior: "instant",
+      });
+      scrolled = true;
+    }
+    return scrolled;
   }
 
   function setSelect(select: HTMLSelectElement, index: number) {
@@ -970,7 +1030,10 @@ export function choiceKit(
     if (request.phase === "start") {
       // Leave a committed answer alone, as value edits do. Focus matters
       // only while the text box holds typed text that may not be committed.
-      if ((!focused || !choice.input?.value) && matches(choice, edit.choose))
+      if (
+        (!focused || !choice.input?.value) &&
+        matches(choice, edit.choose, "reject")
+      )
         return { done: true };
       if (expanded(choice)) return {};
       // Open the list first: react-select style widgets mount their options
@@ -1008,8 +1071,19 @@ export function choiceKit(
           options: names,
           error: `The option "${option.label}" is disabled.`,
         };
-      const at = point(option.element);
-      if ("error" in at) return { ...at, options: names };
+      // Pages animate scrolling after a menu opens (react-select's
+      // menuShouldScrollIntoView), so measure where the option is now rather
+      // than scrolling it to the center, which would hide the motion. The
+      // host clicks only once two polls report the same point.
+      if (reveal(option.element)) return { ...state, moving: true };
+      const at = point(option.element, option.element, false);
+      if ("error" in at) {
+        // Something covers it where it is, such as a sticky footer: center it
+        // and measure again on the next poll.
+        const centered = point(option.element);
+        if ("error" in centered) return { ...centered, options: names };
+        return { ...state, moving: true };
+      }
       return { ...state, click: at, option: option.label };
     }
     const chosen = request.phase === "commit" ? request.option : "";
@@ -1017,11 +1091,10 @@ export function choiceKit(
     // Commit: leave the field so widgets that revert uncommitted text do so.
     if (focused) active.blur();
     const current = committed(choice) as string;
-    return {
-      value: current,
-      expanded: expanded(choice),
-      committed: !expanded(choice) && same(current, chosen),
-    };
+    const kept = !expanded(choice) && same(current, chosen);
+    if (kept)
+      chosenCodes.set(choice.element, { label: chosen, value: current });
+    return { value: current, expanded: expanded(choice), committed: kept };
   }
 
   return {

@@ -876,13 +876,15 @@ try {
   );
 
   // Filling again leaves the committed answers alone, even while a chosen
-  // control keeps focus with its transparent text box.
+  // control keeps focus with its transparent text box. Only the dialing-code
+  // picker is opened again: "+32" alone does not say which country holds it.
   await inPage(
     rsTab,
-    `window.reopened = 0;
+    `window.reopened = [];
     document.querySelector('#previous').focus();
     for (const control of document.querySelectorAll('.select__control'))
-      control.addEventListener('mousedown', () => window.reopened++);`,
+      control.addEventListener('mousedown', () =>
+        window.reopened.push(control.querySelector('input').id));`,
   );
   assert.equal(
     await inPage(rsTab, "document.querySelector('#previous').style.opacity"),
@@ -896,7 +898,22 @@ try {
     rsEdits,
   ]);
   assert.equal(rsAgain.verified, true, JSON.stringify(rsAgain));
-  assert.equal(await inPage(rsTab, "window.reopened"), 0);
+  assert.deepEqual(await inPage(rsTab, "window.reopened"), ["phone-country"]);
+  // Another country with the same dialing code is a different answer.
+  const rsSameCode = await run2([
+    "form",
+    "fill",
+    ...rsTarget,
+    "--fields",
+    await editsFile("react-select-same-code", [
+      { selector: "#phone-country", choose: "Mockland +32" },
+    ]),
+  ]);
+  assert.equal(rsSameCode.verified, true, JSON.stringify(rsSameCode));
+  assert.equal(
+    await inPage(rsTab, "document.querySelector('[name=phone-country]').value"),
+    "Mockland +32",
+  );
   // Changing an answer reopens the control and replaces the value.
   const rsChanged = await run2([
     "form",
