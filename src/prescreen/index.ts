@@ -296,7 +296,7 @@ const forbidSponsorship =
 const sponsorshipPaperwork =
   /\b(?:sponsorship|visa) (?:documents?|paperwork|forms?|fees?|letters?)\b/iu;
 const authorization =
-  /\b(?:must (?:already )?(?:be |have |hold )(?:legally )?(?:authori[sz](?:ed|ation)|(?:the )?right to work)|must (?:already )?(?:have|hold|possess) (?:a |an )?(?:valid |current )?(?:work|residence)(?: and residence)? (?:permit|visa)s?|(?:work autho(?:ri[sz]ation|risation)|right to work) (?:is )?required)\b/iu;
+  /\b(?:must (?:already )?(?:be |have |hold )(?:legally )?(?:authori[sz](?:ed|ation)|(?:the )?right to work)|must (?:already )?(?:have|hold|possess) (?:a |an )?(?:valid |current )?(?:work|residence)(?: and residence)? (?:permit|visa)s?|must (?:already )?(?:have|hold|possess) (?:valid |current )?work authori[sz]ation|must (?:already )?be (?:legally )?eligible to work|(?:work autho(?:ri[sz]ation|risation)|right to work) (?:is )?required)\b/iu;
 const obtainClearance =
   /\b(?:(?:ability|able|eligible|willing) to|must) (?:obtain|acquire|pass|qualify for)\b/iu;
 const residency =

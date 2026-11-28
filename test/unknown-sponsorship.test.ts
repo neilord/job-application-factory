@@ -151,6 +151,11 @@ describe("unknown sponsorship", () => {
       "authorization",
     ],
     ["Candidates must have a valid work permit.", "authorization"],
+    ["You must be eligible to work in the Netherlands.", "authorization"],
+    [
+      "Applicants must have valid work authorization in the Netherlands.",
+      "authorization",
+    ],
     ["This role is not eligible for visa sponsorship.", "sponsorship"],
     ["We are not able to sponsor work permits for this role.", "sponsorship"],
     ["We are not able to offer visa sponsorship.", "sponsorship"],
@@ -166,6 +171,7 @@ describe("unknown sponsorship", () => {
     "Visa sponsorship is available for this role.",
     "We help new hires obtain a work permit.",
     "You must hold a valid driving licence.",
+    "Candidates who are eligible to work in the EU are encouraged to apply.",
   ])("keeps %s eligible in queue mode", (clause) => {
     expect(failures(screenJob(amsterdam, clause, configFor("queue")))).toEqual(
       [],
