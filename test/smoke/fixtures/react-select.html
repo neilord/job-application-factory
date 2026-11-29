@@ -42,6 +42,53 @@
   <div class="field" data-select="country" data-label="Country of residence" data-required
     data-stray-search="United Exampleland"
     data-options="Exampleland|Fictionland|Nowhereland|Placeholderia|Sampleton|Testovia|Mockistan|Demoland|Specimenia|Notaria|Imaginaria|Pretendia"></div>
+  <template id="regression-fields">
+    <div class="field" data-select="csrf-choice" data-label="CSRF test choice" data-required
+      data-hidden-name="authenticity_token" data-hidden-value="fixture-csrf" data-options="Exampleland"></div>
+    <section class="field">
+      <label for="unrelated-choice">Unrelated hidden input test*</label>
+      <input id="unrelated-choice" role="combobox" aria-expanded="false">
+      <input type="hidden" name="request_context" value="fixture-context">
+    </section>
+    <section class="field">
+      <label for="linked-choice">Linked hidden choice*</label>
+      <input id="linked-choice" role="combobox" aria-expanded="false" aria-owns="fixture-location-id">
+    </section>
+    <div class="field" data-select="restored-city" data-label="Saved city" data-required
+      data-restore="Springfield" data-hidden-value="1091" data-options="Springfield|Shelbyville"></div>
+    <div class="field" data-select="modal-choice" data-label="Modal test choice"
+      data-modal data-options="Exampleland"></div>
+    <div class="field">
+      <label id="offices-label" for="offices">Preferred offices*</label>
+      <div class="css-b62m3t-container">
+        <div class="css-13cymwt-control">
+          <div class="css-1dyz3mf">
+            <div class="css-1p3m7a8-multiValue">
+              <div class="css-9jq23d-multiValueLabel">East Office</div>
+              <!-- biome-ignore lint/a11y/useSemanticElements: matches react-select MultiValueRemove -->
+              <div role="button" tabindex="-1" class="css-v7duua" aria-label="Remove East Office">
+                <svg width="14" height="14" aria-hidden="true"><title>Remove</title><path d="M2 2L12 12M12 2L2 12"/></svg>
+              </div>
+            </div>
+            <div class="css-1p3m7a8-multiValue">
+              <div class="css-9jq23d-multiValueLabel">West Office</div>
+              <!-- biome-ignore lint/a11y/useSemanticElements: matches react-select MultiValueRemove -->
+              <div role="button" tabindex="-1" class="css-v7duua" aria-label="Remove West Office">
+                <svg width="14" height="14" aria-hidden="true"><title>Remove</title><path d="M2 2L12 12M12 2L2 12"/></svg>
+              </div>
+            </div>
+            <div class="css-19bb58m" data-value="">
+              <input id="offices" role="combobox" aria-autocomplete="list" aria-expanded="false"
+                aria-labelledby="offices-label" aria-required="true" autocomplete="off">
+            </div>
+          </div>
+        </div>
+        <div><input type="hidden" name="office_ids" value="10"><input type="hidden" name="office_ids" value="20"></div>
+      </div>
+    </div>
+    <dialog id="unrelated-modal"><p>Unrelated field help</p><button type="button">Close help</button></dialog>
+    <input type="hidden" id="fixture-location-id" value="1091">
+  </template>
   <div class="field" data-select="location" data-label="Location (City)" data-async
     data-options="Springfield, Exampleland|Springfield Heights, Fictionland|Shelbyville, Exampleland|Ogdenville, Exampleland"></div>
   <!-- Greenhouse's phone country picker shows only the dialing code. -->
@@ -75,13 +122,15 @@
           </div>
           <button type="button" class="icon-button" aria-label="Toggle flyout" tabindex="-1">&#9662;</button>
         </div>
-        <input type="hidden" name="${id}">
+        <input type="hidden" name="${field.dataset.hiddenName || id}" value="${field.dataset.hiddenValue || ""}">
       </div>`;
     const control = field.querySelector(".select__control");
     const input = field.querySelector(".select__input");
     const hidden = field.querySelector("input[type=hidden]");
     const placeholder = field.querySelector(".select__placeholder");
     let menu = null;
+    const restoredLabel = field.dataset.restore;
+    if (restoredLabel) input.value = restoredLabel;
     let chosen = "";
     let timer;
 
@@ -104,12 +153,17 @@
         notice.textContent = async && input.value.length < 2 ? "Type to search" : "No options";
         list.append(notice);
       }
+      input.removeAttribute("aria-activedescendant");
       labels.forEach((label, index) => {
         const option = document.createElement("div");
         option.className = "select__option";
         option.id = `react-select-${id}-option-${index}`;
         option.setAttribute("role", "option");
         option.setAttribute("aria-disabled", "false");
+        if (field.dataset.straySearch === input.value && index === 0) {
+          option.setAttribute("aria-selected", "true");
+          input.setAttribute("aria-activedescendant", option.id);
+        }
         option.tabIndex = -1;
         option.textContent = label;
         option.addEventListener("click", (event) => {
@@ -168,6 +222,7 @@
       menu = null;
       input.setAttribute("aria-expanded", "false");
       input.removeAttribute("aria-controls");
+      input.removeAttribute("aria-activedescendant");
     }
     function paint() {
       field.querySelector(".select__single-value")?.remove();
@@ -191,6 +246,10 @@
     });
     input.addEventListener("focus", paint);
     input.addEventListener("input", () => {
+      if (restoredLabel && !input.value) hidden.value = "";
+      if (field.hasAttribute("data-modal") && input.value) {
+        document.querySelector("#unrelated-modal").showModal();
+      }
       // Typing while the menu is closed opens nothing.
       paint();
       if (!menu) return;
@@ -199,7 +258,8 @@
       else render(matching(input.value));
     });
     input.addEventListener("blur", () => {
-      if (!field.hasAttribute("data-stray-search")) input.value = "";
+      if (field.hasAttribute("data-modal") && document.querySelector("#unrelated-modal").open) return;
+      if (!field.hasAttribute("data-stray-search")) input.value = restoredLabel || "";
       close();
       paint();
     });
@@ -213,7 +273,12 @@
       input.focus();
       input.value = field.dataset.straySearch;
       open();
+      render(["Exampleland"]);
     }
+  }
+  if (new URLSearchParams(location.search).has("stray")) {
+    const fixture = document.querySelector("#regression-fields");
+    fixture.replaceWith(fixture.content.cloneNode(true));
   }
   document.querySelectorAll("[data-select]").forEach(reactSelect);
 </script>

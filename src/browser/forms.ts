@@ -195,6 +195,7 @@ interface StepResult {
   busy?: boolean;
   value?: unknown;
   expanded?: boolean;
+  escape?: boolean;
   committed?: boolean;
   matches?: boolean;
   valid?: boolean;
@@ -334,7 +335,7 @@ async function choose(
 
   const cancel = async () => {
     const state = await step({ phase: "cancel", action: "focus" });
-    if (state.expanded) await input.escape();
+    if (state.escape) await input.escape();
     await step({ phase: "cancel", action: "clear" });
   };
   try {

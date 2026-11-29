@@ -875,14 +875,16 @@ export function choiceKit(
     );
   }
 
-  function linkedLists(choice: Choice): Element[] {
+  function linkedControls(choice: Choice): Element[] {
     return [choice.element, choice.container].flatMap((element) =>
       element ? controlsOf(element) : [],
     );
   }
 
   function listOptions(choice: Choice): ChoiceOption[] {
-    const linked = linkedLists(choice);
+    const linked = linkedControls(choice).filter(
+      (element) => !element.matches("input[type=hidden]"),
+    );
     const roots = linked.length
       ? linked
       : Array.from(document.querySelectorAll("[role=listbox]")).filter(visible);
@@ -968,37 +970,65 @@ export function choiceKit(
   }
 
   const ashbyAutocomplete = ".ashby-application-form-input-autocomplete";
-  const selectionAttribute = "data-jaf-combobox-selection";
-  let ashbyClick:
-    | { option: ChoiceOption; listener: AbortController; clicked: boolean }
-    | undefined;
-  let ashbyBefore: { input: HTMLElement; value: string } | undefined;
-
-  function rememberAshbySelection(
-    input: HTMLInputElement | HTMLTextAreaElement,
-    label: string,
-  ) {
-    if (input.getAttribute(selectionAttribute) === label) return;
-    input.setAttribute(selectionAttribute, label);
-    input.addEventListener(
-      "input",
-      () => input.removeAttribute(selectionAttribute),
-      { once: true },
+  function hiddenValues(choice: Choice, wrapper: HTMLElement): string[] {
+    const linked = linkedControls(choice);
+    const control = choice.element.closest(
+      '.select__control, [class*="css-"][class*="-control"]',
     );
+    const reactSelect =
+      choice.element.closest(
+        ".select__container, .react-select, .react-select-container",
+      ) ?? control?.parentElement;
+    const keys = [
+      choice.input?.name,
+      choice.element.id,
+      choice.container?.id,
+    ].filter((key): key is string => Boolean(key));
+    const identifiesChoice = (key: string) =>
+      keys.some(
+        (name) =>
+          key === name ||
+          (key.startsWith(name) && /^[-_.[:]/.test(key.slice(name.length))),
+      );
+    const selector = "input[type=hidden]";
+    const hidden = new Set([
+      ...wrapper.querySelectorAll<HTMLInputElement>(selector),
+      ...linked.filter(
+        (element): element is HTMLInputElement =>
+          element instanceof HTMLInputElement && element.matches(selector),
+      ),
+    ]);
+    return Array.from(hidden)
+      .filter(
+        (input) =>
+          enabled(input) &&
+          !/csrf|xsrf|token|authenticity/i.test(`${input.name} ${input.id}`) &&
+          (identifiesChoice(input.name) ||
+            identifiesChoice(input.id) ||
+            linked.includes(input) ||
+            (reactSelect &&
+              wrapper.contains(reactSelect) &&
+              reactSelect.contains(input))),
+      )
+      .map((input) => clean(input.value))
+      .filter(Boolean);
   }
 
-  function watchAshbyOption(option: ChoiceOption) {
-    if (ashbyClick?.option.element === option.element) return;
-    ashbyClick?.listener.abort();
-    const watched = { option, listener: new AbortController(), clicked: false };
-    ashbyClick = watched;
-    option.element.addEventListener(
-      "click",
-      (event) => {
-        watched.clicked = event.isTrusted;
-      },
-      { capture: true, signal: watched.listener.signal },
+  function committedDisplay(choice: Choice): string {
+    const { input, element } = choice;
+    // Ashby discards uncommitted search text on blur and leaves its chosen
+    // label in the input. A select-only control displays its label directly.
+    if (input?.matches(ashbyAutocomplete) && document.activeElement !== input)
+      return clean(input.value);
+    if (input && !input.readOnly) return "";
+
+    const label = clean(input?.value ?? element.textContent);
+    const placeholder = clean(
+      input?.placeholder || element.getAttribute("aria-placeholder"),
     );
+    const prompt =
+      /^(?:(?:please )?(?:select|choose|pick)(?: (?:one|an? (?:option|answer|value)))?|[-–—]+)[.…]*$/i;
+    return label === placeholder || prompt.test(label) ? "" : label;
   }
 
   function committedBox(choice: Choice): string | string[] {
@@ -1015,13 +1045,19 @@ export function choiceKit(
       : texts("[class$=-multiValue i], [class$=__multi-value i]");
     const single = texts("[class*=single-value i], [class*=singlevalue i]");
     const lists = [
-      ...linkedLists(choice),
+      ...linkedControls(choice).filter((element) =>
+        element.matches("[role=listbox]"),
+      ),
       ...wrapper.querySelectorAll("[role=listbox]"),
     ];
-    const ashby = choice.input?.matches(ashbyAutocomplete);
-    // Ashby marks the highlighted search result aria-selected while typing.
-    // Its actual selection is rendered only in the input after committing.
-    const selected = ashby
+    const open = expanded(choice) || lists.some(visible);
+    const highlighted = new Set(
+      [choice.element, choice.container].map((element) =>
+        element?.getAttribute("aria-activedescendant"),
+      ),
+    );
+    // An open list may mark the highlighted suggestion as selected.
+    const selected = open
       ? []
       : [
           ...new Set(
@@ -1029,29 +1065,12 @@ export function choiceKit(
               ...list.querySelectorAll("[role=option][aria-selected=true]"),
             ]),
           ),
-        ].map(optionLabel);
-    const hidden = Array.from(
-      wrapper.querySelectorAll<HTMLInputElement>("input[type=hidden][name]"),
-    ).filter(enabled);
-    const named = hidden.filter(
-      (input) =>
-        input.name === choice.input?.name || input.name === choice.element.id,
-    );
-    // Multiple unrelated hidden fields in a wrapper do not identify a choice.
-    const values = (
-      named.length ? named : hidden.length === 1 ? hidden : []
-    ).map((input) => input.value);
-    const recorded = choice.input?.getAttribute(selectionAttribute);
+        ]
+          .filter((option) => !highlighted.has(option.id))
+          .map(optionLabel);
+    const values = hiddenValues(choice, wrapper);
     return comboboxValue(
-      [
-        chips,
-        single,
-        selected,
-        values,
-        ashby && !expanded(choice) && recorded === clean(choice.input?.value)
-          ? [recorded]
-          : [],
-      ],
+      [chips, single, selected, values, open ? [] : [committedDisplay(choice)]],
       chips.length > 0 ||
         lists.some(
           (list) => list.getAttribute("aria-multiselectable") === "true",
@@ -1759,42 +1778,28 @@ export function choiceKit(
     };
     if (request.phase === "cancel") {
       if (request.action === "focus") {
-        ashbyClick?.listener.abort();
-        ashbyClick = undefined;
-        if (expanded(choice) && !focused) choice.element.focus();
-        return { expanded: expanded(choice) };
+        const input = choice.input;
+        if (expanded(choice) && input) input.focus();
+        return {
+          escape: expanded(choice) && document.activeElement === input,
+        };
       }
       // Let the widget restore its display on blur before clearing text.
+      // A stored ID can represent a different display label. An input event
+      // could clear the selection even when the text looks uncommitted.
       if (focused) active.blur();
       const input = choice.input;
-      if (input?.matches(ashbyAutocomplete)) {
-        // Ashby restores the previous selection on blur. An empty input
-        // event would clear that selection in the application's draft.
-        if (
-          ashbyBefore?.input === input &&
-          ashbyBefore.value === clean(input.value) &&
-          !expanded(choice)
-        )
-          rememberAshbySelection(input, ashbyBefore.value);
-      } else if (input && editable(choice)) {
-        const committed = committedBox(choice);
-        if (
-          expanded(choice) ||
-          ![committed].flat().includes(clean(input.value))
-        )
-          clearText(input);
-      }
+      if (
+        input &&
+        editable(choice) &&
+        !hiddenValues(choice, shell(choice)).length &&
+        (expanded(choice) ||
+          ![committedBox(choice)].flat().includes(clean(input.value)))
+      )
+        clearText(input);
       return {};
     }
     if (request.phase === "start") {
-      const input = choice.input;
-      const recorded = input?.getAttribute(selectionAttribute);
-      ashbyBefore =
-        input?.matches(ashbyAutocomplete) &&
-        recorded &&
-        recorded === clean(input.value)
-          ? { input, value: recorded }
-          : undefined;
       if (matches(choice, edit.choose, "reject")) return { done: true };
       if (expanded(choice)) return {};
       // Open the list first: react-select style widgets mount their options
@@ -1845,30 +1850,16 @@ export function choiceKit(
         if ("error" in centered) return { ...centered, options: names };
         return { ...state, moving: true };
       }
-      if (choice.input?.matches(ashbyAutocomplete)) watchAshbyOption(option);
       return { ...state, click: at, option: option.label };
     }
     const chosen = request.phase === "commit" ? request.option : "";
     if (!chosen) return {};
     // Commit: leave the field so widgets that revert uncommitted text do so.
     if (focused) active.blur();
-    ashbyClick?.listener.abort();
-    const input = choice.input;
-    if (
-      input?.matches(ashbyAutocomplete) &&
-      ashbyClick?.clicked &&
-      ashbyClick.option.label === chosen &&
-      !expanded(choice) &&
-      clean(input.value) === chosen
-    )
-      rememberAshbySelection(input, chosen);
     const current = committedBox(choice);
     const label = singleSelection(current);
     const kept = !expanded(choice) && same(label, chosen);
-    if (kept) {
-      chosenCodes.set(choice.element, { label: chosen, value: label });
-      ashbyClick = undefined;
-    }
+    if (kept) chosenCodes.set(choice.element, { label: chosen, value: label });
     return { value: current, expanded: expanded(choice), committed: kept };
   }
 

@@ -1261,13 +1261,15 @@ a class token `required` (such as Ashby's `_required_f7cvd_91`, but not
 the format jaf last proved on it, the placeholder's format, or else
 `MM/dd/yyyy`, `dd/MM/yyyy`, and `yyyy-MM-dd`; otherwise it is the raw text.
 A combobox also has `editable` and `expanded`. Its `value` comes from
-react-select's displayed selection, an `aria-selected` option in the
-control's own listbox, or an associated hidden input. For an Ashby
-autocomplete, jaf records the option it clicked after the widget closes
-and confirms the label. Further input invalidates that confirmation.
-The combobox value is empty when the page shows only a placeholder or
-typed search text. A corresponding entry in `fields` reports the same
-value. Its `options` are the `role=option` items currently shown, so
+react-select's displayed selection, a non-highlighted `aria-selected` option
+in the control's own closed listbox, or a hidden input associated with the
+control by name, ID, ARIA reference, or react-select container. Security
+tokens are ignored. A closed select-only combobox can report its displayed
+label even after its listbox is removed. An Ashby autocomplete can report
+the label left in the input after the listbox closes and focus leaves.
+A placeholder or search text alone leaves the combobox value empty. The
+corresponding entry in `fields` reports the same value. Its `options` are
+the `role=option` items currently shown, so
 they stay empty for lists that mount only when opened. A combobox text box
 made transparent while it shows a chosen value is still listed when its
 wrapper is visible.
@@ -1322,7 +1324,9 @@ clicks nothing. Pages that animate a scroll after a menu opens (react-select's
 only when, after leaving the field, the value equals the clicked option label
 (ignoring case and spacing) and the list is closed (3 seconds); otherwise the
 whole combobox edit is retried once from opening the list. On failure, jaf
-uses Escape to close an open menu and clears the uncommitted search.
+sends Escape to close the menu when the combobox input owns focus. It lets
+the widget restore its display on blur and clears leftover search text
+when there is no stored hidden selection to preserve.
 Verification (`form
 fill`, `form check`, and `form submit --fields`) requires a combobox's
 committed value to equal `choose` ignoring case and spacing. A substring is

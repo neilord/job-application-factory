@@ -35,7 +35,7 @@
   </div>
 
   <div class="_fieldEntry">
-    <div class="_label" id="office-label">Which office do you prefer?</div>
+    <div class="_label" id="office-label">Which office do you prefer?*</div>
     <button type="button" id="office" aria-haspopup="listbox" aria-expanded="false"
       aria-labelledby="office-label">Select...</button>
   </div>
@@ -62,7 +62,8 @@
     list.setAttribute("role", "listbox");
     trigger.setAttribute("aria-controls", list.id);
     function show(open) {
-      list.hidden = !open;
+      if (open) document.body.append(list);
+      else list.remove();
       trigger.setAttribute("aria-expanded", String(open));
     }
     for (const item of offices) {
@@ -80,13 +81,12 @@
       list.append(option);
     }
     show(false);
-    document.body.append(list);
     trigger.addEventListener("click", (event) => {
       if (!event.isTrusted) return;
       const rect = trigger.getBoundingClientRect();
       list.style.left = `${rect.left + window.scrollX}px`;
       list.style.top = `${rect.bottom + window.scrollY}px`;
-      show(list.hidden);
+      show(!list.isConnected);
     });
     trigger.addEventListener("keydown", (event) => {
       if (event.key === "Escape") show(false);

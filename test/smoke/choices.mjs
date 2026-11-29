@@ -477,6 +477,12 @@ try {
     );
     assert.match(refusedClick.error.message, /submit button/);
   }
+  const unselectedOffice = await run(["form", "inspect", ...buttonsTarget]);
+  assert.ok(
+    unselectedOffice.required_unanswered.some(
+      ({ selector }) => selector === "#office",
+    ),
+  );
   const buttonEdits = await editsFile("buttons", [
     { label: "Which office do you prefer?", choose: "South Office" },
     { label: "Will you require visa sponsorship?", choose: "No" },
@@ -503,6 +509,68 @@ try {
     ["Button-based application", "Select...", null, "South Office", "No"],
   );
   assert.equal(submissions.length, 0);
+
+  const selectedOffice = await run(["form", "inspect", ...buttonsTarget]);
+  assert.equal(
+    byLabel(selectedOffice.choices, "Which office").value,
+    "South Office",
+  );
+  assert.ok(
+    !selectedOffice.required_unanswered.some(
+      ({ selector }) => selector === "#office",
+    ),
+  );
+  assert.equal(
+    await inPage(buttonsTab, "document.getElementById('office-listbox')"),
+    null,
+  );
+
+  const prefilledUrl = `${ashby}?prefilled`;
+  const { targetId: prefilledTab } = await run([
+    "browser",
+    "open",
+    prefilledUrl,
+  ]);
+  await waitForTitle(prefilledTab, "Ashby-style application");
+  const prefilledTarget = ["--tab", prefilledTab, "--url", prefilledUrl];
+  const prefilled = await run(["form", "inspect", ...prefilledTarget]);
+  assert.equal(
+    byLabel(prefilled.choices, "Where are you currently located?").value,
+    "Springfield, Exampleland",
+  );
+  assert.ok(
+    !prefilled.required_unanswered.some(
+      ({ selector }) => selector === "#location",
+    ),
+  );
+  const pickedOnMouseDown = await run([
+    "form",
+    "fill",
+    ...prefilledTarget,
+    "--fields",
+    await editsFile("mousedown-location", [
+      {
+        selector: "#location",
+        choose: "Shelbyville, Exampleland",
+        search: "Shel",
+      },
+    ]),
+  ]);
+  assert.equal(
+    pickedOnMouseDown.verified,
+    true,
+    JSON.stringify(pickedOnMouseDown),
+  );
+  assert.deepEqual(
+    await inPage(
+      prefilledTab,
+      `[
+      document.querySelector("#location").value,
+      document.getElementById("location-listbox"),
+    ]`,
+    ),
+    ["Shelbyville, Exampleland", null],
+  );
 
   // Ashby-style Yes/No questions drawn as plain buttons with repeated labels.
   const { targetId: yesnoTab } = await run(["browser", "open", yesno]);
@@ -1327,7 +1395,11 @@ try {
   await waitForTitle(strayTab, "React-select application", second);
   const strayTarget = ["--tab", strayTab, "--url", strayUrl];
   const strayEdit = await editsFile("react-select-stray", [
-    { selector: "#country", choose: "United Exampleland" },
+    {
+      selector: "#country",
+      choose: "United Exampleland",
+      search: "United Exampleland",
+    },
   ]);
   const strayInspect = await run2(["form", "inspect", ...strayTarget]);
   const strayCountry = byLabel(strayInspect.choices, "Country of residence");
@@ -1344,6 +1416,60 @@ try {
       document.querySelector('input[name=country]').value]`,
     ),
     ["country", "United Exampleland", ""],
+  );
+  assert.deepEqual(
+    await inPage(
+      strayTab,
+      `(() => {
+      const highlight = document.getElementById(document.querySelector("#country").getAttribute("aria-activedescendant"));
+      return [highlight.textContent, highlight.getAttribute("aria-selected")];
+    })()`,
+    ),
+    ["Exampleland", "true"],
+  );
+  await inPage(
+    strayTab,
+    'document.querySelector("#country").removeAttribute("aria-activedescendant")',
+  );
+  const withoutActiveDescendant = await run2([
+    "form",
+    "inspect",
+    ...strayTarget,
+  ]);
+  assert.equal(
+    byLabel(withoutActiveDescendant.choices, "Country of residence").value,
+    "",
+  );
+  assert.equal(byLabel(strayInspect.choices, "CSRF test choice").value, "");
+  assert.ok(
+    strayInspect.required_unanswered.some(
+      ({ selector }) => selector === "#csrf-choice",
+    ),
+  );
+  assert.equal(
+    byLabel(strayInspect.choices, "Unrelated hidden input test").value,
+    "",
+  );
+  assert.equal(
+    byLabel(strayInspect.choices, "Linked hidden choice").value,
+    "1091",
+  );
+  assert.equal(
+    byLabel(strayInspect.choices, "Preferred offices").required,
+    true,
+  );
+  assert.deepEqual(byLabel(strayInspect.choices, "Preferred offices").value, [
+    "East Office",
+    "West Office",
+  ]);
+  assert.deepEqual(
+    strayInspect.fields.find(({ id }) => id === "offices").value,
+    ["East Office", "West Office"],
+  );
+  assert.ok(
+    !strayInspect.required_unanswered.some(
+      ({ selector }) => selector === "#offices",
+    ),
   );
   const strayCheck = await run2([
     "form",
@@ -1385,6 +1511,55 @@ try {
     })()`,
     ),
     ["", "false", "true"],
+  );
+
+  const failedCityEdit = await run2(
+    [
+      "form",
+      "fill",
+      ...strayTarget,
+      "--fields",
+      await editsFile("restored-city-missing", [
+        { selector: "#restored-city", choose: "Atlantis", search: "Atlantis" },
+      ]),
+    ],
+    7,
+  );
+  assert.match(failedCityEdit.error.message, /No options appeared/);
+  assert.deepEqual(
+    await inPage(
+      strayTab,
+      `[
+      document.querySelector("#restored-city").value,
+      document.querySelector("input[name=restored-city]").value,
+    ]`,
+    ),
+    ["Springfield", "1091"],
+  );
+
+  const failedModalEdit = await run2(
+    [
+      "form",
+      "fill",
+      ...strayTarget,
+      "--fields",
+      await editsFile("modal-choice-missing", [
+        { selector: "#modal-choice", choose: "Atlantis", search: "Atlantis" },
+      ]),
+    ],
+    7,
+  );
+  assert.match(failedModalEdit.error.message, /No options appeared/);
+  assert.deepEqual(
+    await inPage(
+      strayTab,
+      `[
+      document.querySelector("#modal-choice").getAttribute("aria-expanded"),
+      document.querySelector("#unrelated-modal").open,
+      document.activeElement.closest("dialog")?.id,
+    ]`,
+    ),
+    ["true", true, "unrelated-modal"],
   );
 
   // An option the list lacks reports the options that opening showed.
