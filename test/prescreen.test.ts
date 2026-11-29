@@ -71,17 +71,17 @@ it.each([
     "",
   ],
   [
-    "other posting",
+    "an unrelated posting with a country",
     "",
     "",
-    "Lauterbourg, France",
-    "<office>Example City, France</office>",
+    "Lauterbourg",
+    "<office>Berlin, Germany</office>",
   ],
   [
-    "additional office",
+    "an additional office on an unrelated posting",
     "",
     "",
-    "Lauterbourg, France",
+    "Lauterbourg",
     "<additionalOffices><office>Example City, France</office></additionalOffices>",
   ],
   [

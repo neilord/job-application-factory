@@ -848,7 +848,8 @@ boards and `matched` those that passed the filter.
 
 `boards add`, `boards import`, and `scout` register a board after a
 successful public feed read. Empty feeds are accepted. `boards validate`
-checks the feed again and reports its posting count; untargeted, it skips
+checks the feed again and reports its posting count, with a `note` for a
+reachable empty feed. Untargeted validation skips
 disabled boards, while `boards validate <ats> <slug>` checks one anyway. `discover` refreshes
 registered active boards. Untargeted discovery reports how many manually
 seeded or unsupported boards it skipped in `skipped`, and disabled boards in
@@ -930,14 +931,15 @@ categories and the primary country, and the Workable and Recruitee location
 objects. Labels without country data remain available for geography matching.
 Teamtailor uses RSS GUIDs, location entries, remote status, and posting
 links. Personio uses position IDs, primary and additional offices, and
-description sections. It uses country information on the posting or
-subcompany and can qualify an unresolved office when all known board
-locations point to one country. Its English feed can contain other languages,
+description sections. It uses country information from the posting's own
+country, office, and subcompany fields. City-only labels without country
+evidence remain unresolved. Its English feed can contain other languages,
 which follow normal screening language detection. Personio uses the
 hosted `/job/<id>/apply?language=en` page as `apply_url`. Teamtailor uses
 the employer posting and confirms paginated scans before closing missing
-postings. An empty first page from either XML provider is inconclusive
-and leaves existing postings open.
+postings. Discovery confirms an empty Teamtailor or Personio board after
+three consecutive successful empty refreshes. The count persists between
+runs, resets when postings return, and advances only during discovery.
 An empty or missing description yields no new snapshot. Open postings are
 tracked per board. Discovery sets `closed_at` only when a complete refresh
 omits a previously seen posting and no other tracked board still lists it.

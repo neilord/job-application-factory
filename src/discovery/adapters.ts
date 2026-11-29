@@ -313,20 +313,6 @@ function personioOffice(element: XmlElement | undefined) {
   };
 }
 
-function personioLocation(
-  { label, country }: ReturnType<typeof personioOffice>,
-  boardCountry: string | undefined,
-) {
-  if (country) return location(label, country);
-  if (
-    !label ||
-    unrestrictedRemote(label, null) ||
-    locationCountries(label).length
-  )
-    return label;
-  return location(label, boardCountry);
-}
-
 async function xmlPage(board: BoardSpec, url: URL, http: FeedHttp) {
   const root = parseXml(await http.xml(url), url);
   if (board.ats === "teamtailor") {
@@ -335,7 +321,9 @@ async function xmlPage(board: BoardSpec, url: URL, http: FeedHttp) {
     const company = xmlText(channel, "title");
     if (
       root.name !== "rss" ||
+      root.text.trim() ||
       channels.length !== 1 ||
+      channel?.text.trim() ||
       !company ||
       !httpUrl(xmlText(channel, "link"))
     )
@@ -366,10 +354,12 @@ async function xmlPage(board: BoardSpec, url: URL, http: FeedHttp) {
 
   if (
     root.name !== "workzag-jobs" ||
+    root.text.trim() ||
     root.children.some(({ name }) => name !== "position")
   )
     throw invalidXml(url);
-  const positions = root.children.map((position) => {
+  const query = url.search;
+  const rows = root.children.map((position): JobFields => {
     const office = personioOffice(xmlChild(position, "office"));
     const subcompany = xmlChild(position, "subcompany");
     const country =
@@ -380,25 +370,10 @@ async function xmlPage(board: BoardSpec, url: URL, http: FeedHttp) {
         locationCountries(office.label).length)
         ? undefined
         : (personioCountry(subcompany) ?? subcompanyCountry(subcompany?.text)));
-    return {
-      position,
-      office: { ...office, country },
-      additional: xmlChildren(
-        xmlChild(position, "additionalOffices"),
-        "office",
-      ).map(personioOffice),
-    };
-  });
-  const countries = new Set(
-    positions.flatMap(({ office, additional }) =>
-      [office, ...additional].flatMap(({ label, country }) =>
-        country ? [country] : locationCountries(label ?? ""),
-      ),
-    ),
-  );
-  const boardCountry = countries.size === 1 ? [...countries][0] : undefined;
-  const query = url.search;
-  const rows = positions.map(({ position, office, additional }): JobFields => {
+    const additional = xmlChildren(
+      xmlChild(position, "additionalOffices"),
+      "office",
+    ).map(personioOffice);
     const id = xmlText(position, "id");
     const path = id && /^[1-9]\d*$/u.test(id) ? `/job/${id}` : null;
     const descriptions = xmlChildren(
@@ -410,9 +385,9 @@ async function xmlPage(board: BoardSpec, url: URL, http: FeedHttp) {
       title: xmlText(position, "name"),
       url: path ? new URL(`${path}${query}`, url).href : null,
       apply: path ? new URL(`${path}/apply${query}`, url).href : null,
-      location: personioLocation(office, boardCountry),
+      location: location(office.label, country),
       secondary: additional.map((place) =>
-        personioLocation(place, boardCountry),
+        location(place.label, place.country),
       ),
       mode: /^hybrid\b/iu.test(office.label ?? "")
         ? "hybrid"
@@ -520,6 +495,13 @@ export async function fetchBoard(board: BoardSpec, http: FeedHttp) {
     // A deletion can shift a still-open posting behind the next offset.
     // Close only IDs absent from both complete scans, preferring the newer rows.
     const confirmation = await readBoard(board, source, http);
+    if (board.ats === "teamtailor" && confirmation.jobs.size === 0) {
+      throw new JafError(
+        "DISCOVERY",
+        "Teamtailor returned an empty feed while confirming a paginated listing.",
+        { url: source.href },
+      );
+    }
     for (const [id, posting] of confirmation.jobs)
       listing.jobs.set(id, posting);
   }
@@ -583,15 +565,6 @@ async function readBoard(board: BoardSpec, source: URL, http: FeedHttp) {
     const page = xml
       ? await xmlPage(board, url, http)
       : await jsonPage(board, url, http);
-    if (xml && offset === 0 && page.count === 0) {
-      throw new JafError(
-        "DISCOVERY",
-        "An empty XML feed could not confirm posting closures.",
-        {
-          url: url.href,
-        },
-      );
-    }
     for (const name of page.companyNames) companyNames.add(name);
     if (paginate && page.count > pageSize) {
       throw new JafError(

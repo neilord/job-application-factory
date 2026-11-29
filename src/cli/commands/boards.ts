@@ -127,7 +127,9 @@ export const command: CommandDefinition = {
               boards,
               async (board) => {
                 const { jobs } = await fetchBoard(boardFromRow(board), http);
-                return { postings: jobs.length };
+                return jobs.length
+                  ? { postings: jobs.length }
+                  : { postings: 0, note: "The feed is reachable and empty." };
               },
               {
                 limits: feedConcurrency,
