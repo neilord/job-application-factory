@@ -7,8 +7,8 @@
     "exactOptionalPropertyTypes": true,
     "verbatimModuleSyntax": true,
     "forceConsistentCasingInFileNames": true,
-    "skipLibCheck": true,
-    "types": ["node"]
+    "types": ["node"],
+    "paths": { "saxes": ["./src/types/saxes.d.ts"] }
   },
   "include": ["src", "test", "vitest.config.ts"]
 }

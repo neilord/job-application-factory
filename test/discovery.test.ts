@@ -152,6 +152,15 @@ describe("ATS adapters", () => {
     expect(jobs[0]?.location).toBe("United States");
   });
 
+  it.each([
+    ["greenhouse", { jobs: [], meta: { total: 0 } }],
+    ["lever", []],
+  ] as const)("accepts a valid empty %s list", async (ats, payload) => {
+    await expect(
+      fetchBoard(spec(ats), { xml: vi.fn(), json: async () => payload }),
+    ).resolves.toMatchObject({ jobs: [] });
+  });
+
   it("rejects incomplete feeds and unsafe posting URLs", async () => {
     await expect(
       fetchBoard(spec("greenhouse"), {
@@ -189,6 +198,7 @@ describe("XML job feeds", () => {
       "00000000-0000-4000-8000-000000000123",
       "Tokyo, Japan; Berlin, Germany",
       "https://example.teamtailor.com/jobs/123-catalog-engineer",
+      "https://example.teamtailor.com/jobs/123-catalog-engineer",
       ["Example Co"],
     ],
     [
@@ -196,11 +206,12 @@ describe("XML job feeds", () => {
       "452",
       "Remote (Japan); Tokyo, Japan; Munich, Germany",
       "https://example.jobs.personio.com/job/452?language=en",
+      "https://example.jobs.personio.com/job/452/apply?language=en",
       [],
     ],
   ] as const)(
     "normalizes %s postings from XML",
-    async (ats, id, location, url, names) => {
+    async (ats, id, location, url, apply, names) => {
       const board =
         ats === "personio"
           ? { ...spec(ats), region: "com" as const }
@@ -218,7 +229,7 @@ describe("XML job feeds", () => {
           ats_job_id: id,
           title: "Catalog Engineer",
           url,
-          apply_url: url,
+          apply_url: apply,
           location,
           work_mode: "remote",
           posted_at: "2026-01-02T00:00:00.000Z",
@@ -231,30 +242,36 @@ describe("XML job feeds", () => {
     },
   );
 
-  it("paginates and confirms Teamtailor scans", async () => {
-    const fixture = xmlFixture("teamtailor");
-    const item = /<item>[\s\S]*?<\/item>/u.exec(fixture)?.[0] ?? "";
-    const items = Array.from({ length: 101 }, (_, index) =>
-      item.replace(/<guid>[\s\S]*?<\/guid>/u, `<guid>example-${index}</guid>`),
-    );
-    const xml = vi.fn(async (url: URL) => {
-      const offset = Number(url.searchParams.get("offset"));
-      return fixture.replace(item, () =>
-        items.slice(offset, offset + 100).join(""),
+  it.each([100, 101])(
+    "paginates and confirms %i Teamtailor postings",
+    async (count) => {
+      const fixture = xmlFixture("teamtailor");
+      const item = /<item>[\s\S]*?<\/item>/u.exec(fixture)?.[0] ?? "";
+      const items = Array.from({ length: count }, (_, index) =>
+        item.replace(
+          /<guid>[\s\S]*?<\/guid>/u,
+          `<guid>example-${index}</guid>`,
+        ),
       );
-    });
-    const { jobs } = await fetchBoard(spec("teamtailor"), {
-      xml,
-      json: vi.fn(),
-    });
-    expect(jobs).toHaveLength(101);
-    expect(xml.mock.calls.map(([url]) => url.search)).toEqual([
-      "",
-      "?offset=100",
-      "",
-      "?offset=100",
-    ]);
-  });
+      const xml = vi.fn(async (url: URL) => {
+        const offset = Number(url.searchParams.get("offset"));
+        return fixture.replace(item, () =>
+          items.slice(offset, offset + 100).join(""),
+        );
+      });
+      const { jobs } = await fetchBoard(spec("teamtailor"), {
+        xml,
+        json: vi.fn(),
+      });
+      expect(jobs).toHaveLength(count);
+      expect(xml.mock.calls.map(([url]) => url.search)).toEqual([
+        "",
+        "?offset=100",
+        "",
+        "?offset=100",
+      ]);
+    },
+  );
 
   it.each([
     ["teamtailor", "<rss><channel>"],
@@ -269,18 +286,6 @@ describe("XML job feeds", () => {
     await expect(
       fetchBoard(spec(ats), { xml: async () => body, json: vi.fn() }),
     ).rejects.toMatchObject({ code: "DISCOVERY" });
-  });
-
-  it.each([
-    [
-      "teamtailor",
-      "<rss><channel><title>Example Co</title><link>https://example.teamtailor.com/jobs</link></channel></rss>",
-    ],
-    ["personio", "<workzag-jobs/>"],
-  ] as const)("accepts empty %s feeds", async (ats, body) => {
-    await expect(
-      fetchBoard(spec(ats), { xml: async () => body, json: vi.fn() }),
-    ).resolves.toMatchObject({ jobs: [] });
   });
 });
 

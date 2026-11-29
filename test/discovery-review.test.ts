@@ -138,6 +138,41 @@ describe("discovery review probes", () => {
     },
   );
 
+  it.each([
+    ["personio", "452", "<workzag-jobs/>"],
+    [
+      "teamtailor",
+      "00000000-0000-4000-8000-000000000123",
+      "<rss><channel><title>Example Co</title><link>https://example.teamtailor.com/jobs</link></channel></rss>",
+    ],
+  ] as const)(
+    "keeps previously open postings after an empty %s feed",
+    async (ats, id, empty) => {
+      register({ ats, slug: "example", company: "Example Co" });
+      let body = readFileSync(
+        new URL(`./fixtures/discovery/${ats}.xml`, import.meta.url),
+        "utf8",
+      );
+      vi.stubGlobal(
+        "fetch",
+        vi.fn<typeof fetch>(async (raw) =>
+          String(raw).endsWith("/robots.txt")
+            ? new Response(null, { status: 404 })
+            : new Response(body, {
+                headers: { "content-type": "application/xml" },
+              }),
+        ),
+      );
+
+      await expect(run()).resolves.toMatchObject({ results: [{ added: 1 }] });
+      const before = store.getBoard(ats, "example");
+      body = empty;
+      await expect(run()).rejects.toMatchObject({ code: "DISCOVERY" });
+      expect(persistedJob(id)).toMatchObject({ closed_at: null });
+      expect(store.getBoard(ats, "example")).toEqual(before);
+    },
+  );
+
   it("persists a sponsorship review flag without parking the job", async () => {
     prepareWorkspace(temp.workspace);
     writeFileSync(

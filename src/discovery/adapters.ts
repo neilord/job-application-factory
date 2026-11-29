@@ -1,11 +1,23 @@
 import { decodeHTML, escapeText } from "entities";
 import { convert } from "html-to-text";
 import { JafError } from "../errors.js";
-import { countryCode, countryName } from "../geography/countries.js";
+import {
+  countryCode,
+  countryName,
+  leadingCountry,
+} from "../geography/countries.js";
+import { locationCountries, unrestrictedRemote } from "../geography/index.js";
 import { type BoardSpec, boardUrl } from "../registry/schema.js";
 import type { DiscoveredJob } from "../store/types.js";
 import type { PublicHttp } from "./http.js";
-import { invalidXml, parseXml, xmlChild, xmlChildren, xmlText } from "./xml.js";
+import {
+  invalidXml,
+  parseXml,
+  type XmlElement,
+  xmlChild,
+  xmlChildren,
+  xmlText,
+} from "./xml.js";
 
 type Row = Record<string, unknown>;
 type JobFields = {
@@ -264,6 +276,57 @@ function fields(board: BoardSpec, job: Row): JobFields | null {
   }
 }
 
+function personioCountry(element: XmlElement | undefined) {
+  for (const field of [
+    "country",
+    "countryCode",
+    "country_code",
+    "countryName",
+  ]) {
+    const value = xmlText(element, field);
+    const code =
+      value && (countryCode(value) ?? countryCode(value.toUpperCase()));
+    if (code) return code;
+  }
+}
+
+function subcompanyCountry(name: string | undefined) {
+  if (!name) return undefined;
+  const countries = new Set<string>();
+  for (const { index } of name.matchAll(/(?<![\p{L}\p{N}])\p{L}+/gu)) {
+    const suffix = name.slice(index);
+    const match = leadingCountry(suffix);
+    // Two-letter tokens in a company name can be business suffixes or initials.
+    if (match && suffix.length - match.rest.length > 2)
+      countries.add(match.code);
+  }
+  return countries.size === 1 ? [...countries][0] : undefined;
+}
+
+function personioOffice(element: XmlElement | undefined) {
+  return {
+    label:
+      text(element?.text) ??
+      xmlText(element, "city") ??
+      xmlText(element, "name"),
+    country: personioCountry(element),
+  };
+}
+
+function personioLocation(
+  { label, country }: ReturnType<typeof personioOffice>,
+  boardCountry: string | undefined,
+) {
+  if (country) return location(label, country);
+  if (
+    !label ||
+    unrestrictedRemote(label, null) ||
+    locationCountries(label).length
+  )
+    return label;
+  return location(label, boardCountry);
+}
+
 async function xmlPage(board: BoardSpec, url: URL, http: FeedHttp) {
   const root = parseXml(await http.xml(url), url);
   if (board.ats === "teamtailor") {
@@ -306,9 +369,38 @@ async function xmlPage(board: BoardSpec, url: URL, http: FeedHttp) {
     root.children.some(({ name }) => name !== "position")
   )
     throw invalidXml(url);
-  const rows = root.children.map((position): JobFields => {
+  const positions = root.children.map((position) => {
+    const office = personioOffice(xmlChild(position, "office"));
+    const subcompany = xmlChild(position, "subcompany");
+    const country =
+      office.country ??
+      personioCountry(position) ??
+      (office.label &&
+      (unrestrictedRemote(office.label, null) ||
+        locationCountries(office.label).length)
+        ? undefined
+        : (personioCountry(subcompany) ?? subcompanyCountry(subcompany?.text)));
+    return {
+      position,
+      office: { ...office, country },
+      additional: xmlChildren(
+        xmlChild(position, "additionalOffices"),
+        "office",
+      ).map(personioOffice),
+    };
+  });
+  const countries = new Set(
+    positions.flatMap(({ office, additional }) =>
+      [office, ...additional].flatMap(({ label, country }) =>
+        country ? [country] : locationCountries(label ?? ""),
+      ),
+    ),
+  );
+  const boardCountry = countries.size === 1 ? [...countries][0] : undefined;
+  const query = url.search;
+  const rows = positions.map(({ position, office, additional }): JobFields => {
     const id = xmlText(position, "id");
-    const office = xmlText(position, "office");
+    const path = id && /^[1-9]\d*$/u.test(id) ? `/job/${id}` : null;
     const descriptions = xmlChildren(
       xmlChild(position, "jobDescriptions"),
       "jobDescription",
@@ -316,18 +408,15 @@ async function xmlPage(board: BoardSpec, url: URL, http: FeedHttp) {
     return {
       id,
       title: xmlText(position, "name"),
-      url:
-        id && /^[1-9]\d*$/u.test(id)
-          ? new URL(`/job/${id}?language=en`, url).href
-          : null,
-      location: office,
-      secondary: xmlChildren(
-        xmlChild(position, "additionalOffices"),
-        "office",
-      ).map(({ text }) => text),
-      mode: /^hybrid\b/iu.test(office ?? "")
+      url: path ? new URL(`${path}${query}`, url).href : null,
+      apply: path ? new URL(`${path}/apply${query}`, url).href : null,
+      location: personioLocation(office, boardCountry),
+      secondary: additional.map((place) =>
+        personioLocation(place, boardCountry),
+      ),
+      mode: /^hybrid\b/iu.test(office.label ?? "")
         ? "hybrid"
-        : /^(remote|home[ -]?office)(?![\p{L}\p{N}])/iu.test(office ?? "")
+        : /^(remote|home[ -]?office)(?![\p{L}\p{N}])/iu.test(office.label ?? "")
           ? "remote"
           : null,
       date: xmlText(position, "createdAt"),
@@ -482,6 +571,7 @@ async function readBoard(board: BoardSpec, source: URL, http: FeedHttp) {
   const companyNames = new Set<string>();
   const pageSize = 100;
   const paginate = board.ats === "lever" || board.ats === "teamtailor";
+  const xml = board.ats === "teamtailor" || board.ats === "personio";
   for (let offset = 0; offset < 20_000; offset += pageSize) {
     const url = new URL(source);
     if (board.ats === "lever") {
@@ -490,10 +580,18 @@ async function readBoard(board: BoardSpec, source: URL, http: FeedHttp) {
     } else if (board.ats === "teamtailor" && offset > 0) {
       url.searchParams.set("offset", String(offset));
     }
-    const page =
-      board.ats === "teamtailor" || board.ats === "personio"
-        ? await xmlPage(board, url, http)
-        : await jsonPage(board, url, http);
+    const page = xml
+      ? await xmlPage(board, url, http)
+      : await jsonPage(board, url, http);
+    if (xml && offset === 0 && page.count === 0) {
+      throw new JafError(
+        "DISCOVERY",
+        "An empty XML feed could not confirm posting closures.",
+        {
+          url: url.href,
+        },
+      );
+    }
     for (const name of page.companyNames) companyNames.add(name);
     if (paginate && page.count > pageSize) {
       throw new JafError(
