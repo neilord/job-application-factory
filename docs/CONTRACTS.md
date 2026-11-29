@@ -982,8 +982,10 @@ job to be ranked.
 
 Gates check closure, description availability, configured title, company
 and specialty exclusions, known work mode, and recognizable title seniority
-("Intermediate" is `mid`; numbered levels such as "II" carry none). A title
-that requires a move, such as "- Relocation to Cyprus", "(Relocate to
+("Intermediate" is `mid`, and numbered levels such as "II" carry none).
+Adjacent levels separated by "/" or "or" pass if one is within the configured
+band. "(All levels)" passes the seniority gate. A title that requires a move,
+such as "- Relocation to Cyprus", "(Relocate to
 Berlin)" or a bare "(Relocation)", fails the `residency` gate when
 `availability.willing_to_relocate` is false, unless the destination names
 the profile's own country or city. A title part that offers relocation
@@ -1005,27 +1007,35 @@ clause offers relocation.
 Description checks look for explicit language, minimum experience,
 work-authorization, sponsorship, current security-clearance, country
 residency, and application AI-policy requirements. The checks recognize
-English-language wording and common language names. With
-`screening.fit_review: agent` (the default) the rules also cover the wording
-below; with `fit_review: off` they screen exactly as before it. A CEFR level
-next to a language name ("German (C1+)", "German C2", "C1 German") states a
+English-language wording and common language names. In either fit-review
+mode, optional language wording applies to the corresponding list item.
+The years gate checks candidate requirements such as "10+ years required"
+and skips company introductions describing team experience. The clearance
+gate flags eligibility to obtain a clearance and soft preferences for an
+existing clearance. An unmet requirement to hold an existing clearance parks
+the posting.
+
+With `screening.fit_review: agent` (the default) the rules also cover the
+wording below. A CEFR level next to a language name ("German (C1+)", "German
+C2", "C1 German") states a
 required level unless the clause offers the language ("we support you to
 reach German B2") or is company copy. "Fluent in" / "fluency in" a language
 counts only when the candidate is its subject: the clause opens with it,
 addresses the candidate ("you are fluent in …"), or uses requirement wording,
 so "the team is fluent in …" or "clients who are fluent in …" passes. Soft
 optional wording ("ideally", "preferably", "is an advantage", "beneficial",
-"an asset", "would be great") in the same list item or before the language
-makes either form optional; "Fluent in German (C1), English is an advantage"
-still requires German. Authorization also covers "right to work in <place>
+"an asset", "would be great") makes those phrases optional in the same list
+item. "Fluent in German (C1), English is an advantage" still requires German.
+Authorization also covers "right to work in <place>
 is required" ("full right to work in the country of application is
 required") when "required", "mandatory" or "essential" belongs to that
 clause: "candidates with the right to work in the UK are required to bring
 ID" and "… is essential to our mission" do not count. A place that names no
-country falls back to the posting location. Years always count "N years of …
-experience" (including "ideally N to M years of … experience"). Without the
-word "experience", "N+ years in/as/building …" or "a minimum of / at least N
-years in …" (or the same with requirement wording such as "must" or "you
+country falls back to the posting location. Candidate requirements in the
+form "N years of … experience" count in both modes, including "ideally N to M
+years of … experience". Without the word "experience", "N+ years in/as/building
+…" or "a minimum of / at least N years in …" (or the same with requirement
+wording such as "must" or "you
 have") counts only when the candidate is the subject: the number opens the
 clause or follows candidate or requirement wording ("you have", "candidates
 with", "requires"). Years held by a team, a leader, other engineers or the
@@ -1033,9 +1043,8 @@ company ("join a team with 30+ years in …", "a company with 10+ years in
 SaaS", "with 20+ years in business") do not count, and neither does a clause
 with soft optional wording ("ideally 6+ years in …", "8+ years in … is an
 advantage"). Clauses under preferred headings or marked preferred, a plus, or
-nice to have are skipped as for every gate. A current clearance the clause
-says is wanted "ideally" or "preferably" is flagged rather than parked. Title
-seniority maps "Distinguished" to `principal`. Add current security
+nice to have are skipped as for every gate. Title seniority maps
+"Distinguished" to `principal`. Add current security
 clearances to `profile.yaml` as `security_clearances`, for example
 `[Top Secret]`. Missing authorization entries and ambiguous country
 references leave authorization for later review. A missing description

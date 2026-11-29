@@ -116,6 +116,45 @@ describe("geography configuration", () => {
 });
 
 describe("geography aliases and cities", () => {
+  it.each([
+    ["Atlanta, Georgia", ["US"]],
+    ["Atlanta, GA", ["US"]],
+    ["Atlanta GA", ["US"]],
+    ["Georgia, United States", ["US"]],
+    ["Georgia, US", ["US"]],
+    ["Tbilisi, Georgia", ["GE"]],
+    ["Georgia", ["GE"]],
+    ["Nashville, Tennessee, United States; Atlanta, Georgia", ["US"]],
+    ["Atlanta, Georgia; Tbilisi, Georgia", ["US", "GE"]],
+  ])("resolves ambiguous Georgia locations in %s", (location, countries) => {
+    expect(locationCountries(location)).toEqual(countries);
+  });
+
+  it.each(["agent", "off"] as const)(
+    "requires US geography with fit review %s",
+    (fit_review) => {
+      const config = {
+        profile: { ...profile, work_authorization: { US: authorized } },
+        preferences: {
+          ...defaults,
+          geographies: ["US"],
+          geography_mode: "require" as const,
+          screening: { ...defaults.screening, fit_review },
+        },
+      };
+      const screen = (location: string) =>
+        screenJob({ ...baseJob, location }, description, config);
+      expect(screen("Atlanta, Georgia")).toMatchObject([
+        { gate: "eligibility", result: "pass" },
+      ]);
+      expect(screen("Tbilisi, Georgia")).toContainEqual({
+        gate: "geography",
+        result: "fail",
+        evidence: expect.any(String),
+      });
+    },
+  );
+
   it.each(
     regionAliases.flatMap(({ names, countries }) =>
       names.map((name) => ({ name, countries })),

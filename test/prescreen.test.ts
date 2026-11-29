@@ -131,8 +131,6 @@ describe("prescreen gates", () => {
     "French market experience is required.",
     "Professional experience with French customers is required.",
     "Preferred qualifications:\n- Fluent Japanese\n- 7 years of experience",
-    "Active clearance is not required. Ability to obtain a clearance is required.",
-    "You must be able to obtain an active Top Secret clearance.",
     "Use AI tools to improve the library catalog.",
     "3–8 years of experience.",
     "8 years of professional experience or 3 years of relevant experience.",
@@ -695,6 +693,131 @@ describe("prescreen gates", () => {
   });
 });
 
+describe.each(["agent", "off"] as const)(
+  "screening recall with fit review %s",
+  (fit_review) => {
+    const config = {
+      profile: profiles,
+      preferences: {
+        ...preferences,
+        allow_unmatched_roles: true,
+        seniority: { min: "senior", max: "senior" } as const,
+        screening: { ...preferences.screening, fit_review },
+      },
+    };
+
+    it.each([
+      "Senior / Staff Platform Engineer",
+      "Senior or Staff Platform Engineer",
+      "Staff/Senior Platform Engineer",
+      "Mid/Senior Platform Engineer",
+      "Junior Platform Engineer (all levels)",
+    ])("passes %s when senior is an option", (title) => {
+      expect(
+        screenJob({ ...job, title }, "Operate build infrastructure.", config),
+      ).toMatchObject([{ gate: "eligibility", result: "pass" }]);
+    });
+
+    it.each(["Staff Engineer", "Senior Staff Engineer", "Mid/Staff Engineer"])(
+      "parks %s when senior is outside the offered levels",
+      (title) => {
+        expect(
+          screenJob({ ...job, title }, "Operate build infrastructure.", config),
+        ).toMatchObject([{ gate: "seniority", result: "fail" }]);
+      },
+    );
+
+    it.each([
+      [
+        "About our group: our team includes apprentices and designers with 20 years of experience.",
+        "eligibility",
+        "pass",
+      ],
+      [
+        "You'll work alongside engineers with over 20 years of experience.",
+        "eligibility",
+        "pass",
+      ],
+      [
+        "Our team has 20 years of experience, but you need 10 years of experience.",
+        "years",
+        "fail",
+      ],
+      ["10+ years required.", "years", "fail"],
+      [
+        "Fluent English required, conversational proficiency in German is beneficial.",
+        "eligibility",
+        "pass",
+      ],
+      ["English is required, German is a plus.", "eligibility", "pass"],
+      [
+        "English is required and German fluency is nice to have.",
+        "eligibility",
+        "pass",
+      ],
+      [
+        "Fluent German required and English is an advantage.",
+        "language",
+        "fail",
+      ],
+      ["Fluent German required.", "language", "fail"],
+      [
+        "Fluent German is required for a competitive advantage.",
+        "language",
+        "fail",
+      ],
+      [
+        "Fluent German and English (other European languages are beneficial but are not required).",
+        "language",
+        "fail",
+      ],
+      ["Ideally, German (C1).", "eligibility", "pass"],
+      [
+        "Current clearance is preferred, but you must be eligible for UK SC.",
+        "clearance",
+        "flag",
+      ],
+      [
+        "Eligibility for a UK Security Check (SC) clearance is required. Holding one is an advantage.",
+        "clearance",
+        "flag",
+      ],
+      [
+        "Active clearance is not required. Ability to obtain a clearance is required.",
+        "clearance",
+        "flag",
+      ],
+      [
+        "You must be able to obtain an active Top Secret clearance.",
+        "clearance",
+        "flag",
+      ],
+      ["Active SC clearance is required.", "clearance", "fail"],
+      ["Active Secret or higher clearance.", "clearance", "fail"],
+      ["Active Secret or Top Secret security clearance.", "clearance", "fail"],
+      [
+        "Must hold an active SC clearance or be able to obtain it.",
+        "clearance",
+        "flag",
+      ],
+      [
+        "Eligibility for SC clearance and active Secret clearance are required.",
+        "clearance",
+        "fail",
+      ],
+      [
+        "Active SC clearance is required, experience with catalog systems is beneficial.",
+        "clearance",
+        "fail",
+      ],
+    ])("screens %s as %s %s", (description, gate, result) => {
+      expect(screenJob(job, description, config)).toMatchObject([
+        { gate, result },
+      ]);
+    });
+  },
+);
+
 describe("adversarial eligibility calibration", () => {
   const profile = {
     ...profiles,
@@ -770,11 +893,7 @@ describe("adversarial eligibility calibration", () => {
       "eligibility",
       "pass",
     ],
-    [
-      "We require ability to obtain a security clearance.",
-      "eligibility",
-      "pass",
-    ],
+    ["We require ability to obtain a security clearance.", "clearance", "flag"],
     [
       "Must have authorization to work in Germany without sponsorship.",
       "eligibility",
@@ -1165,7 +1284,7 @@ describe("adversarial eligibility calibration", () => {
       );
     });
 
-    it("screens exactly as before the fit review when it is off", () => {
+    it("keeps the extended rule coverage off when the fit review is off", () => {
       const off = {
         ...config,
         preferences: {
@@ -1183,7 +1302,7 @@ describe("adversarial eligibility calibration", () => {
         }),
       ).toEqual(["screening/unknown_sponsorship:flag"]);
       expect(offGates("Ideally you hold an active SC clearance.")).toEqual([
-        "clearance:fail",
+        "clearance:flag",
       ]);
       for (const text of [
         "Requirements:\n- You are fluent in German (C1+) and English",
