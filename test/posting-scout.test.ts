@@ -494,7 +494,8 @@ it("keeps a first removal strike across sessions and requires HTTP observations 
 it("finds a valid canonical link after a large run of malformed link tags within one second", () => {
   const url = new URL(`${jobs}/opening/requested`);
   const html =
-    ld({ url: "" }) + '<link rel="alternate" href="/feed"\n'.repeat(30_000);
+    ld({ url: "", id: "" }) +
+    '<link rel="alternate" href="/feed"\n'.repeat(30_000);
   const start = performance.now();
   const malformed = readStructuredPosting({ url, html });
   const recovered = readStructuredPosting({
@@ -504,7 +505,12 @@ it("finds a valid canonical link after a large run of malformed link tags within
   expect(performance.now() - start).toBeLessThan(1000);
   expect(malformed).toMatchObject({ posting: { url: url.href } });
   expect(recovered).toMatchObject({
-    posting: { url: `${jobs}/opening/canonical` },
+    posting: {
+      url: url.href,
+      identity_keys: expect.arrayContaining([
+        "url:jobs.orbit.example/opening/canonical",
+      ]),
+    },
   });
 });
 
@@ -547,6 +553,328 @@ it("grounds agent titles and companies in page text or the title tag and drops u
 });
 
 it.each([
+  ["comment", "<!-- <title>Full Stack Engineer | Fictional Cloud</title> -->"],
+  [
+    "script",
+    '<script>const fake = "<title>Full Stack Engineer | Fictional Cloud</title>"</script>',
+  ],
+  [
+    "style",
+    '<style>p::before { content: "<title>Full Stack Engineer | Fictional Cloud</title>" }</style>',
+  ],
+  [
+    "JSON-LD string",
+    '<script type="application/ld+json">{"name":"<title>Full Stack Engineer | Fictional Cloud</title>"}</script>',
+  ],
+])("ignores agent field evidence inside a %s", (_source, markup) => {
+  const page = {
+    url: new URL(`${jobs}/opening/fictional`),
+    html: `${markup}<p>Implement APIs. Write tests.</p>`,
+  };
+  const visible = visiblePostingText(page.html);
+  expect(visible).toBe("Implement APIs. Write tests.");
+  expect(readAgentPosting(page, visible, agentPosting)).toEqual({
+    state: "extraction_failed",
+  });
+});
+
+it("does not treat commented or styled JSON-LD as structured evidence", () => {
+  const url = new URL(`${jobs}/engineering/solutions`);
+  expect(
+    readStructuredPosting({
+      url,
+      html: `<!-- ${ld()} --><style>${ld()}</style>`,
+    }),
+  ).toBeNull();
+});
+
+it.each([
+  ["title", { title: "Platform Engineer", company: "Orbit Systems GmbH" }],
+  ["employer", { title: "Solutions Engineer", company: "Fictional Cloud" }],
+  [
+    "requisition",
+    {
+      title: "Solutions Engineer",
+      company: "Orbit Systems GmbH",
+      posting_id: "ORB-9999",
+    },
+  ],
+] as const)(
+  "flags agent-only changes to the %s and preserves the old job",
+  async (_field, change) => {
+    const temp = setup();
+    const url = `${jobs}/engineering/solutions`;
+    propose([url]);
+    let body = ld();
+    vi.spyOn(PublicHttp, "forWorkspace").mockImplementation(
+      () =>
+        new PublicHttp(
+          async (input) =>
+            String(input).endsWith("/robots.txt")
+              ? new Response(null, { status: 404 })
+              : new Response(body),
+          0,
+        ),
+    );
+    try {
+      await scout.run(["--postings"], temp.context);
+      const [old] = temp.store.scoutedPostingsToCheck(1);
+      if (!old) throw new Error("Missing original job.");
+      const before = temp.store.getJob(old.job_id);
+      const snapshot = temp.store.getLatestSnapshot(old.job_id);
+      body = `<h1>${change.title}</h1><p>${change.company} ORB-9999</p><p>Implement APIs. Write tests.</p>`;
+      vi.stubEnv(
+        "JAF_TEST_POSTING_EXTRACTION",
+        JSON.stringify({ pages: [{ ...agentPosting, ...change }] }),
+      );
+      await expect(
+        discover.run(["--postings"], temp.context),
+      ).resolves.toMatchObject({
+        updated: 0,
+        closed: 0,
+        imported: 0,
+        unchanged: 1,
+        failed: 0,
+        notes: [{ job_id: old.job_id, url, reason: "agent_identity_changed" }],
+      });
+      expect(temp.store.getJob(old.job_id)).toEqual(before);
+      expect(temp.store.getLatestSnapshot(old.job_id)).toEqual(snapshot);
+      expect(temp.store.scoutedPostingsToCheck(10)).toHaveLength(1);
+    } finally {
+      temp.close();
+    }
+  },
+);
+
+it("flags a changed agent-only requisition on a job originally extracted by an agent", async () => {
+  const temp = setup();
+  const url = `${jobs}/opening/full-stack`;
+  propose([url]);
+  let identifier = "ORB-1234";
+  const extract = () =>
+    vi.stubEnv(
+      "JAF_TEST_POSTING_EXTRACTION",
+      JSON.stringify({
+        pages: [{ ...agentPosting, posting_id: identifier }],
+      }),
+    );
+  vi.spyOn(PublicHttp, "forWorkspace").mockImplementation(
+    () =>
+      new PublicHttp(
+        async (input) =>
+          String(input).endsWith("/robots.txt")
+            ? new Response(null, { status: 404 })
+            : new Response(`${agentBody}<p>Requisition ${identifier}</p>`),
+        0,
+      ),
+  );
+  try {
+    extract();
+    await scout.run(["--postings"], temp.context);
+    identifier = "ORB-9999";
+    extract();
+    await expect(
+      discover.run(["--postings"], temp.context),
+    ).resolves.toMatchObject({
+      unchanged: 1,
+      closed: 0,
+      imported: 0,
+      failed: 0,
+      notes: [{ url, reason: "agent_identity_changed" }],
+    });
+  } finally {
+    temp.close();
+  }
+});
+
+it.each([
+  [
+    "same identifier with sparse fields",
+    { title: "", company: "", description: "" },
+    true,
+  ],
+  [
+    "same title and company without an identifier",
+    { id: "", description: "" },
+    true,
+  ],
+  [
+    "different title and identifier",
+    { title: "Platform Engineer", id: "ORB-9999" },
+    false,
+  ],
+  [
+    "different company and same title",
+    { company: "Fictional Cloud", id: "" },
+    false,
+  ],
+  ["unidentified", { id: "", title: "", company: "" }, false],
+  [
+    "same title and company with a conflicting identifier",
+    { id: "ORB-9999" },
+    false,
+  ],
+] as const)(
+  "checks expiry from JSON-LD for %s",
+  async (_case, payload, closes) => {
+    const temp = setup();
+    const url = `${jobs}/engineering/solutions`;
+    propose([url]);
+    let body = ld();
+    vi.spyOn(PublicHttp, "forWorkspace").mockImplementation(
+      () =>
+        new PublicHttp(
+          async (input) =>
+            String(input).endsWith("/robots.txt")
+              ? new Response(null, { status: 404 })
+              : new Response(body),
+          0,
+        ),
+    );
+    try {
+      await scout.run(["--postings"], temp.context);
+      const [old] = temp.store.scoutedPostingsToCheck(1);
+      if (!old) throw new Error("Missing original job.");
+      const before = temp.store.getJob(old.job_id);
+      body = ld({ ...payload, validThrough: "2000-01-01" });
+      await expect(
+        discover.run(["--postings"], temp.context),
+      ).resolves.toMatchObject({
+        closed: Number(closes),
+        unchanged: Number(!closes),
+        failed: 0,
+        notes: closes
+          ? []
+          : [{ job_id: old.job_id, reason: "expiry_identity_unconfirmed" }],
+      });
+      if (closes) expect(temp.store.getJob(old.job_id)?.closed_at).toBeTruthy();
+      else expect(temp.store.getJob(old.job_id)).toEqual(before);
+    } finally {
+      temp.close();
+    }
+  },
+);
+
+it("imports a changed requisition with the same title once and keeps the old job until confirmed HTTP removal", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const now = Date.parse("2026-10-01");
+  vi.setSystemTime(now);
+  const temp = setup();
+  const url = `${jobs}/engineering/solutions`;
+  propose([url]);
+  let body: string | null = ld();
+  vi.spyOn(PublicHttp, "forWorkspace").mockImplementation(
+    () =>
+      new PublicHttp(
+        async (input) =>
+          String(input).endsWith("/robots.txt") || body === null
+            ? new Response(null, { status: 404 })
+            : new Response(body),
+        0,
+      ),
+  );
+  const refresh = () =>
+    discover.run(["--postings", "--limit", "1"], temp.context);
+  try {
+    await scout.run(["--postings"], temp.context);
+    const [old] = temp.store.scoutedPostingsToCheck(1);
+    if (!old) throw new Error("Missing original job.");
+    const original = temp.store.getJob(old.job_id);
+    body = ld({ id: "ORB-9999", description: "Ship a new API." });
+    await expect(refresh()).resolves.toMatchObject({
+      imported: 1,
+      unchanged: 1,
+      closed: 0,
+      failed: 0,
+    });
+    expect(temp.store.getJob(old.job_id)).toEqual(original);
+    const tracked = temp.store.scoutedPostingsToCheck(10);
+    expect(tracked).toHaveLength(2);
+    const replacement = tracked.find(({ job_id }) => job_id !== old.job_id);
+    expect(replacement).toMatchObject({ url, title: old.title });
+    expect(
+      temp.store.getLatestSnapshot(replacement?.job_id ?? 0)?.description,
+    ).toBe("Ship a new API.");
+    await expect(
+      scout.run(["--postings"], temp.context),
+    ).resolves.toMatchObject({
+      imported: 0,
+      duplicates: 1,
+    });
+    await expect(
+      discover.run(["--postings"], temp.context),
+    ).resolves.toMatchObject({
+      imported: 0,
+      unchanged: 2,
+      closed: 0,
+      failed: 0,
+    });
+    body = ld({ id: "", validThrough: "2000-01-01" });
+    await expect(
+      discover.run(["--postings"], temp.context),
+    ).resolves.toMatchObject({
+      unchanged: 2,
+      closed: 0,
+      failed: 0,
+      notes: [
+        { reason: "expiry_identity_unconfirmed" },
+        { reason: "expiry_identity_unconfirmed" },
+      ],
+    });
+    body = null;
+    await expect(
+      discover.run(["--postings"], temp.context),
+    ).resolves.toMatchObject({ closed: 0 });
+    vi.setSystemTime(now + 24 * 60 * 60 * 1000);
+    await expect(
+      discover.run(["--postings"], temp.context),
+    ).resolves.toMatchObject({ closed: 2 });
+    expect(temp.store.getJob(old.job_id)?.closed_at).toBeTruthy();
+  } finally {
+    temp.close();
+  }
+});
+
+it("imports a same-title redirect with a different URL posting ID", async () => {
+  const temp = setup();
+  const prefix =
+    "https://orbit.wd3.myworkdayjobs.com/en-US/job/Berlin/Solutions-Engineer_";
+  const first = `${prefix}R1234`;
+  const second = `${prefix}R9999`;
+  propose([first]);
+  let redirect = false;
+  vi.spyOn(PublicHttp, "forWorkspace").mockImplementation(
+    () =>
+      new PublicHttp(async (input) => {
+        const url = String(input);
+        if (url.endsWith("/robots.txt"))
+          return new Response(null, { status: 404 });
+        if (url === first && redirect) return Response.redirect(second);
+        return new Response(ld({ url, id: "" }));
+      }, 0),
+  );
+  try {
+    await scout.run(["--postings"], temp.context);
+    redirect = true;
+    await expect(
+      discover.run(["--postings"], temp.context),
+    ).resolves.toMatchObject({
+      imported: 1,
+      closed: 0,
+      failed: 0,
+    });
+    expect(
+      temp.store
+        .scoutedPostingsToCheck(10)
+        .map(({ url }) => url)
+        .sort(),
+    ).toEqual([first, second]);
+  } finally {
+    temp.close();
+  }
+});
+
+it.each([
   ["Remote", null, null, false],
   ["Remote, Worldwide", "remote", "Remote, Worldwide", true],
 ] as const)(
@@ -582,74 +910,69 @@ it.each([
   },
 );
 
-it.each([
-  ["title", { title: "Platform Engineer" }],
-  ["employer", { company: "Fictional Cloud" }],
-] as const)(
-  "closes a reused URL as replaced when its %s changes without a posting ID",
-  async (_field, replacement) => {
-    const temp = setup();
-    const url = `${jobs}/engineering/reused`;
-    propose([url]);
-    let body = ld({ url, id: "" });
-    vi.spyOn(PublicHttp, "forWorkspace").mockImplementation(
-      () =>
-        new PublicHttp(
-          async (input) =>
-            String(input).endsWith("/robots.txt")
-              ? new Response(null, { status: 404 })
-              : new Response(body),
-          0,
-        ),
+it("closes a reused URL as replaced when its structured title changes without a posting ID", async () => {
+  const temp = setup();
+  const url = `${jobs}/engineering/reused`;
+  const replacement = { title: "Platform Engineer" };
+  propose([url]);
+  let body = ld({ url, id: "" });
+  vi.spyOn(PublicHttp, "forWorkspace").mockImplementation(
+    () =>
+      new PublicHttp(
+        async (input) =>
+          String(input).endsWith("/robots.txt")
+            ? new Response(null, { status: 404 })
+            : new Response(body),
+        0,
+      ),
+  );
+  try {
+    await scout.run(["--postings"], temp.context);
+    const old = temp.store.scoutedPostingsToCheck(1)[0];
+    if (!old) throw new Error("Missing original job.");
+    body = ld({ url, id: "", title: "  Solutions   Engineer  " });
+    await expect(
+      discover.run(["--postings"], temp.context),
+    ).resolves.toMatchObject({ closed: 0 });
+    body = ld({
+      url,
+      id: "",
+      ...replacement,
+      description: "Build a fictional platform.",
+    });
+    await expect(
+      discover.run(["--postings"], temp.context),
+    ).resolves.toMatchObject({
+      refreshed: 1,
+      updated: 0,
+      closed: 1,
+      failed: 0,
+    });
+    expect(temp.store.getJob(old.job_id)).toMatchObject({
+      title: "Solutions Engineer",
+      closed_at: expect.any(String),
+    });
+    expect(temp.store.getLatestSnapshot(old.job_id)?.description).toContain(
+      "Build public API integrations.",
     );
-    try {
-      await scout.run(["--postings"], temp.context);
-      const old = temp.store.scoutedPostingsToCheck(1)[0];
-      if (!old) throw new Error("Missing original job.");
-      body = ld({ url, id: "", title: "  Solutions   Engineer  " });
-      await expect(
-        discover.run(["--postings"], temp.context),
-      ).resolves.toMatchObject({ closed: 0 });
-      body = ld({
-        url,
-        id: "",
-        ...replacement,
-        description: "Build a fictional platform.",
-      });
-      await expect(
-        discover.run(["--postings"], temp.context),
-      ).resolves.toMatchObject({
-        refreshed: 1,
-        updated: 0,
-        closed: 1,
-        failed: 0,
-      });
-      expect(temp.store.getJob(old.job_id)).toMatchObject({
-        title: "Solutions Engineer",
-        closed_at: expect.any(String),
-      });
-      expect(temp.store.getLatestSnapshot(old.job_id)?.description).toContain(
-        "Build public API integrations.",
-      );
-      const [current] = temp.store.scoutedPostingsToCheck(10);
-      expect(current).toMatchObject({ url, ...replacement });
-      expect(current?.job_id).not.toBe(old.job_id);
-      expect(
-        temp.store.getLatestSnapshot(current?.job_id ?? 0)?.description,
-      ).toBe("Build a fictional platform.");
-      await expect(
-        scout.run(["--postings"], temp.context),
-      ).resolves.toMatchObject({
-        imported: 0,
-        duplicates: 1,
-      });
-    } finally {
-      temp.close();
-    }
-  },
-);
+    const [current] = temp.store.scoutedPostingsToCheck(10);
+    expect(current).toMatchObject({ url, ...replacement });
+    expect(current?.job_id).not.toBe(old.job_id);
+    expect(
+      temp.store.getLatestSnapshot(current?.job_id ?? 0)?.description,
+    ).toBe("Build a fictional platform.");
+    await expect(
+      scout.run(["--postings"], temp.context),
+    ).resolves.toMatchObject({
+      imported: 0,
+      duplicates: 1,
+    });
+  } finally {
+    temp.close();
+  }
+});
 
-it("imports distinct openings that share an application URL", async () => {
+it("imports distinct openings whose declared canonical is their shared application URL", async () => {
   const temp = setup();
   const first = `${jobs}/opening/solutions`;
   const second = `${jobs}/opening/platform`;
@@ -661,11 +984,10 @@ it("imports distinct openings that share an application URL", async () => {
         if (url.endsWith("/robots.txt"))
           return new Response(null, { status: 404 });
         return new Response(
-          ld({
-            url,
-            id: "",
-            title: url === first ? "Solutions Engineer" : "Platform Engineer",
-          }),
+          ld({ url: "", id: "" }).replace(
+            "<head>",
+            '<head><link rel="canonical" href="/application/1234">',
+          ),
         );
       }, 0),
   );
@@ -675,6 +997,7 @@ it("imports distinct openings that share an application URL", async () => {
     ).resolves.toMatchObject({
       imported: 2,
       duplicates: 0,
+      results: [{ url: first }, { url: second }],
     });
     expect(
       temp.store
@@ -686,10 +1009,133 @@ it("imports distinct openings that share an application URL", async () => {
   }
 });
 
-it("drops legacy application aliases while retaining the saved posting URL and employer ID", () => {
+it("does not treat a shared landing URL as a canonical identity across scout runs", async () => {
+  const temp = setup();
+  const first = `${jobs}/opening/solutions`;
+  const second = `${jobs}/opening/platform`;
+  const landing = `${jobs}/application/1234`;
+  vi.spyOn(PublicHttp, "forWorkspace").mockImplementation(
+    () =>
+      new PublicHttp(async (input) => {
+        const url = String(input);
+        if (url.endsWith("/robots.txt"))
+          return new Response(null, { status: 404 });
+        if (url === first) return new Response(ld({ url: first, id: "" }));
+        if (url === second)
+          return new Response(
+            ld({ url: landing, id: "" }).replace("Apply now", "Learn more"),
+          );
+        if (url === landing) return new Response(ld({ url: landing, id: "" }));
+        throw new Error(`Unexpected fetch ${url}`);
+      }, 0),
+  );
+  try {
+    for (const url of [first, second, landing]) {
+      propose([url]);
+      await expect(
+        scout.run(["--postings"], temp.context),
+      ).resolves.toMatchObject({
+        imported: 1,
+        duplicates: 0,
+        results: [{ url }],
+      });
+    }
+  } finally {
+    temp.close();
+  }
+});
+
+it("does not match a canonical alias declared by multiple postings to a fetched landing URL", async () => {
+  const temp = setup();
+  const landing = `${jobs}/shared-location`;
+  const urls = [
+    landing,
+    `${jobs}/opening/solutions`,
+    `${jobs}/opening/platform`,
+  ];
+  propose(urls);
+  vi.spyOn(PublicHttp, "forWorkspace").mockImplementation(
+    () =>
+      new PublicHttp(
+        async (input) =>
+          String(input).endsWith("/robots.txt")
+            ? new Response(null, { status: 404 })
+            : new Response(ld({ url: landing, id: "" })),
+        0,
+      ),
+  );
+  try {
+    await expect(
+      scout.run(["--postings"], temp.context),
+    ).resolves.toMatchObject({
+      imported: 3,
+      duplicates: 0,
+      results: urls.map((url) => ({ url })),
+    });
+  } finally {
+    temp.close();
+  }
+});
+
+it.each([
+  ["JSON-LD identifier", `${jobs}/opening/solutions`, "ORB-1234"],
+  [
+    "URL posting ID",
+    "https://orbit.wd3.myworkdayjobs.com/en-US/job/Berlin/Solutions-Engineer_R1234",
+    "",
+  ],
+] as const)(
+  "uses the %s over a canonical with a different path",
+  (_source, link, id) => {
+    const url = new URL(link);
+    const result = readStructuredPosting({
+      url,
+      html: ld({ url: "", id }).replace(
+        "<head>",
+        '<head><link rel="canonical" href="/opening/other">',
+      ),
+    });
+    expect(result).toMatchObject({ state: "open", posting: { url: link } });
+    if (result?.state !== "open") throw new Error("Missing posting.");
+    expect(result.posting.identity_keys).not.toContain(
+      `url:${url.host}/opening/other`,
+    );
+  },
+);
+
+it("migrates a schema 12 database with existing jobs to schema 15", () => {
+  const temp = temporaryWorkspace();
+  seedLegacyDatabase(temp.workspace.db, 12, (db) => {
+    db.exec(`
+      INSERT INTO boards (id, ats, slug, company, url, added_by)
+      VALUES (1, 'manual', 'orbit systems', 'Orbit Systems',
+        'https://jobs.orbit.example', 'jobs add');
+      INSERT INTO jobs (id, board_id, ats, ats_job_id, company_norm, title,
+        title_norm, fingerprint, url, first_seen_at, score, score_breakdown, status)
+      VALUES (1, 1, 'manual', 'original', 'orbit systems', 'Original Engineer',
+        'original engineer', 'original-fingerprint',
+        'https://jobs.orbit.example/opening/original', '2026-09-01', 0, '{}', 'new');
+    `);
+  });
+  const store = Store.open(temp.workspace);
+  try {
+    expect(Store.check(temp.workspace)).toEqual({ schema_version: 15 });
+    expect(store.getJob(1)).toMatchObject({
+      title: "Original Engineer",
+      status: "new",
+    });
+    expect(store.scoutedPostingsToCheck(10)).toEqual([]);
+  } finally {
+    store.close();
+    temp.cleanup();
+  }
+});
+
+it("preserves genuine URL aliases and employer IDs through migration 015", () => {
   const temp = temporaryWorkspace();
   const url = `${jobs}/opening/original`;
   const oldAlias = `${jobs}/recycled-page`;
+  const application = `${jobs}/application/shared`;
   const company = "Orbit Systems";
   const employerId = "identifier:orbit systems:orb-1234";
   const originalKey = "url:jobs.orbit.example/opening/original";
@@ -701,10 +1147,10 @@ it("drops legacy application aliases while retaining the saved posting URL and e
     `);
     db.prepare(`
       INSERT INTO jobs (id, board_id, ats, ats_job_id, company_norm, title,
-        title_norm, fingerprint, url, first_seen_at, score, score_breakdown, status)
+        title_norm, fingerprint, url, apply_url, first_seen_at, score, score_breakdown, status)
       VALUES (1, 1, 'posting-scout', ?, 'orbit systems', 'Original Engineer',
-        'original engineer', 'original-fingerprint', ?, '2026-09-01', 0, '{}', 'new')
-    `).run(url, url);
+        'original engineer', 'original-fingerprint', ?, ?, '2026-09-01', 0, '{}', 'new')
+    `).run(url, url, application);
     db.prepare(`
       INSERT INTO scouted_postings (job_id, identity_keys, checked_at)
       VALUES (1, ?, '2026-09-01')
@@ -712,6 +1158,7 @@ it("drops legacy application aliases while retaining the saved posting URL and e
       JSON.stringify([
         originalKey,
         "url:jobs.orbit.example/recycled-page",
+        "url:jobs.orbit.example/application/shared",
         employerId,
       ]),
     );
@@ -720,21 +1167,27 @@ it("drops legacy application aliases while retaining the saved posting URL and e
   try {
     expect(store.scoutedPostingsToCheck(1)).toMatchObject([
       {
-        identity_keys: [originalKey, employerId],
+        identity_keys: [
+          originalKey,
+          "url:jobs.orbit.example/recycled-page",
+          "url:jobs.orbit.example/application/shared",
+          employerId,
+        ],
       },
     ]);
+    const posting = {
+      company,
+      title: "Other Engineer",
+      description: "Work on a fictional platform.",
+      identity_keys: [],
+      valid_through: null,
+    };
     expect(
       store.addScoutedPostings([
-        {
-          company,
-          title: "Other Engineer",
-          description: "Work on a fictional platform.",
-          url: oldAlias,
-          identity_keys: [],
-          valid_through: null,
-        },
+        { ...posting, url: oldAlias },
+        { ...posting, url: application },
       ]).jobs,
-    ).toMatchObject([{ duplicate: false }]);
+    ).toMatchObject([{ job_id: 1, duplicate: true }, { duplicate: false }]);
   } finally {
     store.close();
     temp.cleanup();
@@ -744,9 +1197,11 @@ it("drops legacy application aliases while retaining the saved posting URL and e
 it("strips tracking parameters case-insensitively and keeps real posting identifiers", () => {
   expect(
     canonicalJobUrl(
-      `${jobs}/opening?utm_campaign=alpha&UTM_source=beta&REF=search&src=a&source=b&gh_src=c&lever-source=d&trk=e&gh_jid=4321&job=123#apply`,
+      `${jobs}/opening?utm_campaign=alpha&UTM_source=beta&REF=search&ref=456&src=a&src=LinkedIn&source=b&gh_src=c&lever-source=d&trk=e&fbclid=z&GCLID=z&msclkid=m&gh_jid=4321&job=123#apply`,
     )?.href,
-  ).toBe(`${jobs}/opening?gh_jid=4321&job=123`);
+  ).toBe(
+    `${jobs}/opening?REF=search&gh_jid=4321&job=123&msclkid=m&ref=456&source=b&src=a`,
+  );
 });
 
 it("decodes single and double HTML entities in structured titles and employers", () => {
@@ -761,7 +1216,7 @@ it("decodes single and double HTML entities in structured titles and employers",
       title: "Research & Development Engineer – APIs",
       company: "Orbit & Partners GmbH",
       identity_keys: expect.arrayContaining([
-        "identifier:orbit partners:orb-1234",
+        "json-ld-identifier:orbit partners:orb-1234",
       ]),
     },
   });

@@ -14,6 +14,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { WorkspacePaths } from "../config/workspace.js";
 import {
   canonicalJobUrl,
+  conflictingPostingIds,
   postingIdKeys,
   postingUrlKey,
 } from "../discovery/posting-url.js";
@@ -191,6 +192,17 @@ function standaloneKeys({ url }: Pick<ManualJob, "url">): string[] {
   return canonical
     ? [`url:${postingUrlKey(canonical)}`, ...postingIdKeys(canonical)]
     : [];
+}
+
+function postingMatchKeys(keys: string[]): string[] {
+  // Board IDs and older scout data use the unqualified employer ID prefix.
+  return [
+    ...new Set(
+      keys
+        .filter((key) => !/^(?:json-ld-title|agent-identifier):/u.test(key))
+        .map((key) => key.replace(/^json-ld-identifier:/u, "identifier:")),
+    ),
+  ];
 }
 
 function withoutFragment(value: string | null): string | undefined {
@@ -404,18 +416,51 @@ export class Store {
     }));
   }
 
-  private saveScoutedPostings(postings: ScoutedPosting[], now: string) {
-    const strong = new Map<
-      string,
-      {
-        id: number;
-        ats: string;
-        closed_at: string | null;
-        company_norm: string;
-        title_norm: string;
+  private saveScoutedPostings(
+    postings: ScoutedPosting[],
+    now: string,
+    allowFingerprint = true,
+  ) {
+    type IndexedPosting = {
+      id: number;
+      ats: string;
+      closed_at: string | null;
+      company_norm: string;
+      title_norm: string;
+      primary: string | undefined;
+      ids: string[];
+    };
+    const strong = new Map<string, IndexedPosting[]>();
+    const fingerprints = new Map<string, IndexedPosting[]>();
+    const applyKeys = new Set<string>();
+    const aliasOwners = new Map<string, string>();
+    const sharedAliases = new Set<string>();
+    const index = (
+      entries: Map<string, IndexedPosting[]>,
+      key: string,
+      posting: IndexedPosting,
+    ) => {
+      const matches = entries.get(key);
+      if (matches) matches.push(posting);
+      else entries.set(key, [posting]);
+    };
+    const addApplyKey = (value: string | null | undefined) => {
+      const url = value && canonicalJobUrl(value);
+      if (url) applyKeys.add(`url:${postingUrlKey(url)}`);
+    };
+    const recordAliases = (primary: string | undefined, keys: string[]) => {
+      if (!primary) return;
+      for (const key of keys) {
+        if (key === primary || !key.startsWith("url:")) continue;
+        const owner = aliasOwners.get(key);
+        if (owner && owner !== primary) sharedAliases.add(key);
+        else aliasOwners.set(key, primary);
       }
-    >();
-    const fingerprints = new Map<string, number>();
+    };
+    for (const posting of postings) {
+      addApplyKey(posting.apply_url);
+      recordAliases(standaloneKeys(posting)[0], posting.identity_keys);
+    }
     const locationKey = (
       fingerprint: string,
       location: string | null | undefined,
@@ -433,10 +478,10 @@ export class Store {
       ]);
     const existing = this.db
       .prepare(`
-      SELECT j.id, j.ats, j.ats_job_id, j.company_norm, j.title_norm, j.fingerprint, j.location, j.url,
+      SELECT j.id, j.ats, j.ats_job_id, j.company_norm, j.title_norm, j.fingerprint, j.location, j.url, j.apply_url,
         j.closed_at, s.identity_keys FROM jobs j LEFT JOIN scouted_postings s ON s.job_id = j.id
       WHERE s.replaced IS NOT 1
-      ORDER BY j.closed_at IS NULL, j.id DESC
+      ORDER BY j.closed_at IS NULL DESC, j.id
     `)
       .iterate() as unknown as Iterable<{
       id: number;
@@ -447,22 +492,33 @@ export class Store {
       fingerprint: string;
       location: string | null;
       url: string;
+      apply_url: string | null;
       closed_at: string | null;
       identity_keys: string | null;
     }>;
     for (const row of existing) {
+      addApplyKey(row.apply_url);
       const keys = standaloneKeys(row);
+      const primary = keys[0];
       if (row.identity_keys)
         keys.push(...(JSON.parse(row.identity_keys) as string[]));
-      if (registeredAts.has(row.ats))
-        keys.push(
-          `identifier:${row.company_norm}:${normalizeIdentity(row.ats_job_id)}`,
-        );
+      recordAliases(primary, keys);
       if (["greenhouse", "lever", "ashby", "workable"].includes(row.ats))
         keys.push(`${row.ats}:${row.ats_job_id.toLowerCase()}`);
-      for (const key of keys) strong.set(key, row);
-      if (!row.closed_at)
-        fingerprints.set(locationKey(row.fingerprint, row.location), row.id);
+      const matchKeys = postingMatchKeys(keys);
+      const ids = matchKeys.filter((key) => !key.startsWith("url:"));
+      if (registeredAts.has(row.ats))
+        matchKeys.push(
+          `identifier:${row.company_norm}:${normalizeIdentity(row.ats_job_id)}`,
+        );
+      const entry = {
+        ...row,
+        primary,
+        ids,
+      };
+      for (const key of matchKeys) index(strong, key, entry);
+      if (!row.closed_at && row.ats !== "posting-scout")
+        index(fingerprints, locationKey(row.fingerprint, row.location), entry);
     }
     const track = this.db.prepare(`
       INSERT INTO scouted_postings (job_id, identity_keys, valid_through, checked_at)
@@ -479,10 +535,34 @@ export class Store {
         job.location,
       );
       const keys = [...new Set([...standaloneKeys(job), ...identity_keys])];
-      const matches = keys.flatMap((key) => strong.get(key) ?? []);
+      const primary = standaloneKeys(job)[0];
+      const matchKeys = postingMatchKeys(keys);
+      const ids = matchKeys.filter((key) => !key.startsWith("url:"));
+      const compatible = (row: IndexedPosting) =>
+        !conflictingPostingIds(ids, row.ids);
+      const idMatches = ids.flatMap((key) =>
+        (strong.get(key) ?? []).filter(compatible),
+      );
+      const matches = idMatches.length
+        ? idMatches
+        : matchKeys
+            .filter((key) => key.startsWith("url:"))
+            .flatMap((key) =>
+              (strong.get(key) ?? []).filter((row) => {
+                if (!compatible(row)) return false;
+                if (key === primary && key === row.primary) return true;
+                return (
+                  !applyKeys.has(key) &&
+                  !sharedAliases.has(key) &&
+                  (key === primary || key === row.primary)
+                );
+              }),
+            );
       const active =
         matches.find((row) => !row.closed_at)?.id ??
-        fingerprints.get(fingerprint);
+        (allowFingerprint && !idMatches.length
+          ? fingerprints.get(fingerprint)?.find(compatible)?.id
+          : undefined);
       if (active !== undefined) return { job_id: active, duplicate: true };
 
       const match = matches.find(
@@ -509,15 +589,16 @@ export class Store {
       } else {
         track.run(id, JSON.stringify(keys), valid_through, now);
       }
-      for (const key of keys)
-        strong.set(key, {
-          id,
-          ats: "posting-scout",
-          closed_at: null,
-          company_norm: company,
-          title_norm: title,
-        });
-      fingerprints.set(fingerprint, id);
+      const entry = {
+        id,
+        ats: "posting-scout",
+        closed_at: null,
+        company_norm: company,
+        title_norm: title,
+        primary,
+        ids,
+      };
+      for (const key of matchKeys) index(strong, key, entry);
       return { job_id: id, duplicate: false };
     });
   }
@@ -526,17 +607,25 @@ export class Store {
     const rows = this.db
       .prepare(`
       SELECT j.id AS job_id, j.url, j.title, b.company, s.identity_keys, s.checked_at,
-        s.first_gone_at, s.first_http_gone_at
+        s.first_gone_at, s.first_http_gone_at, EXISTS (
+          SELECT 1 FROM jobs other JOIN scouted_postings known ON known.job_id = other.id
+          WHERE other.fingerprint = j.fingerprint AND other.url = j.url AND other.id <> j.id
+        ) AS shared_url
       FROM scouted_postings s JOIN jobs j ON j.id = s.job_id
         JOIN boards b ON b.id = j.board_id
       WHERE j.closed_at IS NULL AND b.status = 'active'
       ORDER BY s.checked_at, s.job_id LIMIT ?
     `)
-      .all(limit) as unknown as (Omit<ScoutedPostingRef, "identity_keys"> & {
+      .all(limit) as unknown as (Omit<
+      ScoutedPostingRef,
+      "identity_keys" | "shared_url"
+    > & {
       identity_keys: string;
+      shared_url: number;
     })[];
-    return rows.map(({ identity_keys, ...row }) => ({
+    return rows.map(({ identity_keys, shared_url, ...row }) => ({
       ...row,
+      shared_url: Boolean(shared_url),
       identity_keys: [
         ...new Set([...standaloneKeys(row), ...JSON.parse(identity_keys)]),
       ],
@@ -559,6 +648,16 @@ export class Store {
       if (!claimed.changes)
         throw new JafError("CONFLICT", "Posting changed during refresh.");
       if (check.state === "failed") return "unchanged";
+      if (check.state === "inconclusive") {
+        this.event(now, "discover", "job.refresh_inconclusive", ref.job_id, {
+          reason: check.reason,
+        });
+        return "unchanged";
+      }
+      if (check.state === "distinct") {
+        const [job] = this.saveScoutedPostings([check.posting], now, false);
+        return job?.duplicate === false ? "imported" : "unchanged";
+      }
       if (check.state === "open")
         return this.updateScoutedPosting(ref.job_id, check.posting, now)
           ? "updated"

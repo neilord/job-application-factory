@@ -31,9 +31,21 @@ export function normalizePostingText(value: string): string {
   return value.replace(/\s+/gu, " ").trim();
 }
 
+function postingMarkup(html: string, keepJsonLd = false): string {
+  return html.replace(
+    /<!--[\s\S]*?(?:-->|$)|<(script|style)(?=[\s/>])((?:"[^"]*"|'[^']*'|[^"'<>])*)>[\s\S]*?(?:<\/\1\s*>|$)/giu,
+    (markup, tag: string | undefined, attrs: string | undefined) =>
+      keepJsonLd &&
+      tag?.toLowerCase() === "script" &&
+      attributes(attrs ?? "").type?.toLowerCase() === "application/ld+json"
+        ? markup
+        : " ",
+  );
+}
+
 const pageTextLimit = 24_000;
 export function visiblePostingText(html: string): string {
-  return convert(html, {
+  return convert(postingMarkup(html), {
     wordwrap: false,
     selectors: [
       { selector: "a", options: { ignoreHref: true } },
@@ -191,7 +203,7 @@ function sameSitePosting(value: unknown, fetched: URL): URL | null {
     return null;
   if (
     !url.search &&
-    /^\/(?:careers|jobs|search|search-jobs|open-positions|apply|application|login|signin|sign-in)?\/?$/iu.test(
+    /^\/(?:careers?\/)?(?:careers?|jobs|search|search-jobs|open-positions|openings|apply|application|login|signin|sign-in)?\/?$/iu.test(
       url.pathname,
     )
   )
@@ -245,16 +257,50 @@ function identityKeys(
     ...new Set([
       ...[page, canonical].flatMap((url) => [
         `url:${postingUrlKey(url)}`,
-        ...postingIdKeys(url),
+        ...(url.pathname === page.pathname ? postingIdKeys(url) : []),
       ]),
-      ...(identifier
-        ? [
-            `identifier:${normalizeCompany(company)}:${normalizeIdentity(identifier)}`,
-          ]
-        : []),
+      ...(identifier ? [structuredIdentifierKey(company, identifier)] : []),
     ]),
   ];
 }
+
+export function structuredIdentifierKey(company: string, identifier: string) {
+  return `json-ld-identifier:${normalizeCompany(company)}:${normalizeIdentity(identifier)}`;
+}
+
+export function structuredTitleKey(title: string) {
+  return `json-ld-title:${normalizeIdentity(normalizePostingText(title))}`;
+}
+
+function postingAlias(
+  fetched: URL,
+  declared: URL | null,
+  applyUrl: string | null,
+  identifier: string | null,
+): URL {
+  const fetchedIds = postingIdKeys(fetched);
+  if (
+    !declared ||
+    (applyUrl &&
+      postingUrlKey(declared) === postingUrlKey(new URL(applyUrl))) ||
+    [...fetched.searchParams].some(
+      ([name, value]) => !declared.searchParams.has(name, value),
+    ) ||
+    (fetchedIds.length &&
+      !fetchedIds.some((key) => postingIdKeys(declared).includes(key))) ||
+    ((identifier || fetchedIds.length) &&
+      declared.pathname.replace(/\/+$/u, "") !==
+        fetched.pathname.replace(/\/+$/u, ""))
+  )
+    return fetched;
+  return declared;
+}
+
+type StructuredIdentity = {
+  identifier: string | null;
+  company: string | null;
+  title: string | null;
+};
 
 export type PostingPage = { url: URL; html: string };
 export type ExtractedPosting =
@@ -265,7 +311,7 @@ export type ExtractedPosting =
       extraction: "agent";
       deadlinePassed: boolean;
     }
-  | { state: "expired"; posting?: ScoutedPosting }
+  | { state: "expired"; identity: StructuredIdentity }
   | { state: "gone" }
   | { state: "not_posting" | "extraction_failed" };
 
@@ -273,29 +319,25 @@ export function readStructuredPosting(
   page: PostingPage,
   now = Date.now(),
 ): ExtractedPosting | null {
-  const jobs = jsonLdPostings(page.html);
-  const canonical = canonicalLink(page.html, page.url);
+  const jobs = jsonLdPostings(postingMarkup(page.html, true));
+  const html = postingMarkup(page.html);
+  const canonical = canonicalLink(html, page.url);
   const target = jobs.filter((node) => {
     const url = sameSitePosting(node.url, page.url);
-    return (
-      url &&
-      [page.url, canonical].some(
-        (candidate) =>
-          candidate !== null && postingUrlKey(candidate) === postingUrlKey(url),
-      )
-    );
+    return url && postingUrlKey(page.url) === postingUrlKey(url);
   });
   const job = (target.length ? target : jobs)[0];
   if (!job) return null;
   if (jobs.length > 1 && target.length !== 1) return { state: "not_posting" };
-  const url = sameSitePosting(job.url, page.url) ?? canonical ?? page.url;
   const valid_through = endDate(job.validThrough);
   const expired = valid_through !== null && Date.parse(valid_through) < now;
-  const company = list(job.hiringOrganization)
-    .map((value) => text(object(value).name) ?? text(value))
-    .map((value) => value && normalizePostingText(value))
-    .find(Boolean);
-  const title = text(job.title ?? job.name);
+  const company =
+    list(job.hiringOrganization)
+      .map((value) => text(object(value).name) ?? text(value))
+      .map((value) => value && normalizePostingText(value))
+      .find(Boolean) || null;
+  const rawTitle = text(job.title ?? job.name);
+  const title = rawTitle && normalizePostingText(rawTitle);
   const remote = list(job.jobLocationType).some(
     (value) => text(value)?.toUpperCase() === "TELECOMMUTE",
   );
@@ -303,10 +345,19 @@ export function readStructuredPosting(
   const identifier =
     typeof rawIdentifier === "number" && Number.isSafeInteger(rawIdentifier)
       ? String(rawIdentifier)
-      : text(rawIdentifier);
+      : text(rawIdentifier) && normalizePostingText(String(rawIdentifier));
+  if (expired)
+    return { state: "expired", identity: { identifier, company, title } };
+  const apply_url = applicationLink(html, page.url);
+  const alias = postingAlias(
+    page.url,
+    sameSitePosting(job.url, page.url) ?? canonical,
+    apply_url,
+    identifier,
+  );
   const description = text(job.description);
   const parsed = manualJobSchema.safeParse({
-    title: title && normalizePostingText(title),
+    title,
     company,
     description:
       description &&
@@ -315,21 +366,22 @@ export function readStructuredPosting(
           ? decodeHTML(description)
           : description,
       ),
-    url: url.href,
-    apply_url: applicationLink(page.html, page.url),
+    url: page.url.href,
+    apply_url,
     location: structuredLocation(job, remote),
     work_mode: remote ? "remote" : null,
     posted_at: isoDate(job.datePosted),
   });
-  if (!parsed.success || !company) return expired ? { state: "expired" } : null;
+  if (!parsed.success || !company) return null;
   const posting = {
     ...parsed.data,
     valid_through,
-    identity_keys: identityKeys(company, identifier, page.url, url),
+    identity_keys: [
+      ...identityKeys(company, identifier, page.url, alias),
+      structuredTitleKey(parsed.data.title),
+    ],
   };
-  return expired
-    ? { state: "expired", posting }
-    : { state: "open", posting, extraction: "json_ld" };
+  return { state: "open", posting, extraction: "json_ld" };
 }
 
 const fact = z.string().nullable();
@@ -392,9 +444,10 @@ export function readAgentPosting(
   )
     return { state: "not_posting" };
   const content = normalizePostingText(visible);
+  const html = postingMarkup(page.html);
   const sources = [
     content,
-    ...Array.from(pairedTags(page.html, "title"), ({ body }) =>
+    ...Array.from(pairedTags(html, "title"), ({ body }) =>
       normalizePostingText(body),
     ),
   ];
@@ -417,13 +470,19 @@ export function readAgentPosting(
   const start = visible.indexOf(description_start.trim());
   const end = visible.lastIndexOf(description_end.trim());
   if (start < 0 || end < start) return { state: "extraction_failed" };
-  const url = canonicalLink(page.html, page.url) ?? page.url;
+  const apply_url = applicationLink(html, page.url);
+  const alias = postingAlias(
+    page.url,
+    canonicalLink(html, page.url),
+    apply_url,
+    null,
+  );
   const parsed = manualJobSchema.safeParse({
     company,
     title,
-    url: url.href,
+    url: page.url.href,
     description: visible.slice(start, end + description_end.trim().length),
-    apply_url: applicationLink(page.html, page.url),
+    apply_url,
     location,
     work_mode: workMode,
     posted_at: isoDate(result.date_posted),
@@ -435,15 +494,19 @@ export function readAgentPosting(
       ? endDate(result.valid_through)
       : null;
   const identifier = normalizePostingText(result.posting_id ?? "");
+  const agentId = containsPhrase(content, identifier)
+    ? structuredIdentifierKey(company, identifier).replace(
+        /^json-ld-/u,
+        "agent-",
+      )
+    : null;
   const posting = {
     ...parsed.data,
     valid_through: null,
-    identity_keys: identityKeys(
-      company,
-      containsPhrase(content, identifier) ? identifier : null,
-      page.url,
-      url,
-    ),
+    identity_keys: [
+      ...identityKeys(company, null, page.url, alias),
+      ...(agentId ? [agentId] : []),
+    ],
   };
   return {
     state: "open",

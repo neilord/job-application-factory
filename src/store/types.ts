@@ -142,6 +142,7 @@ export type ScoutedPostingRef = {
   title: string;
   identity_keys: string[];
   checked_at: string;
+  shared_url: boolean;
   first_gone_at: string | null;
   first_http_gone_at: string | null;
 };
@@ -149,6 +150,8 @@ export type ScoutedPostingRef = {
 export type PostingCheck =
   | { state: "open"; posting: ScoutedPosting }
   | { state: "replaced"; posting: ScoutedPosting }
+  | { state: "distinct"; posting: ScoutedPosting }
+  | { state: "inconclusive"; reason: string }
   | { state: "expired" }
   | { state: "gone"; evidence: "http" | "agent" }
   | { state: "failed" };

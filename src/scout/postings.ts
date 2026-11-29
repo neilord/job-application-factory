@@ -5,8 +5,10 @@ import { type PublicHttp, PublicPageError } from "../discovery/http.js";
 import { createLimiter } from "../discovery/limiter.js";
 import {
   canonicalJobUrl,
+  conflictingPostingIds,
   postingBoard,
   postingHost,
+  postingIdKeys,
   postingUrlKey,
 } from "../discovery/posting-url.js";
 import { JafError } from "../errors.js";
@@ -17,11 +19,12 @@ import { normalizeCompany, normalizeIdentity } from "../store/identity.js";
 import type { PostingCheck, ScoutedPostingRef, Store } from "../store/index.js";
 import {
   type ExtractedPosting,
-  normalizePostingText,
   type PostingPage,
   pageExtractionSchema,
   readAgentPosting,
   readStructuredPosting,
+  structuredIdentifierKey,
+  structuredTitleKey,
   visiblePostingText,
 } from "./posting-page.js";
 
@@ -427,35 +430,94 @@ function refreshCheck(
   const { url, result } = fetched;
   const priorUrl = canonicalJobUrl(ref.url);
   const sameUrl = priorUrl && postingUrlKey(priorUrl) === postingUrlKey(url);
-  const next = "posting" in result ? result.posting : undefined;
-  if (next) {
-    const oldIds = ref.identity_keys.filter((key) => !key.startsWith("url:"));
-    const newIds = next.identity_keys.filter((key) => !key.startsWith("url:"));
-    const sameID = newIds.some((key) => oldIds.includes(key));
-    const companyChanged =
-      normalizeCompany(next.company) !== normalizeCompany(ref.company);
-    const titleChanged =
-      normalizeIdentity(next.title) !==
-      normalizeIdentity(normalizePostingText(ref.title));
-    const replaced = companyChanged || (!sameID && titleChanged);
+  const oldUrlIds = priorUrl ? postingIdKeys(priorUrl) : [];
+  const newUrlIds = postingIdKeys(url);
+  const oldStructuredIds = ref.identity_keys.filter((key) =>
+    key.startsWith("json-ld-identifier:"),
+  );
+  const oldIds = [...oldUrlIds, ...oldStructuredIds];
+  const company = normalizeCompany(ref.company);
+  const title = structuredTitleKey(ref.title);
+  if (result.state === "expired") {
+    const identity = result.identity;
+    const expiredId = identity.identifier
+      ? structuredIdentifierKey(
+          identity.company ?? ref.company,
+          identity.identifier,
+        )
+      : null;
+    const sameNames =
+      identity.company &&
+      normalizeCompany(identity.company) === company &&
+      identity.title &&
+      structuredTitleKey(identity.title) === title;
+    const sameId = expiredId && oldIds.includes(expiredId);
+    const conflictingId =
+      conflictingPostingIds(oldUrlIds, newUrlIds) ||
+      (expiredId && conflictingPostingIds(oldIds, [expiredId]));
+    return !conflictingId && (sameId || (sameNames && !ref.shared_url))
+      ? { state: "expired" }
+      : { state: "inconclusive", reason: "expiry_identity_unconfirmed" };
+  }
+  if (result.state === "open") {
+    const next = result.posting;
+    const newStructuredIds = next.identity_keys.filter((key) =>
+      key.startsWith("json-ld-identifier:"),
+    );
+    const newIds = [...newUrlIds, ...newStructuredIds];
+    const idsChanged = conflictingPostingIds(oldIds, newIds);
+    const sameId = newIds.some((key) => oldIds.includes(key));
+    const sameCompany = normalizeCompany(next.company) === company;
+    const sameTitle = structuredTitleKey(next.title) === title;
+    // Older unqualified IDs may also have come from an agent. Use them only
+    // to flag a discrepancy, never to confirm a replacement or expiry.
+    const asStructuredId = (key: string) =>
+      key.replace(/^(?:agent-)?identifier:/u, "json-ld-identifier:");
+    const oldUnverifiedIds = ref.identity_keys
+      .filter((key) => /^(?:agent-)?identifier:/u.test(key))
+      .map(asStructuredId);
+    if (result.extraction === "agent" && result.deadlinePassed)
+      return { state: "inconclusive", reason: "agent_deadline_passed" };
+    if (sameCompany && sameTitle && idsChanged)
+      return { state: "distinct", posting: next };
+    if (result.extraction === "agent") {
+      const agentIds = next.identity_keys
+        .filter((key) => key.startsWith("agent-identifier:"))
+        .map(asStructuredId);
+      if (
+        !sameCompany ||
+        !sameTitle ||
+        conflictingPostingIds(
+          oldStructuredIds.length ? oldStructuredIds : oldUnverifiedIds,
+          agentIds,
+        )
+      )
+        return { state: "inconclusive", reason: "agent_identity_changed" };
+    }
     if (
-      replaced &&
+      !oldStructuredIds.length &&
+      conflictingPostingIds(oldUnverifiedIds, newStructuredIds)
+    )
+      return { state: "inconclusive", reason: "agent_identity_changed" };
+    if (
+      result.extraction === "json_ld" &&
       sameUrl &&
-      result.state === "open" &&
-      (result.extraction === "json_ld" || !result.deadlinePassed)
+      !ref.shared_url &&
+      !sameTitle &&
+      !sameId &&
+      (idsChanged || ref.identity_keys.includes(title))
     )
       return { state: "replaced", posting: next };
     if (
-      companyChanged ||
-      (oldIds.length && newIds.length && !sameID) ||
-      (!sameID && titleChanged)
+      !sameCompany ||
+      idsChanged ||
+      (!sameTitle && !sameId) ||
+      ((!sameUrl || ref.shared_url) && !sameId)
     )
-      return { state: "failed" };
-  } else if (!sameUrl) return { state: "failed" };
-  if (result.state === "open")
-    return { state: "open", posting: result.posting };
-  if (result.state === "expired") return { state: "expired" };
-  if (result.state === "gone")
+      return { state: "inconclusive", reason: "identity_changed" };
+    return { state: "open", posting: next };
+  }
+  if (sameUrl && result.state === "gone")
     return { state: "gone", evidence: fetched.fetched ? "agent" : "http" };
   return { state: "failed" };
 }
@@ -479,6 +541,8 @@ export async function refreshPostings(
     parsed.map(({ url }) => url),
     preferences,
   );
+  const notes: { job_id: number; url: string; reason: string }[] = [];
+  let imported = 0;
   let updated = 0;
   let closed = 0;
   let unchanged = 0;
@@ -499,7 +563,13 @@ export async function refreshPostings(
               ? "identity_changed"
               : page.result.state,
         });
-      else if (refreshed === "closed") closed++;
+      else if (check.state === "inconclusive") {
+        notes.push({ job_id: ref.job_id, url: ref.url, reason: check.reason });
+        unchanged++;
+      } else if (refreshed === "imported") {
+        imported++;
+        unchanged++;
+      } else if (refreshed === "closed") closed++;
       else if (refreshed === "updated") updated++;
       else unchanged++;
     } catch (error) {
@@ -510,9 +580,11 @@ export async function refreshPostings(
   return {
     refreshed: tracked.length,
     updated,
+    imported,
     closed,
     unchanged,
     failed: failures.length,
     failures,
+    notes,
   };
 }

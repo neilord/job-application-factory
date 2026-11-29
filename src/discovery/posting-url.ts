@@ -29,12 +29,12 @@ export function canonicalJobUrl(value: string, base?: URL): URL | null {
   url.hostname = url.hostname.replace(/\.$/u, "");
   url.hash = "";
   for (const key of [...url.searchParams.keys()]) {
-    if (
-      /^(?:utm_|(?:ref|src|source|gh_src|lever-source|fbclid|gclid|msclkid|trk)$)/iu.test(
-        key,
-      )
-    )
+    if (/^(?:utm_|(?:gh_src|lever-source|fbclid|gclid|trk)$)/iu.test(key)) {
       url.searchParams.delete(key);
+    } else if (key.toLowerCase() === "src") {
+      for (const value of url.searchParams.getAll(key))
+        if (/^linkedin$/iu.test(value)) url.searchParams.delete(key, value);
+    }
   }
   url.searchParams.sort();
   return url;
@@ -149,4 +149,19 @@ export function postingIdKeys(url: URL): string[] {
     /^\/companies\/[^/]+\/(\d+)(?:-|\/|$)/u.exec(path)?.[1];
   if (join) return [`join:${join}`];
   return [];
+}
+
+export function conflictingPostingIds(
+  left: string[],
+  right: string[],
+): boolean {
+  const namespace = (key: string) => key.slice(0, key.indexOf(":"));
+  return left.some((key) => {
+    const comparable = right.filter(
+      (other) => namespace(other) === namespace(key),
+    );
+    return (
+      comparable.length > 0 && !left.some((other) => comparable.includes(other))
+    );
+  });
 }

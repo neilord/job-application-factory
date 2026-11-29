@@ -1039,14 +1039,19 @@ normal verified board registration when the board can be identified. Run
 `jaf discover` to import those boards' jobs. On other hosts, jaf prefers
 schema.org JobPosting JSON-LD and uses bounded, tool-free agent extraction
 from visible text as a fallback. Fallback titles, employers, and locations must
-appear in the page. A remote label without geographic scope leaves the
+appear in the visible text or document title. Comments, script, and style
+content are excluded from that evidence. A remote label without geographic scope leaves the
 location unresolved. A date-only deadline includes that date in UTC.
 Imported jobs start in `new` through the same intake used by `jobs add`, with
-the canonical URL and a `posting-scout` source. Intake checks normalized
-posting page URLs, known ATS and employer posting IDs, and an open job's
-normalized company, title, and location. Application URLs do not contribute
-deduplication keys. A location fingerprint compares
-multiple locations independent of order. The jobs then go through the usual
+the fetched posting URL and a `posting-scout` source. Intake checks normalized
+posting URLs and known ATS and structured employer posting IDs. It can also
+match an open manual or feed job on normalized company, title, and location
+when the posting IDs are compatible. A location fingerprint compares multiple
+locations independent of order. Declared canonical URLs can serve as aliases.
+Intake ignores known application URLs as aliases and uses the fetched URL
+when the page has a posting ID and the declaration points to a different path.
+URL normalization retains `ref` and strips `utm_*`, `gh_src`, `lever-source`,
+`trk`, `src=linkedin`, `fbclid`, and `gclid`. Jobs then go through the usual
 screening and ranking.
 
 The JSON result includes `requested`, `searched` (distinct query plans the
@@ -1065,19 +1070,24 @@ search succeeds. Agent or search-output errors return `DISCOVERY`.
 `discover --postings` checks open scouted jobs in active sources, oldest
 check first, with a default limit of 100. It accepts a positive
 `--limit` and is exclusive with `--ats` and `--slug`. It closes jobs
-when a structured `validThrough` has passed or when the posting returns
-HTTP 404 or 410 on two refreshes at least 24 hours apart. Jaf records
+when structured `validThrough` has passed and the JSON-LD identifies the
+stored job by identifier or by title and employer without conflicting IDs.
+Jobs also close after HTTP 404 or 410 on two refreshes at least 24 hours apart. Jaf records
 explicit closure text as an initial signal. Confirmation requires the two
 HTTP observations. An open result clears the recorded removal evidence.
 A blocked, partial, failed, or inconclusive read leaves the job open.
-When the same page starts serving an opening from a different employer
-or with a different normalized title and no matching ID, jaf closes
-the previous job as replaced and imports the new opening separately.
+When the same page starts serving a different opening with a changed
+structured title or posting ID and no matching ID, jaf can close the old job
+as replaced. For a changed requisition with the same title and employer, jaf
+imports the new job separately and keeps the old job subject to the usual
+HTTP and expiry checks. Identity changes observed only in agent extraction
+leave the job unchanged and produce a refresh note.
 Changed descriptions create a snapshot and material changes send
 previously screened jobs through screening again, with the same claim and
 attempt protections as board discovery. The result includes
-`{ refreshed, updated, closed, unchanged, failed, failures }`, with each
-failure as `{ job_id, url, reason }`. If every attempted check fails, the
+`{ refreshed, updated, imported, closed, unchanged, failed, failures, notes }`.
+`imported` counts new requisitions found while checking existing postings.
+Failures and notes each carry `{ job_id, url, reason }`. If every attempted check fails, the
 result is in `DISCOVERY` error details. Regular `jaf discover` continues
 to refresh boards.
 
