@@ -43,7 +43,10 @@ type ChoiceFailure = (message: string, details?: object) => JafError;
 // Trusted pointer and keyboard input for widgets that ignore scripted events.
 interface PageInput {
   focus: () => Promise<void>;
-  click: (point: Point) => Promise<void>;
+  click: (
+    point: Point,
+    confirmHit?: () => Promise<boolean>,
+  ) => Promise<boolean>;
   type: (text: string) => Promise<void>;
   escape: () => Promise<void>;
 }
@@ -152,9 +155,10 @@ async function withForm<T>(
         (await send<{ path: string }>("DOM.getFileInfo", { objectId })).path,
       {
         focus,
-        async click({ x, y }) {
+        async click({ x, y }, confirmHit) {
           await focus();
           await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+          if (confirmHit && !(await confirmHit())) return false;
           for (const type of ["mousePressed", "mouseReleased"])
             await send("Input.dispatchMouseEvent", {
               type,
@@ -164,6 +168,7 @@ async function withForm<T>(
               buttons: type === "mousePressed" ? 1 : 0,
               clickCount: 1,
             });
+          return true;
         },
         async type(text) {
           await focus();
@@ -394,12 +399,25 @@ async function chooseCombobox(
   for (;;) {
     result = await step({ phase: "options" });
     const options = JSON.stringify(result.options ?? []);
-    const at = result.click ? `${result.click.x},${result.click.y}` : undefined;
-    if (at && at === point && options === seen && result.option) {
-      await input.click(result.click as Point);
-      break;
+    const { click, option } = result;
+    const at = click ? `${click.x},${click.y}` : undefined;
+    if (click && at === point && options === seen && option) {
+      // Moving the pointer can trigger a layout change or scroll. Check the
+      // option again before pressing at the previously measured point.
+      const clicked = await input.click(click, async () => {
+        const current = await step({ phase: "options" });
+        return (
+          current.option === option &&
+          current.click?.x === click.x &&
+          current.click.y === click.y &&
+          JSON.stringify(current.options ?? []) === options
+        );
+      });
+      if (clicked) break;
+      point = undefined;
+    } else {
+      point = at;
     }
-    point = at;
     const now = performance.now();
     if (options !== seen) since = now;
     seen = options;

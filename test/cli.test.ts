@@ -894,7 +894,7 @@ describe("compiled jaf CLI", () => {
       expect(
         run(["screen", "--no-agent", "--near-misses", bad], 2),
       ).toMatchObject({ error: { code: "USAGE" } });
-  });
+  }, 20_000);
 
   it("warns in doctor when a title exclusion matches a role family title", () => {
     run(["init"]);

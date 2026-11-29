@@ -1483,17 +1483,17 @@ A combobox waits up to 5 seconds for
 options. It stops after 2 seconds if a list with no match stops changing and is
 not `aria-busy`. When a typed search lists nothing, the error's
 `details.options` are the options the open list showed before the search. It
-clicks the match once two polls 100 ms apart agree on the option list and on
-the option's on-screen point. The option is measured where it is: its list is
-scrolled when it clips the option, and the page (instantly, to the center)
-only when the option is off screen or covered, and a poll that scrolled
-clicks nothing. Pages that animate a scroll after a menu opens (react-select's
-`menuShouldScrollIntoView`) thus finish moving before the click. It passes
-only when, after leaving the field, the value equals the clicked option label
-(ignoring case and spacing) and the list is closed (3 seconds); otherwise the
-whole combobox edit is retried once from opening the list. On failure, jaf
-sends Escape when the combobox input owns focus and leaves the widget to
-restore its display.
+moves the pointer once two polls 100 ms apart agree on the option list and
+the option's on-screen point. It checks the list and point again before
+pressing and resumes polling if either changed. It scrolls the list when
+it clips the option, and scrolls the page instantly to center an option
+that is off screen or covered. After scrolling, it polls again. These checks
+help avoid stale coordinates during a scroll animation such as
+react-select's `menuShouldScrollIntoView`. After leaving the field, jaf waits
+up to 3 seconds for the value to equal the clicked option label (ignoring
+case and spacing) and for the list to close. If that fails, jaf reopens the
+list and retries the edit once. On failure, jaf sends Escape when the
+combobox input owns focus and leaves the widget to restore its display.
 Verification (`form
 fill`, `form check`, and `form submit --fields`) requires a combobox's
 committed value to equal `choose` ignoring case and spacing. A substring is

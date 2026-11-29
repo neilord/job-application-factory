@@ -33,7 +33,7 @@
     <label for="first_name">First Name</label>
     <input id="first_name" name="first_name">
   </div>
-  <div class="field" data-select="authorized" data-label="Are you legally authorized to work in Exampleland?" data-required
+  <div class="field" data-select="authorized" data-label="Are you legally authorized to work in Exampleland?" data-required data-scroll-on-hover
     data-options="Yes, I am authorized to work in Exampleland|No, I am not authorized"></div>
   <div class="field" data-select="sponsorship" data-label="Will you now or in the future require sponsorship?" data-required
     data-options="Yes|No"></div>
@@ -191,6 +191,12 @@
       list.className = "select__menu-list";
       list.setAttribute("role", "listbox");
       list.id = listboxId;
+      // Simulate a late scroll after the option's position has been measured.
+      if (field.hasAttribute("data-scroll-on-hover")) {
+        list.addEventListener("mousemove", () => {
+          window.scrollBy({ top: -96, behavior: "instant" });
+        }, { once: true });
+      }
       menu.append(list);
       menu.addEventListener("mousedown", (event) => event.preventDefault());
       const rect = control.getBoundingClientRect();
