@@ -348,6 +348,12 @@ async function choose(
     if (attempt === 1) {
       // A missed click can leave a search open. Dismiss it before retrying.
       await cancel();
+      const deadline = performance.now() + commitTimeout;
+      while ((await step({ phase: "closed" })).expanded) {
+        if (performance.now() > deadline)
+          throw failure("The combobox menu did not close.", state);
+        await sleep(pollInterval);
+      }
     } else {
       throw failure("The combobox did not keep the chosen option.", state);
     }
@@ -369,9 +375,25 @@ async function chooseCombobox(
   // The start step opens the list with a click, or types a search when the
   // control cannot be clicked. An editable combobox gets a search typed once
   // the open list shows no match (or right away when the edit names one).
+  // A previous menu's scroll animation can also shift the opening click.
+  const openingDeadline = performance.now() + commitTimeout;
+  while (result.click) {
+    const { x, y } = result.click;
+    if (
+      await input.click(result.click, async () => {
+        const current = await step({ phase: "start", scroll: false });
+        return current.click?.x === x && current.click.y === y;
+      })
+    )
+      break;
+    if (performance.now() > openingDeadline)
+      throw failure("The combobox moved before it could be opened.");
+    await sleep(pollInterval);
+    result = await step({ phase: "start" });
+    if (result.done) return;
+  }
   let typed = result.type !== undefined;
   if (result.type !== undefined) await input.type(result.type);
-  else if (result.click) await input.click(result.click);
   let deadline = performance.now() + optionTimeout;
   let seen: string | undefined;
   let since = performance.now();

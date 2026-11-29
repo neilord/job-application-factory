@@ -93,7 +93,7 @@
   <div class="field" data-select="location" data-label="Location (City)" data-async
     data-options="Springfield, Exampleland|Springfield Heights, Fictionland|Shelbyville, Exampleland|Ogdenville, Exampleland"></div>
   <!-- Greenhouse's phone country picker shows only the dialing code. -->
-  <div class="field" data-select="phone-country" data-label="Country" data-display="code"
+  <div class="field" data-select="phone-country" data-label="Country" data-display="code" data-inline
     data-options="Exampleland +31|Fictionland +32|Mockland +32|Sampleton +33"></div>
   <div class="field">
     <label for="resume">Resume/CV</label>
@@ -108,6 +108,7 @@
     const all = field.dataset.options.split("|");
     const async = field.hasAttribute("data-async");
     const listboxId = `react-select-${id}-listbox`;
+    const ownership = id === "previous" ? "aria-owns" : "aria-controls";
     field.innerHTML = `
       <label id="${id}-label" for="${id}">${field.dataset.label}${field.hasAttribute("data-required") ? "*" : ""}</label>
       <div class="select__container">
@@ -202,10 +203,16 @@
       const rect = control.getBoundingClientRect();
       menu.style.left = `${rect.left + scrollX}px`;
       menu.style.top = `${rect.bottom + scrollY}px`;
-      // A portal: the menu lives at the end of the body.
-      document.body.append(menu);
+      if (field.hasAttribute("data-inline")) {
+        // Some widgets expose the menu only through the field's DOM.
+        menu.style.left = "";
+        menu.style.top = "";
+        field.querySelector(".select__container").append(menu);
+      } else {
+        document.body.append(menu);
+        input.setAttribute(ownership, listboxId);
+      }
       input.setAttribute("aria-expanded", "true");
-      input.setAttribute("aria-controls", listboxId);
       render(async ? [] : matching(input.value));
       paint();
       scrollToMenu();
@@ -229,10 +236,14 @@
     }
     function close() {
       clearTimeout(timer);
-      menu?.remove();
+      const closing = menu;
       menu = null;
+      if (closing && field.hasAttribute("data-delay-close"))
+        setTimeout(() => closing.remove(), 600);
+      else
+        closing?.remove();
       input.setAttribute("aria-expanded", "false");
-      input.removeAttribute("aria-controls");
+      input.removeAttribute(ownership);
       input.removeAttribute("aria-activedescendant");
     }
     function paint() {
@@ -252,6 +263,8 @@
       if (event.target !== input) event.preventDefault();
       input.focus();
       if (menu && event.target !== input) close();
+      else if (field.dataset.delayOpen)
+        setTimeout(open, Number(field.dataset.delayOpen));
       else open();
       paint();
     });

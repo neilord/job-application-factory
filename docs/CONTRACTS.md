@@ -1435,10 +1435,10 @@ after its listbox is removed. An Ashby autocomplete can report the label
 left in the input after the listbox closes and focus leaves.
 A placeholder or search text alone leaves the combobox value empty. The
 corresponding entry in `fields` reports the same value. Its `options` are
-the `role=option` items currently shown, so
-they stay empty for lists that mount only when opened. A combobox text box
-made transparent while it shows a chosen value is still listed when its
-wrapper is visible.
+the visible `role=option` items in its own menu, identified by an ARIA
+reference or the field container. They stay empty for lists that mount only
+when opened. A combobox text box made transparent while it shows a chosen
+value is still listed when its wrapper is visible.
 
 `required_unanswered` lists, in `choices` then `fields` order, every
 required question still without an answer as `{kind, label, selector}`:
@@ -1475,11 +1475,14 @@ CDP pointer and text input (`Input.dispatchMouseEvent`, `Input.insertText`)
 and enable focus emulation for the tab. A combobox that is not expanded is
 first opened with a pointer click on it (a hit anywhere in its own field
 counts), because react-select style lists mount only after a press on the
-control and ignore typing while closed; scrolling into view is instant. An
-editable combobox gets its search text typed (after clearing it) right after
-opening when the edit has `search`, or when the open list shows no options
-or no match for 1 second; one that cannot be clicked is typed into directly.
-A combobox waits up to 5 seconds for
+control and ignore typing while closed. Scrolling into view is instant. Jaf
+checks the opening click position again after moving the pointer. Jaf
+clears and types into an editable combobox right after opening when the
+edit has `search`, or after 1 second without a matching option. When it
+cannot click the control, it types directly into the input.
+Jaf looks for options in the current field’s menu. For an unlinked portal,
+it uses a newly visible listbox only when the focused control is expanded
+and the listbox has no other owner. A combobox waits up to 5 seconds for
 options. It stops after 2 seconds if a list with no match stops changing and is
 not `aria-busy`. When a typed search lists nothing, the error's
 `details.options` are the options the open list showed before the search. It
@@ -1491,8 +1494,9 @@ that is off screen or covered. After scrolling, it polls again. These checks
 help avoid stale coordinates during a scroll animation such as
 react-select's `menuShouldScrollIntoView`. After leaving the field, jaf waits
 up to 3 seconds for the value to equal the clicked option label (ignoring
-case and spacing) and for the list to close. If that fails, jaf reopens the
-list and retries the edit once. On failure, jaf sends Escape when the
+case and spacing) and for the list to become hidden or detach, even if the
+control clears its ARIA link first. If that fails, jaf retries the edit once
+after the menu closes. On failure, jaf sends Escape when the
 combobox input owns focus and leaves the widget to restore its display.
 Verification (`form
 fill`, `form check`, and `form submit --fields`) requires a combobox's

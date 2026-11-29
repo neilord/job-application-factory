@@ -345,7 +345,8 @@ export interface Point {
 }
 
 export type ChoiceStep =
-  | { phase: "start" }
+  | { phase: "start"; scroll?: false }
+  | { phase: "closed" }
   | { phase: "options" }
   | { phase: "search" }
   | { phase: "cancel" }
@@ -889,20 +890,63 @@ export function choiceKit(
     );
   }
 
-  function listOptions(choice: Choice): ChoiceOption[] {
-    const linked = linkedControls(choice).filter(
-      (element) => !element.matches("input[type=hidden]"),
+  const listbox = "[role=listbox]";
+  const popup = `${listbox}, [class$="__menu"], [class$="-menu"]`;
+  const beforeOpen = new WeakMap<Element, Set<Element>>();
+  const seenMenus = new WeakMap<Element, Set<Element>>();
+
+  function ownedMenus(choice: Choice): Element[] {
+    const linked = linkedControls(choice).flatMap((target) =>
+      target.matches(listbox)
+        ? [target]
+        : Array.from(target.querySelectorAll(listbox)),
     );
-    const roots = linked.length
-      ? linked
-      : Array.from(document.querySelectorAll("[role=listbox]")).filter(visible);
-    let elements = roots.flatMap((root) =>
-      Array.from(root.querySelectorAll<HTMLElement>("[role=option]")),
+    if (linked.length) return linked;
+    for (const control of [choice.element, choice.container]) {
+      const activeId = control?.getAttribute("aria-activedescendant");
+      const list =
+        activeId && document.getElementById(activeId)?.closest(listbox);
+      if (list) return [list];
+    }
+    return Array.from(shell(choice).querySelectorAll(popup));
+  }
+
+  function listOptions(choice: Choice, opening = false): ChoiceOption[] {
+    let menus = ownedMenus(choice).filter(visible);
+    const before = beforeOpen.get(choice.element);
+    const seen = seenMenus.get(choice.element);
+    const current = document.activeElement;
+    const focused =
+      current === choice.element || choice.container?.contains(current);
+    const linked = [choice.element, choice.container].some((control) =>
+      control?.matches("[aria-controls], [aria-owns]"),
     );
-    if (!roots.length)
-      elements = Array.from(
-        document.querySelectorAll<HTMLElement>("[role=option]"),
+    if (
+      opening &&
+      before &&
+      seen &&
+      !menus.length &&
+      focused &&
+      !linked &&
+      expanded(choice)
+    ) {
+      // Some ATSs render a portal without an ARIA link. Only associate a
+      // newly visible list with the control we just opened, and only when
+      // no other control references it.
+      const otherMenus = new Set(
+        comboboxes()
+          .filter((other) => other.element !== choice.element)
+          .flatMap(ownedMenus),
       );
+      const added = Array.from(document.querySelectorAll(listbox)).filter(
+        (menu) => !before.has(menu) && !otherMenus.has(menu) && visible(menu),
+      );
+      if (added.length === 1) menus = added;
+    }
+    if (opening && seen) for (const menu of menus) seen.add(menu);
+    const elements = menus.flatMap((menu) =>
+      Array.from(menu.querySelectorAll<HTMLElement>("[role=option]")),
+    );
     return [...new Set(elements)].filter(visible).map((element) => ({
       element,
       target: element,
@@ -910,6 +954,16 @@ export function choiceKit(
       checked: element.getAttribute("aria-selected") === "true",
       disabled: element.getAttribute("aria-disabled") === "true",
     }));
+  }
+
+  function menuOpen(choice: Choice, menus = ownedMenus(choice)): boolean {
+    return (
+      expanded(choice) ||
+      menus.some(visible) ||
+      [...(seenMenus.get(choice.element) ?? [])].some(
+        (menu) => menu.isConnected && visible(menu),
+      )
+    );
   }
 
   // A committed combobox value must equal the wanted label, ignoring case and
@@ -1074,13 +1128,8 @@ export function choiceKit(
       ? chipLabels
       : texts("[class$=-multiValue i], [class$=__multi-value i]");
     const single = texts("[class*=single-value i], [class*=singlevalue i]");
-    const lists = [
-      ...linkedControls(choice).filter((element) =>
-        element.matches("[role=listbox]"),
-      ),
-      ...wrapper.querySelectorAll("[role=listbox]"),
-    ];
-    const open = expanded(choice) || lists.some(visible);
+    const lists = ownedMenus(choice);
+    const open = menuOpen(choice, lists);
     const values = hiddenValues(choice);
     return comboboxValue(
       [chips, single, open ? [] : [committedDisplay(choice, wrapper)], values],
@@ -1404,7 +1453,7 @@ export function choiceKit(
     if (choice.kind === "combobox") {
       const current = singleSelection(committedBox(choice));
       const label = want.labels[0] ?? "";
-      return !expanded(choice) && same(current, label, choice, codes);
+      return !menuOpen(choice) && same(current, label, choice, codes);
     }
     const picked = pick(choice.options, want.labels);
     if ("error" in picked) return false;
@@ -1789,21 +1838,32 @@ export function choiceKit(
       else clearText(choice.input);
       return { type: text };
     };
+    if (request.phase === "closed") return { expanded: menuOpen(choice) };
     if (request.phase === "cancel")
       return { escape: Boolean(choice.input && active === choice.input) };
     if (request.phase === "start") {
       if (matches(choice, edit.choose, "reject")) return { done: true };
+      if (request.scroll !== false) {
+        beforeOpen.set(
+          choice.element,
+          new Set(
+            Array.from(document.querySelectorAll(listbox)).filter(visible),
+          ),
+        );
+        seenMenus.set(choice.element, new Set());
+      }
       if (expanded(choice)) return {};
       // Open the list first: react-select style widgets mount their options
       // only after a pointer press on the control and ignore typing while
       // closed, and a short Yes/No list may filter to nothing.
-      const at = point(choice.element, shell(choice));
+      const at = point(choice.element, shell(choice), request.scroll !== false);
       if (!("error" in at)) return { click: at };
+      if (request.scroll === false) return {};
       return editable(choice) ? search() : at;
     }
     if (request.phase === "search") return search();
     if (request.phase === "options") {
-      const options = listOptions(choice);
+      const options = listOptions(choice, true);
       const names = options.map((option) => option.label);
       // A list that is still loading is not settled yet.
       const busy = [
@@ -1850,9 +1910,10 @@ export function choiceKit(
     if (focused) active.blur();
     const current = committedBox(choice);
     const label = singleSelection(current);
-    const kept = !expanded(choice) && same(label, chosen);
+    const open = menuOpen(choice);
+    const kept = !open && same(label, chosen);
     if (kept) chosenCodes.set(choice.element, { label: chosen, value: label });
-    return { value: current, expanded: expanded(choice), committed: kept };
+    return { value: current, expanded: open, committed: kept };
   }
 
   // A native field outside the choice kinds (text, textarea, file): its

@@ -1719,6 +1719,14 @@ try {
     { selector: "#first_name", value: "Sam Example" },
     ...rsChoices,
   ]);
+  // The previous field removes its ARIA link before its portal disappears.
+  await inPage(
+    rsTab,
+    `document.querySelector('[data-select=previous]').setAttribute('data-delay-close', '');
+    document.querySelector('[data-select=country] .select__control').addEventListener('mousedown', () => {
+      window.previousMenuAtNextPress = Boolean(document.getElementById('react-select-previous-listbox'));
+    }, { once: true });`,
+  );
   const rsFilled = await run2([
     "form",
     "fill",
@@ -1728,6 +1736,11 @@ try {
   ]);
   assert.equal(rsFilled.verified, true, JSON.stringify(rsFilled));
   assert.deepEqual(rsFilled.required_unanswered, []);
+  assert.equal(await inPage(rsTab, "window.previousMenuAtNextPress"), false);
+  await inPage(
+    rsTab,
+    "document.querySelector('[data-select=previous]').removeAttribute('data-delay-close')",
+  );
   const rsValues = [
     "Yes, I am authorized to work in Exampleland",
     "No",
@@ -1774,6 +1787,18 @@ try {
     await inPage(rsTab, "document.querySelector('#previous').style.opacity"),
     "0",
   );
+  // While the phone picker mounts, an unrelated portal still shows Yes/No.
+  await inPage(
+    rsTab,
+    `const phone = document.querySelector('[data-select=phone-country]');
+    phone.dataset.delayOpen = '2300';
+    phone.querySelector('.select__control').addEventListener('mousemove', () => {
+      phone.insertAdjacentHTML('beforebegin', '<div id="layout-shift" style="height: 120px"></div>');
+    }, { once: true });
+    document.querySelector('#phone-country').readOnly = true;
+    document.body.insertAdjacentHTML('beforeend',
+      '<div id="unrelated-list" role="listbox"><div role="option">Yes</div><div role="option">No</div></div>');`,
+  );
   const rsAgain = await run2([
     "form",
     "fill",
@@ -1783,6 +1808,13 @@ try {
   ]);
   assert.equal(rsAgain.verified, true, JSON.stringify(rsAgain));
   assert.deepEqual(await inPage(rsTab, "window.reopened"), ["phone-country"]);
+  await inPage(
+    rsTab,
+    `document.querySelector('#layout-shift').remove();
+    document.querySelector('#unrelated-list').remove();
+    delete document.querySelector('[data-select=phone-country]').dataset.delayOpen;
+    document.querySelector('#phone-country').readOnly = false;`,
+  );
   // Another country with the same dialing code is a different answer.
   const rsSameCode = await run2([
     "form",
