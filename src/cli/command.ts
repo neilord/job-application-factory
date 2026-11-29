@@ -33,7 +33,7 @@ export interface CommandContext {
 export function parseOptions<const T extends ParseArgsOptionsConfig>(
   args: string[],
   options: T,
-  positionalCount = 0,
+  positionalCount: number | readonly number[] = 0,
 ) {
   try {
     const parsed = parseArgs({
@@ -42,10 +42,12 @@ export function parseOptions<const T extends ParseArgsOptionsConfig>(
       allowPositionals: true,
       strict: true,
     });
-    if (parsed.positionals.length !== positionalCount) {
+    const counts =
+      typeof positionalCount === "number" ? [positionalCount] : positionalCount;
+    if (!counts.includes(parsed.positionals.length)) {
       throw new JafError(
         "USAGE",
-        `Expected ${positionalCount} positional argument(s).`,
+        `Expected ${counts.join(" or ")} positional argument(s).`,
       );
     }
     return parsed;

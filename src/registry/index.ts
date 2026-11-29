@@ -23,18 +23,21 @@ export async function providerCompanyName(
       ? metadata.name.trim() || null
       : null;
   }
-  if (spec.ats === "ashby" || spec.ats === "lever") {
-    const page = await http.html(boardUrl(spec));
+  if (spec.ats === "ashby" || spec.ats === "lever" || spec.ats === "personio") {
+    const url = new URL(boardUrl(spec));
+    if (spec.ats === "personio") url.searchParams.set("language", "en");
+    const page = await http.html(url.href);
     const head = /<head\b[^>]*>([\s\S]*?)<\/head>/iu.exec(page)?.[1];
-    // Both hosted boards publish the account's display name as "<name> Jobs".
     const title = head?.match(
       /<meta\s+property=(["'])og:title\1\s+content=(["'])(.*?)\2\s*\/?\s*>/iu,
     )?.[3];
-    return title
-      ? decodeHTML(title)
-          .replace(/\s+jobs\s*$/iu, "")
-          .trim() || null
-      : null;
+    if (!title) return null;
+    const decoded = decodeHTML(title).trim();
+    if (spec.ats === "personio")
+      return (
+        /^(?:Jobs at|Jobs bei)\s+(.+)$/iu.exec(decoded)?.[1]?.trim() || null
+      );
+    return decoded.replace(/\s+jobs$/iu, "").trim() || null;
   }
   return null;
 }

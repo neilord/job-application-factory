@@ -549,6 +549,12 @@ describe("prescreen gates", () => {
       const { jobs } = await fetchBoard(
         { ats, company: "Example Company", slug: "example" },
         {
+          async xml() {
+            return readFileSync(
+              new URL(`./fixtures/discovery/${ats}.xml`, import.meta.url),
+              "utf8",
+            );
+          },
           async json() {
             return JSON.parse(
               readFileSync(

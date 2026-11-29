@@ -625,7 +625,17 @@ size of 5 MiB. Build returns the path and SHA-256 for each PDF and removes
 superseded generated PDFs that no recorded attempt used. Run `jaf cv list`
 to see usable supplied PDFs and current generated builds.
 
-## Board registry (`data/registry/boards.json`)
+## Job board configuration
+
+Board packs and `jaf boards add` accept `ashby`, `greenhouse`, `lever`,
+`personio`, `recruitee`, `teamtailor`, and `workable`. Use a DNS label
+for the `slug` of a Personio, Recruitee, or Teamtailor board. Lever's
+optional `region` is `global` (the default) or `eu`. For Personio,
+`region` selects the hosted domain suffix, `de` (the default) or `com`.
+`jaf boards add <url> --company <name>` derives these fields from a
+hosted Teamtailor or Personio URL.
+
+### Shipped registry (`data/registry/boards.json`)
 
 The registry ships with the CLI and is not part of the workspace. It is read
 only by `jaf boards import registry`, which registers its boards in the

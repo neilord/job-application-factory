@@ -81,8 +81,10 @@ the shipped template. If you stopped the workspace, setup reports
    it; run the `next_step` it prints if some jobs still need screening or ranking). If scout fails due to
    network or process restrictions in a sandboxed agent, grant the required
    permissions or run it from a normal terminal. You can also register known
-   matches with `jaf boards add <ats> <slug> --company <name>`. ATS coverage
-   is limited to Ashby, Greenhouse, Lever, Recruitee, and Workable.
+   matches with `jaf boards add <ats> <slug> --company <name>`. Hosted
+   Personio and Teamtailor URLs also work with `jaf boards add <url>
+   --company <name>`. Discovery supports Ashby, Greenhouse, Lever, Personio,
+   Recruitee, Teamtailor, and Workable.
 7. **Fetch, screen, and rank postings.** Run `jaf discover` to refresh the
    registered boards. `jaf discover --limit <n>` limits how many boards are
    fetched. Discovery fetches up to 12 boards at once, at most 4 per provider

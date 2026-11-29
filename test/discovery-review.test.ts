@@ -58,6 +58,7 @@ describe("discovery review probes", () => {
       { ...board, ats: "lever" },
       {
         json: async () => [{ ...fixture, id: "shifted" }],
+        xml: vi.fn(),
       },
     );
     store.refreshBoard(board, jobs, source);

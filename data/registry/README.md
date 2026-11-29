@@ -9,6 +9,15 @@ The list is broad and leans heavily toward technology companies. Screening
 and ranking filter its postings against the candidate's preferences, and
 `jaf scout` adds employers in other fields and regions.
 
+The shipped registry contains 1,092 boards across four providers.
+
+| ATS        | Boards |
+| ---------- | -----: |
+| Ashby      |    347 |
+| Greenhouse |    359 |
+| Lever      |    266 |
+| Recruitee  |    120 |
+
 ## Source and license
 
 The board identifiers come from
@@ -23,6 +32,9 @@ the blocklist. Everything else in the file (employer names, posting counts,
 countries, remote flags) was read from each provider's public API by jaf's
 own feed client, which honors robots.txt. The file holds only public board
 metadata, no posting text. No other dataset is used.
+
+The pinned dataset has zero Workable, Teamtailor, or Personio rows.
+Register boards from those providers with `jaf scout` or `jaf boards add`.
 
 To have a board removed, ask upstream through the ats-directory blocklist
 or open an issue here.
@@ -50,7 +62,7 @@ or open an issue here.
 
 | Field       | Meaning                                                                                                                          |
 | ----------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `ats`       | `ashby`, `greenhouse`, `lever`, or `recruitee`.                                                                                  |
+| `ats`       | Registry provider ID: `ashby`, `greenhouse`, `lever`, or `recruitee`.                                                            |
 | `slug`      | The board identifier, lowercase, as jaf requests it.                                                                             |
 | `region`    | `eu` for a Lever board on `jobs.eu.lever.co`; absent otherwise.                                                                  |
 | `company`   | Employer name from the feed, else the dataset's provider-reported name, else the provider's board page, else the slug.           |

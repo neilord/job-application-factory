@@ -2022,6 +2022,7 @@ describe("compiled jaf CLI", () => {
     );
     const spec = { ats: "ashby", slug: "example", company: "Example" } as const;
     const { jobs, source } = await fetchBoard(spec, {
+      xml: vi.fn(),
       async json() {
         return JSON.parse(
           readFileSync(
