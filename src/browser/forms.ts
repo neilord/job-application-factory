@@ -334,15 +334,14 @@ async function choose(
   }
 
   const cancel = async () => {
-    const state = await step({ phase: "cancel", action: "focus" });
+    const state = await step({ phase: "cancel" });
     if (state.escape) await input.escape();
-    await step({ phase: "cancel", action: "clear" });
   };
   try {
     const state = await chooseCombobox(step, input, edit, result, failure);
     if (!state) return;
     if (attempt === 1) {
-      // A missed click can leave a search open. Reopen from a clean field.
+      // A missed click can leave a search open. Dismiss it before retrying.
       await cancel();
     } else {
       throw failure("The combobox did not keep the chosen option.", state);

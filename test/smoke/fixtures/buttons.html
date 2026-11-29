@@ -37,7 +37,26 @@
   <div class="_fieldEntry">
     <div class="_label" id="office-label">Which office do you prefer?*</div>
     <button type="button" id="office" aria-haspopup="listbox" aria-expanded="false"
-      aria-labelledby="office-label">Select...</button>
+      aria-labelledby="office-label">Select a country</button>
+  </div>
+
+  <div class="_fieldEntry">
+    <label for="dismissed">Dismissed country*</label>
+    <input id="dismissed" role="combobox" aria-controls="dismissed-list" aria-expanded="false" value="Nor">
+    <div id="dismissed-list" role="listbox" aria-label="Country suggestions" hidden>
+      <div role="option" aria-selected="true" tabindex="-1">North Exampleland</div>
+    </div>
+  </div>
+
+  <div class="_fieldEntry">
+    <label for="custom-prompt">Custom placeholder*</label>
+    <input id="custom-prompt" role="combobox" aria-expanded="false" readonly placeholder="Country of residence" value="Country of residence">
+  </div>
+
+  <div class="_fieldEntry">
+    <label for="explicit-value">Committed country*</label>
+    <!-- biome-ignore lint/a11y/useAriaPropsSupportedByRole: matches an ATS that exposes the committed label this way -->
+    <input id="explicit-value" role="combobox" aria-expanded="false" aria-valuetext="Exampleland">
   </div>
 
   <div class="_fieldEntry">

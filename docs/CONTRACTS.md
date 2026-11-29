@@ -1261,12 +1261,11 @@ a class token `required` (such as Ashby's `_required_f7cvd_91`, but not
 the format jaf last proved on it, the placeholder's format, or else
 `MM/dd/yyyy`, `dd/MM/yyyy`, and `yyyy-MM-dd`; otherwise it is the raw text.
 A combobox also has `editable` and `expanded`. Its `value` comes from
-react-select's displayed selection, a non-highlighted `aria-selected` option
-in the control's own closed listbox, or a hidden input associated with the
-control by name, ID, ARIA reference, or react-select container. Security
-tokens are ignored. A closed select-only combobox can report its displayed
-label even after its listbox is removed. An Ashby autocomplete can report
-the label left in the input after the listbox closes and focus leaves.
+react-select's displayed selection, an explicit `aria-valuetext` label, or
+a hidden input with the combobox's exact form name or in its react-select
+container. A closed select-only combobox can report its displayed label
+after its listbox is removed. An Ashby autocomplete can report the label
+left in the input after the listbox closes and focus leaves.
 A placeholder or search text alone leaves the combobox value empty. The
 corresponding entry in `fields` reports the same value. Its `options` are
 the `role=option` items currently shown, so
@@ -1295,7 +1294,9 @@ empty (see [Rehearsal mode](#rehearsal-mode)).
 `form fill` and `form check` accept value edits `{selector, value}` and choice
 edits `{selector | label, choose, search?}` in one array, applied in order.
 `form check` without `--fields` checks no edits and returns empty `fields`,
-`verified: true`, and the `required_unanswered` list.
+`verified: true`, and the `required_unanswered` list. When that list is
+nonempty, `form check` also returns a `guidance` string directing the worker
+to answer the listed fields or re-select their choices with `jaf form fill`.
 `choose` is an option label, an array of labels (the exact checked set of a
 checkbox group), a boolean for a single checkbox, or an ISO date
 (`YYYY-MM-DD`, a real calendar date) for a date field. `search` is the text typed into
@@ -1324,9 +1325,8 @@ clicks nothing. Pages that animate a scroll after a menu opens (react-select's
 only when, after leaving the field, the value equals the clicked option label
 (ignoring case and spacing) and the list is closed (3 seconds); otherwise the
 whole combobox edit is retried once from opening the list. On failure, jaf
-sends Escape to close the menu when the combobox input owns focus. It lets
-the widget restore its display on blur and clears leftover search text
-when there is no stored hidden selection to preserve.
+sends Escape when the combobox input owns focus and leaves the widget to
+restore its display.
 Verification (`form
 fill`, `form check`, and `form submit --fields`) requires a combobox's
 committed value to equal `choose` ignoring case and spacing. A substring is

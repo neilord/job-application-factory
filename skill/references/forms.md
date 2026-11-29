@@ -56,7 +56,14 @@ Check `verified` and inspect again after filling. Each choice result reports `ma
 
 ## Required questions
 
-`form inspect`, `form fill`, and `form check` return `required_unanswered`: each required question that still has no answer, as `{ kind, label, selector }`. It covers text, email, phone, number, textarea, and file fields, selects, comboboxes, radio and checkbox groups, button groups, and date fields, and treats Ashby's `_required_` label class and a trailing `*` as required. These commands wait for the page to settle first, so questions that an answer reveals are counted. Before recording `DRAFTED` in a rehearsal, run `jaf form check` (no `--fields` needed) on the application page and confirm the list is empty. Jaf keeps the latest list of each page of your claimed posting or application URL on your attempt; a page without form fields, or a URL that is not the claim's, changes nothing and refuses `DRAFTED` with `CONFLICT` while it is not empty (`details.required_unanswered`). Answer those questions and check again; for a question only the candidate can answer, record `NEEDS_USER` and name it in the evidence. A required question the list misses still needs an answer: read the whole form, since a site can mark required fields in ways jaf does not recognize.
+`form inspect`, `form fill`, and `form check` return `required_unanswered`: each required question that still has no answer, as `{ kind, label, selector }`. It covers text, email, phone, number, textarea, and file fields, selects, comboboxes, radio and checkbox groups, button groups, and date fields, and treats Ashby's `_required_` label class and a trailing `*` as required. These commands wait for the page to settle first, so questions that an answer reveals are counted. Before recording `DRAFTED` in a rehearsal, run `jaf form check` (no `--fields` needed) on the application page and confirm the list is empty. Jaf keeps the latest list of each page of your claimed posting or application URL on your attempt; a page without form fields, or a URL that is not the claim's, changes nothing and refuses `DRAFTED` with `CONFLICT` while it is not empty (`details.required_unanswered`).
+
+Jaf reports comboboxes as unanswered when it cannot verify a committed
+selection. A manual Ashby selection can stay on the list until the field
+loses focus. Use `jaf form fill` to answer the listed fields or re-select
+their choices, then check again. For a question only the candidate can
+answer, record `NEEDS_USER` and name it in the evidence. Read the whole form
+for required questions that the site marks in ways jaf does not recognize.
 
 For a required native checkbox group, check at least one required option. Jaf
 groups only checkboxes that share a name in the same form. Differently named

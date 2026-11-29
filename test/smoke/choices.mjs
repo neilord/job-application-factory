@@ -275,7 +275,12 @@ try {
       `[document.querySelector("#location").value,
       document.querySelector("#location").getAttribute("aria-expanded")]`,
     ),
-    ["", "false"],
+    ["Spr", "false"],
+  );
+  assert.ok(
+    (await run(["form", "check", ...ashbyTarget])).required_unanswered.some(
+      ({ selector }) => selector === "#location",
+    ),
   );
   const ambiguous = await run(
     [
@@ -290,8 +295,9 @@ try {
     7,
   );
   assert.match(ambiguous.error.message, /More than one option/);
+  const afterAmbiguous = await run(["form", "inspect", ...ashbyTarget]);
   assert.equal(
-    await inPage(ashbyTab, "document.querySelector('#location').value"),
+    byLabel(afterAmbiguous.choices, "Where are you currently located?").value,
     "",
   );
 
@@ -397,7 +403,7 @@ try {
   assert.equal(await inPage(ashbyTab, "window.retyped ?? false"), false);
   await inPage(
     ashbyTab,
-    "document.querySelector('#office-value').value = 'North Office'",
+    "document.querySelector('#school-value').value = 'Sample College'",
   );
   const stale = await run([
     "form",
@@ -409,7 +415,7 @@ try {
   assert.equal(stale.verified, false);
   assert.deepEqual(
     stale.fields.filter(({ matches }) => !matches).map(({ label }) => label),
-    ["Which location are you applying for?"],
+    ["Which university did you attend?"],
   );
 
   // A committed value that only contains the wanted label does not match.
@@ -446,6 +452,12 @@ try {
     7,
   );
   assert.match(partialFill.error.message, /More than one option/);
+  assert.ok(
+    (await run(["form", "check", ...ashbyTarget])).required_unanswered.some(
+      ({ selector }) => selector === "#location",
+    ),
+  );
+  await inPage(ashbyTab, "document.querySelector('#location').blur()");
   assert.equal(
     byLabel(
       (await run(["form", "inspect", ...ashbyTarget])).choices,
@@ -478,10 +490,17 @@ try {
     assert.match(refusedClick.error.message, /submit button/);
   }
   const unselectedOffice = await run(["form", "inspect", ...buttonsTarget]);
-  assert.ok(
-    unselectedOffice.required_unanswered.some(
-      ({ selector }) => selector === "#office",
-    ),
+  for (const id of ["office", "dismissed", "custom-prompt"]) {
+    assert.ok(
+      unselectedOffice.required_unanswered.some(
+        ({ selector }) => selector === `#${id}`,
+      ),
+      id,
+    );
+  }
+  assert.equal(
+    byLabel(unselectedOffice.choices, "Committed country").value,
+    "Exampleland",
   );
   const buttonEdits = await editsFile("buttons", [
     { label: "Which office do you prefer?", choose: "South Office" },
@@ -1495,6 +1514,7 @@ try {
     unansweredCountry,
   );
   assert.equal(strayCheck.verified, false);
+  assert.match(strayCheck.guidance, /jaf form fill.*re-select/);
   assert.equal(strayCheck.fields[0].value, "");
   const strayFailure = await run2(
     ["form", "fill", ...strayTarget, "--fields", strayEdit],
@@ -1510,7 +1530,7 @@ try {
         input.closest("[data-select]").dataset.escaped];
     })()`,
     ),
-    ["", "false", "true"],
+    ["United Exampleland", "false", "true"],
   );
 
   const failedCityEdit = await run2(
@@ -1531,7 +1551,7 @@ try {
       strayTab,
       `[
       document.querySelector("#restored-city").value,
-      document.querySelector("input[name=restored-city]").value,
+      document.querySelector("input[name=cityId]").value,
     ]`,
     ),
     ["Springfield", "1091"],

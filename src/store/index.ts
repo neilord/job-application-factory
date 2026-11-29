@@ -2354,7 +2354,7 @@ export class Store {
       if (unanswered.length)
         throw new JafError(
           "CONFLICT",
-          "The latest form check of this attempt lists required questions without an answer. Answer them and run jaf form check again, or record NEEDS_USER naming them.",
+          "The latest form check of this attempt lists required questions without an answer. Use jaf form fill to answer the listed fields or re-select their choices, then run jaf form check again. For fields that need the candidate, record NEEDS_USER naming them.",
           { required_unanswered: unanswered },
         );
     }

@@ -44,7 +44,8 @@
     data-options="Exampleland|Fictionland|Nowhereland|Placeholderia|Sampleton|Testovia|Mockistan|Demoland|Specimenia|Notaria|Imaginaria|Pretendia"></div>
   <template id="regression-fields">
     <div class="field" data-select="csrf-choice" data-label="CSRF test choice" data-required
-      data-hidden-name="authenticity_token" data-hidden-value="fixture-csrf" data-options="Exampleland"></div>
+      data-options="Exampleland"></div>
+    <input type="hidden" name="authenticity_token" value="fixture-csrf">
     <section class="field">
       <label for="unrelated-choice">Unrelated hidden input test*</label>
       <input id="unrelated-choice" role="combobox" aria-expanded="false">
@@ -52,7 +53,7 @@
     </section>
     <section class="field">
       <label for="linked-choice">Linked hidden choice*</label>
-      <input id="linked-choice" role="combobox" aria-expanded="false" aria-owns="fixture-location-id">
+      <input id="linked-choice" name="location_value" role="combobox" aria-expanded="false">
     </section>
     <div class="field" data-select="restored-city" data-label="Saved city" data-required
       data-restore="Springfield" data-hidden-value="1091" data-options="Springfield|Shelbyville"></div>
@@ -87,7 +88,7 @@
       </div>
     </div>
     <dialog id="unrelated-modal"><p>Unrelated field help</p><button type="button">Close help</button></dialog>
-    <input type="hidden" id="fixture-location-id" value="1091">
+    <input type="hidden" name="location_value" value="1091">
   </template>
   <div class="field" data-select="location" data-label="Location (City)" data-async
     data-options="Springfield, Exampleland|Springfield Heights, Fictionland|Shelbyville, Exampleland|Ogdenville, Exampleland"></div>
@@ -128,6 +129,13 @@
     const input = field.querySelector(".select__input");
     const hidden = field.querySelector("input[type=hidden]");
     const placeholder = field.querySelector(".select__placeholder");
+    if (field.dataset.straySearch && new URLSearchParams(location.search).has("stray")) {
+      field.insertAdjacentHTML("beforeend", '<input type="hidden" name="country_context" value="fixture-context">');
+    }
+    if (field.dataset.restore) {
+      hidden.name = "cityId";
+      field.append(hidden);
+    }
     let menu = null;
     const restoredLabel = field.dataset.restore;
     if (restoredLabel) input.value = restoredLabel;
@@ -266,6 +274,7 @@
     input.addEventListener("keydown", (event) => {
       if (!event.isTrusted || event.key !== "Escape" || !menu) return;
       field.dataset.escaped = "true";
+      if (restoredLabel) input.value = restoredLabel;
       close();
       paint();
     });

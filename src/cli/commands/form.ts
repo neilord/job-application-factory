@@ -144,7 +144,7 @@ export const command: CommandDefinition = {
           : readEdits(required(values.fields, "fields"));
       const [tab, url] = formTarget(values);
       const worker = browserWorker(values.worker);
-      return remember(
+      const result = await remember(
         worker,
         url,
         await fillForm(
@@ -156,6 +156,13 @@ export const command: CommandDefinition = {
           worker,
         ),
       );
+      if (subcommand === "check" && result.required_unanswered.length > 0)
+        return {
+          ...result,
+          guidance:
+            "Use jaf form fill to answer the listed fields or re-select their choices, then run jaf form check again.",
+        };
+      return result;
     }
     if (subcommand === "attach") {
       const { values } = parseOptions(args, {

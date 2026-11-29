@@ -122,6 +122,7 @@ describe("rehearsal mode", () => {
       store.record(attempt_id, drafted, { worker }),
     ).rejects.toMatchObject({
       code: "CONFLICT",
+      message: expect.stringMatching(/jaf form fill.*re-select/),
       details: { required_unanswered: [sponsor] },
     });
     // NEEDS_USER stays available for questions only the candidate can answer.
