@@ -249,6 +249,9 @@ const readyJobFilter = `
 `;
 const queueOrder = "score DESC, first_seen_at, id";
 const readyJobs = `SELECT j.* ${readyJobFilter} ORDER BY ${queueOrder} LIMIT ?`;
+const boardColumns =
+  "id, ats, slug, company, url, added_by, last_fetched_at, status";
+const emptyRefreshThreshold = 3;
 
 export class Store {
   private constructor(
@@ -433,7 +436,7 @@ export class Store {
   listBoards(ats?: string): Board[] {
     return this.db
       .prepare(
-        "SELECT * FROM boards WHERE (? IS NULL OR ats = ?) ORDER BY ats, slug",
+        `SELECT ${boardColumns} FROM boards WHERE (? IS NULL OR ats = ?) ORDER BY ats, slug`,
       )
       .all(ats ?? null, ats ?? null) as unknown as Board[];
   }
@@ -441,7 +444,9 @@ export class Store {
   getBoard(ats: string, slug: string): Board | null {
     return (
       (this.db
-        .prepare("SELECT * FROM boards WHERE ats = ? AND slug = ?")
+        .prepare(
+          `SELECT ${boardColumns} FROM boards WHERE ats = ? AND slug = ?`,
+        )
         .get(ats, slug) as Board | undefined) ?? null
     );
   }
@@ -468,7 +473,9 @@ export class Store {
             "Board is already registered in a different region.",
           );
         this.db
-          .prepare("UPDATE boards SET url = ? WHERE id = ?")
+          .prepare(
+            "UPDATE boards SET url = ?, empty_refreshes = 0 WHERE id = ?",
+          )
           .run(board.url, previous.id);
         this.event(now, board.added_by, "board.registered", previous.id, {
           ats: board.ats,
@@ -479,7 +486,7 @@ export class Store {
       const saved = this.db
         .prepare(`
         INSERT INTO boards (ats, slug, company, url, added_by)
-        VALUES (?, ?, ?, ?, ?) RETURNING *
+        VALUES (?, ?, ?, ?, ?) RETURNING ${boardColumns}
       `)
         .get(
           board.ats,
@@ -624,6 +631,16 @@ export class Store {
           board.last_fetched_at ? Date.parse(board.last_fetched_at) + 1 : 0,
         ),
       ).toISOString();
+      const emptyXmlFeed =
+        jobs.length === 0 &&
+        (board.ats === "personio" || board.ats === "teamtailor");
+      const refresh = this.db
+        .prepare(`
+          UPDATE boards SET last_fetched_at = ?,
+            empty_refreshes = CASE WHEN ? THEN MIN(empty_refreshes + 1, ?) ELSE 0 END
+          WHERE id = ? RETURNING empty_refreshes
+        `)
+        .get(now, Number(emptyXmlFeed), emptyRefreshThreshold, board.id);
       const company = normalizeCompany(board.company);
       const find = this.db.prepare(
         "SELECT * FROM jobs WHERE ats = ? AND ats_job_id = ?",
@@ -714,28 +731,31 @@ export class Store {
         }
       }
 
-      const missing = this.db
-        .prepare(`
-        DELETE FROM board_postings WHERE board_id = ?
-          AND job_id NOT IN (SELECT value FROM json_each(?))
-        RETURNING job_id
-      `)
-        .all(board.id, JSON.stringify(seen));
-      const closed = this.db
-        .prepare(`
-        UPDATE jobs SET closed_at = ? WHERE closed_at IS NULL
-          AND id IN (SELECT value FROM json_each(?))
-          AND NOT EXISTS (SELECT 1 FROM board_postings WHERE job_id = jobs.id)
-      `)
-        .run(now, JSON.stringify(missing.map(({ job_id }) => job_id))).changes;
-      this.db
-        .prepare("UPDATE boards SET last_fetched_at = ? WHERE id = ?")
-        .run(now, board.id);
+      let closed = 0;
+      if (!emptyXmlFeed || refresh?.empty_refreshes === emptyRefreshThreshold) {
+        const missing = this.db
+          .prepare(`
+          DELETE FROM board_postings WHERE board_id = ?
+            AND job_id NOT IN (SELECT value FROM json_each(?))
+          RETURNING job_id
+        `)
+          .all(board.id, JSON.stringify(seen));
+        closed = Number(
+          this.db
+            .prepare(`
+            UPDATE jobs SET closed_at = ? WHERE closed_at IS NULL
+              AND id IN (SELECT value FROM json_each(?))
+              AND NOT EXISTS (SELECT 1 FROM board_postings WHERE job_id = jobs.id)
+          `)
+            .run(now, JSON.stringify(missing.map(({ job_id }) => job_id)))
+            .changes,
+        );
+      }
       const result = {
         fetched: jobs.length,
         added,
         refreshed: seen.length - added,
-        closed: Number(closed),
+        closed,
         snapshots,
       };
       this.event(now, "discover", "board.fetched", board.id, result);

@@ -39,12 +39,14 @@ needs a shell.
 
 ## Where jobs come from
 
-jaf reads the public job feeds of Ashby, Greenhouse, Lever, Recruitee, and
-Workable boards. `jaf boards import registry` registers a shipped list of
+jaf reads the public job feeds of Ashby, Greenhouse, Lever, Personio,
+Recruitee, Teamtailor, and Workable boards. `jaf boards import registry` registers a shipped list of
 over a thousand verified public boards, mostly technology companies, built
 from the CC0 [ats-directory](https://github.com/moonie0201/ats-directory)
 dataset ([details](data/registry/README.md)). `jaf scout` then asks your
-agent to find employers in your own field and region.
+agent to find employers in your own field and region. You can also register
+a hosted Teamtailor or Personio careers URL with
+`jaf boards add <url> --company <name>`.
 
 ## Safety defaults
 

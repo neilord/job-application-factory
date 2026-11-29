@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { command as boards } from "../src/cli/commands/boards.js";
 import { command as discover } from "../src/cli/commands/discover.js";
 import { command as screen } from "../src/cli/commands/screen.js";
 import { prepareWorkspace } from "../src/config/index.js";
@@ -58,6 +59,7 @@ describe("discovery review probes", () => {
       { ...board, ats: "lever" },
       {
         json: async () => [{ ...fixture, id: "shifted" }],
+        xml: vi.fn(),
       },
     );
     store.refreshBoard(board, jobs, source);
@@ -135,6 +137,84 @@ describe("discovery review probes", () => {
       expect(persistedJob("open")).toMatchObject({ closed_at: null });
       expect(store.getBoard("ashby", "example")).toEqual(before);
     },
+  );
+
+  it.each([
+    ["personio", "452", "<workzag-jobs/>"],
+    [
+      "teamtailor",
+      "00000000-0000-4000-8000-000000000123",
+      "<rss><channel><title>Example Co</title><link>https://example.teamtailor.com/jobs</link></channel></rss>",
+    ],
+  ] as const)(
+    "closes postings only after three consecutive empty %s refreshes",
+    async (ats, id, empty) => {
+      register({ ats, slug: "example", company: "Example Co" });
+      const populated = readFileSync(
+        new URL(`./fixtures/discovery/${ats}.xml`, import.meta.url),
+        "utf8",
+      );
+      let body = populated;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn<typeof fetch>(async (raw) =>
+          String(raw).endsWith("/robots.txt")
+            ? new Response(null, { status: 404 })
+            : new Response(body, {
+                headers: { "content-type": "application/xml" },
+              }),
+        ),
+      );
+
+      await expect(run()).resolves.toMatchObject({ results: [{ added: 1 }] });
+      const refreshEmpty = (closed: number) =>
+        expect(run()).resolves.toMatchObject({
+          results: [{ ats, slug: "example", fetched: 0, closed }],
+        });
+      body = empty;
+      await refreshEmpty(0);
+      await refreshEmpty(0);
+      body = populated;
+      await expect(run()).resolves.toMatchObject({ results: [{ fetched: 1 }] });
+
+      body = empty;
+      await refreshEmpty(0);
+      const before = store.getBoard(ats, "example");
+      await expect(
+        boards.run(["validate", ats, "example"], {
+          workspace: temp.workspace,
+          async withStore(callback) {
+            return callback(store);
+          },
+        }),
+      ).resolves.toMatchObject({
+        results: [
+          { ats, slug: "example", postings: 0, note: expect.any(String) },
+        ],
+        failures: [],
+      });
+      expect(store.getBoard(ats, "example")).toEqual(before);
+
+      body = "<invalid>";
+      await expect(run()).rejects.toMatchObject({ code: "DISCOVERY" });
+      expect(store.getBoard(ats, "example")).toEqual(before);
+
+      store.close();
+      store = Store.open(temp.workspace);
+      body = empty;
+      await refreshEmpty(0);
+      expect(persistedJob(id)).toMatchObject({ closed_at: null });
+      await refreshEmpty(1);
+      expect(persistedJob(id)).toMatchObject({ closed_at: expect.any(String) });
+      await refreshEmpty(0);
+
+      body = populated;
+      await expect(run()).resolves.toMatchObject({
+        results: [{ refreshed: 1 }],
+      });
+      expect(persistedJob(id)).toMatchObject({ closed_at: null });
+    },
+    20_000,
   );
 
   it("persists a sponsorship review flag without parking the job", async () => {

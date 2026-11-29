@@ -144,7 +144,7 @@ export type NameSource = "feed" | "dataset" | "provider" | "slug";
 export interface BuildOptions {
   candidates: Candidate[];
   source: RegistryFile["source"];
-  http: Pick<PublicHttp, "json" | "html">;
+  http: Pick<PublicHttp, "json" | "html" | "xml">;
   limits?: ConcurrencyLimits;
   onProgress?: (progress: BoardProgress) => void;
   now?: Date;

@@ -1,10 +1,23 @@
-import { decodeHTML } from "entities";
+import { decodeHTML, escapeText } from "entities";
 import { convert } from "html-to-text";
 import { JafError } from "../errors.js";
-import { countryCode, countryName } from "../geography/countries.js";
-import type { BoardSpec } from "../registry/schema.js";
+import {
+  countryCode,
+  countryName,
+  leadingCountry,
+} from "../geography/countries.js";
+import { locationCountries, unrestrictedRemote } from "../geography/index.js";
+import { type BoardSpec, boardUrl } from "../registry/schema.js";
 import type { DiscoveredJob } from "../store/types.js";
 import type { PublicHttp } from "./http.js";
+import {
+  invalidXml,
+  parseXml,
+  type XmlElement,
+  xmlChild,
+  xmlChildren,
+  xmlText,
+} from "./xml.js";
 
 type Row = Record<string, unknown>;
 type JobFields = {
@@ -286,7 +299,139 @@ function fields(board: BoardSpec, job: Row): JobFields | null {
         html: [job.description, job.requirements, job.benefits],
       };
     }
+    case "personio":
+    case "teamtailor":
+      return null;
   }
+}
+
+function personioCountry(element: XmlElement | undefined) {
+  for (const field of [
+    "country",
+    "countryCode",
+    "country_code",
+    "countryName",
+  ]) {
+    const value = xmlText(element, field);
+    const code =
+      value && (countryCode(value) ?? countryCode(value.toUpperCase()));
+    if (code) return code;
+  }
+}
+
+function subcompanyCountry(name: string | undefined) {
+  if (!name) return undefined;
+  const countries = new Set<string>();
+  for (const { index } of name.matchAll(/(?<![\p{L}\p{N}])\p{L}+/gu)) {
+    const suffix = name.slice(index);
+    const match = leadingCountry(suffix);
+    // Two-letter tokens in a company name can be business suffixes or initials.
+    if (match && suffix.length - match.rest.length > 2)
+      countries.add(match.code);
+  }
+  return countries.size === 1 ? [...countries][0] : undefined;
+}
+
+function personioOffice(element: XmlElement | undefined) {
+  return {
+    label:
+      text(element?.text) ??
+      xmlText(element, "city") ??
+      xmlText(element, "name"),
+    country: personioCountry(element),
+  };
+}
+
+async function xmlPage(board: BoardSpec, url: URL, http: FeedHttp) {
+  const root = parseXml(await http.xml(url), url);
+  if (board.ats === "teamtailor") {
+    const channels = xmlChildren(root, "channel");
+    const channel = channels[0];
+    const company = xmlText(channel, "title");
+    if (
+      root.name !== "rss" ||
+      root.text.trim() ||
+      channels.length !== 1 ||
+      channel?.text.trim() ||
+      !company ||
+      !httpUrl(xmlText(channel, "link"))
+    )
+      throw invalidXml(url);
+    const rows = xmlChildren(channel, "item").map((item): JobFields => {
+      const locations = xmlChildren(
+        xmlChild(item, "tt:locations"),
+        "tt:location",
+      ).map((place) => ({
+        city: xmlText(place, "tt:city"),
+        name: xmlText(place, "tt:name"),
+        country: xmlText(place, "tt:country"),
+      }));
+      const remote = xmlText(item, "remoteStatus");
+      return {
+        id: xmlText(item, "guid"),
+        title: xmlText(item, "title"),
+        url: xmlText(item, "link"),
+        location: locations[0],
+        secondary: locations.slice(1),
+        mode: remote === "fully" ? "remote" : remote,
+        date: xmlText(item, "pubDate"),
+        html: [xmlText(item, "description")],
+      };
+    });
+    return { rows, count: rows.length, companyNames: [company] };
+  }
+
+  if (
+    root.name !== "workzag-jobs" ||
+    root.text.trim() ||
+    root.children.some(({ name }) => name !== "position")
+  )
+    throw invalidXml(url);
+  const query = url.search;
+  const rows = root.children.map((position): JobFields => {
+    const office = personioOffice(xmlChild(position, "office"));
+    const subcompany = xmlChild(position, "subcompany");
+    const country =
+      office.country ??
+      personioCountry(position) ??
+      (office.label &&
+      (unrestrictedRemote(office.label, null) ||
+        locationCountries(office.label).length)
+        ? undefined
+        : (personioCountry(subcompany) ?? subcompanyCountry(subcompany?.text)));
+    const additional = xmlChildren(
+      xmlChild(position, "additionalOffices"),
+      "office",
+    ).map(personioOffice);
+    const id = xmlText(position, "id");
+    const path = id && /^[1-9]\d*$/u.test(id) ? `/job/${id}` : null;
+    const descriptions = xmlChildren(
+      xmlChild(position, "jobDescriptions"),
+      "jobDescription",
+    );
+    return {
+      id,
+      title: xmlText(position, "name"),
+      url: path ? new URL(`${path}${query}`, url).href : null,
+      apply: path ? new URL(`${path}/apply${query}`, url).href : null,
+      location: location(office.label, country),
+      secondary: additional.map((place) =>
+        location(place.label, place.country),
+      ),
+      mode: /^hybrid\b/iu.test(office.label ?? "")
+        ? "hybrid"
+        : /^(remote|home[ -]?office)(?![\p{L}\p{N}])/iu.test(office.label ?? "")
+          ? "remote"
+          : null,
+      date: xmlText(position, "createdAt"),
+      html: descriptions.flatMap((section) => {
+        const body = xmlText(section, "value");
+        const heading = xmlText(section, "name");
+        return body ? [heading ? escapeText(heading) : null, body] : [];
+      }),
+    };
+  });
+  return { rows, count: rows.length, companyNames: [] };
 }
 
 function normalize(job: JobFields, source: URL, index: number): DiscoveredJob {
@@ -335,7 +480,8 @@ function normalize(job: JobFields, source: URL, index: number): DiscoveredJob {
   };
 }
 
-export function feedUrl({ ats, slug, region }: BoardSpec): URL {
+export function feedUrl(board: BoardSpec): URL {
+  const { ats, slug, region } = board;
   switch (ats) {
     case "ashby":
       return new URL(`https://api.ashbyhq.com/posting-api/job-board/${slug}`);
@@ -347,8 +493,12 @@ export function feedUrl({ ats, slug, region }: BoardSpec): URL {
       return new URL(
         `https://api${region === "eu" ? ".eu" : ""}.lever.co/v0/postings/${slug}?mode=json`,
       );
+    case "personio":
+      return new URL("xml?language=en", boardUrl(board));
     case "recruitee":
       return new URL(`https://${slug}.recruitee.com/api/offers/`);
+    case "teamtailor":
+      return new URL("jobs.rss", boardUrl(board));
     case "workable":
       return new URL(
         `https://www.workable.com/api/accounts/${slug}?details=true`,
@@ -365,16 +515,22 @@ export function limiterKey(spec: BoardSpec): string {
   return spec.ats === "recruitee" ? "recruitee.com" : feedUrl(spec).host;
 }
 
-export async function fetchBoard(
-  board: BoardSpec,
-  http: Pick<PublicHttp, "json">,
-) {
+type FeedHttp = Pick<PublicHttp, "json" | "xml">;
+
+export async function fetchBoard(board: BoardSpec, http: FeedHttp) {
   const source = feedUrl(board);
   const listing = await readBoard(board, source, http);
   if (listing.paginated) {
     // A deletion can shift a still-open posting behind the next offset.
     // Close only IDs absent from both complete scans, preferring the newer rows.
     const confirmation = await readBoard(board, source, http);
+    if (board.ats === "teamtailor" && confirmation.jobs.size === 0) {
+      throw new JafError(
+        "DISCOVERY",
+        "Teamtailor returned an empty feed while confirming a paginated listing.",
+        { url: source.href },
+      );
+    }
     for (const [id, posting] of confirmation.jobs)
       listing.jobs.set(id, posting);
   }
@@ -385,60 +541,74 @@ export async function fetchBoard(
   };
 }
 
-async function readBoard(
-  board: BoardSpec,
-  source: URL,
-  http: Pick<PublicHttp, "json">,
-) {
+async function jsonPage(board: BoardSpec, url: URL, http: FeedHttp) {
+  const response = await http.json(url);
+  const metadata = row(response);
+  const rows: unknown =
+    board.ats === "lever"
+      ? response
+      : metadata[board.ats === "recruitee" ? "offers" : "jobs"];
+  const company = text(
+    metadata.companyName ??
+      metadata.company_name ??
+      (["greenhouse", "workable"].includes(board.ats)
+        ? metadata.name
+        : undefined),
+  );
+  const total = row(metadata.meta).total;
+  if (
+    !Array.isArray(rows) ||
+    (board.ats === "greenhouse" && total !== undefined && total !== rows.length)
+  )
+    throw new JafError(
+      "DISCOVERY",
+      "Feed returned an invalid or incomplete posting list.",
+      { url: url.href },
+    );
+  const companyNames = company ? [company] : [];
+  const postings = rows.map((raw) => {
+    const item = row(raw);
+    if (board.ats === "recruitee") {
+      const company = text(item.company_name);
+      if (company) companyNames.push(company);
+    }
+    return fields(board, item);
+  });
+  return { rows: postings, count: rows.length, companyNames };
+}
+
+async function readBoard(board: BoardSpec, source: URL, http: FeedHttp) {
   const jobs = new Map<string, DiscoveredJob>();
   const companyNames = new Set<string>();
   const pageSize = 100;
+  const paginate = board.ats === "lever" || board.ats === "teamtailor";
+  const xml = board.ats === "teamtailor" || board.ats === "personio";
   for (let offset = 0; offset < 20_000; offset += pageSize) {
     const url = new URL(source);
     if (board.ats === "lever") {
       url.searchParams.set("limit", String(pageSize));
       url.searchParams.set("skip", String(offset));
+    } else if (board.ats === "teamtailor" && offset > 0) {
+      url.searchParams.set("offset", String(offset));
     }
-    const response = await http.json(url);
-    const rows: unknown =
-      board.ats === "lever"
-        ? response
-        : row(response)[board.ats === "recruitee" ? "offers" : "jobs"];
-    const metadata = row(response);
-    const company = text(
-      metadata.companyName ??
-        metadata.company_name ??
-        (["greenhouse", "workable"].includes(board.ats)
-          ? metadata.name
-          : undefined),
-    );
-    if (company) companyNames.add(company);
-    const total = row(metadata.meta).total;
-    if (
-      !Array.isArray(rows) ||
-      (board.ats === "greenhouse" &&
-        total !== undefined &&
-        total !== rows.length)
-    ) {
+    const page = xml
+      ? await xmlPage(board, url, http)
+      : await jsonPage(board, url, http);
+    for (const name of page.companyNames) companyNames.add(name);
+    if (paginate && page.count > pageSize) {
       throw new JafError(
         "DISCOVERY",
         "Feed returned an invalid or incomplete posting list.",
         { url: url.href },
       );
     }
-    for (const [index, raw] of rows.entries()) {
-      const item = row(raw);
-      if (board.ats === "recruitee") {
-        const company = text(item.company_name);
-        if (company) companyNames.add(company);
-      }
-      const posting = fields(board, item);
+    for (const [index, posting] of page.rows.entries()) {
       if (!posting) continue;
       const normalized = normalize(posting, url, offset + index);
       const existing = jobs.get(normalized.ats_job_id);
       if (existing) {
         if (
-          board.ats === "lever" ||
+          paginate ||
           existing.title !== normalized.title ||
           existing.url !== normalized.url
         ) {
@@ -458,7 +628,7 @@ async function readBoard(
         jobs.set(normalized.ats_job_id, normalized);
       }
     }
-    if (board.ats !== "lever" || rows.length < pageSize)
+    if (!paginate || page.count < pageSize)
       return { jobs, companyNames, paginated: offset > 0 };
   }
   throw new JafError("DISCOVERY", "Feed exceeded the pagination limit.", {

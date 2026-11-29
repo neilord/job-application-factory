@@ -54,6 +54,78 @@ const job: Job = {
   status: "new",
 };
 
+it.each([
+  ["posting country", "<country>FR</country>", "", "Lauterbourg, France", ""],
+  [
+    "subcompany name",
+    "<subcompany>Example France SAS</subcompany>",
+    "",
+    "Lauterbourg, France",
+    "",
+  ],
+  [
+    "structured office",
+    "",
+    "<city>Lauterbourg</city><country>France</country>",
+    "Lauterbourg, France",
+    "",
+  ],
+  [
+    "an unrelated posting with a country",
+    "",
+    "",
+    "Lauterbourg",
+    "<office>Berlin, Germany</office>",
+  ],
+  [
+    "an additional office on an unrelated posting",
+    "",
+    "",
+    "Lauterbourg",
+    "<additionalOffices><office>Example City, France</office></additionalOffices>",
+  ],
+  [
+    "mixed-country board",
+    "",
+    "",
+    "Lauterbourg",
+    "<office>Example City, France</office><additionalOffices><office>Example City, Germany</office></additionalOffices>",
+  ],
+] as const)(
+  "screens a Personio city using %s evidence",
+  async (_source, fields, office, expected, other) => {
+    const { jobs } = await fetchBoard(
+      { ats: "personio", slug: "example", company: "Example Co" },
+      {
+        json: async () => ({}),
+        xml: async () => `<workzag-jobs>
+        <position><id>1</id><name>Catalog Engineer</name><office>${office || "Lauterbourg"}</office>${fields}</position>
+        ${other ? `<position><id>2</id><name>Catalog Engineer</name>${other}</position>` : ""}
+      </workzag-jobs>`,
+      },
+    );
+    const posting = jobs.find(({ ats_job_id }) => ats_job_id === "1");
+    expect(posting?.location).toBe(expected);
+    const findings = screenJob(
+      { ...job, ats: "personio", location: posting?.location ?? null },
+      "Maintain the catalog.",
+      {
+        profile: profiles,
+        preferences: {
+          ...preferences,
+          geography_mode: "require",
+          geographies: ["France"],
+        },
+      },
+    );
+    expect(
+      findings.some(
+        ({ gate, result }) => gate === "geography" && result === "fail",
+      ),
+    ).toBe(expected === "Lauterbourg");
+  },
+);
+
 it("defaults and validates the optional profile skills", () => {
   const { skills: _skills, ...withoutSkills } = profiles;
   expect(profileSchema.parse(withoutSkills).skills).toEqual([]);
@@ -549,6 +621,12 @@ describe("prescreen gates", () => {
       const { jobs } = await fetchBoard(
         { ats, company: "Example Company", slug: "example" },
         {
+          async xml() {
+            return readFileSync(
+              new URL(`./fixtures/discovery/${ats}.xml`, import.meta.url),
+              "utf8",
+            );
+          },
           async json() {
             return JSON.parse(
               readFileSync(

@@ -69,6 +69,7 @@ describe("ATS adapters", () => {
     "normalizes %s postings",
     async (ats, id, mode, location, countries, description, url) => {
       const { jobs, source } = await fetchBoard(spec(ats), {
+        xml: vi.fn(),
         json: async () => fixture(ats),
       });
       if (ats === "workable")
@@ -162,7 +163,7 @@ describe("ATS adapters", () => {
     );
     const { jobs } = await fetchBoard(
       { ...spec("lever"), region: "eu" },
-      { json },
+      { json, xml: vi.fn() },
     );
     expect(jobs).toHaveLength(101);
     expect(
@@ -181,6 +182,7 @@ describe("ATS adapters", () => {
   it("uses the provider country code over a subdivision-shaped location label", async () => {
     const payload = fixture("workable") as { jobs: Record<string, unknown>[] };
     const { jobs } = await fetchBoard(spec("workable"), {
+      xml: vi.fn(),
       json: async () => ({
         jobs: [
           {
@@ -197,6 +199,7 @@ describe("ATS adapters", () => {
   it("uses the structured country when the display label is a conflicting country", async () => {
     const payload = fixture("workable") as { jobs: Record<string, unknown>[] };
     const { jobs } = await fetchBoard(spec("workable"), {
+      xml: vi.fn(),
       json: async () => ({
         jobs: [
           {
@@ -210,14 +213,25 @@ describe("ATS adapters", () => {
     expect(jobs[0]?.location).toBe("United States");
   });
 
+  it.each([
+    ["greenhouse", { jobs: [], meta: { total: 0 } }],
+    ["lever", []],
+  ] as const)("accepts a valid empty %s list", async (ats, payload) => {
+    await expect(
+      fetchBoard(spec(ats), { xml: vi.fn(), json: async () => payload }),
+    ).resolves.toMatchObject({ jobs: [] });
+  });
+
   it("rejects incomplete feeds and unsafe posting URLs", async () => {
     await expect(
       fetchBoard(spec("greenhouse"), {
+        xml: vi.fn(),
         json: async () => ({ jobs: [], meta: { total: 1 } }),
       }),
     ).rejects.toThrow("incomplete");
     await expect(
       fetchBoard(spec("greenhouse"), {
+        xml: vi.fn(),
         json: async () => ({
           jobs: [
             {
@@ -229,6 +243,110 @@ describe("ATS adapters", () => {
         }),
       }),
     ).rejects.toThrow("valid ID, title, or URL");
+  });
+});
+
+describe("XML job feeds", () => {
+  const xmlFixture = (ats: string) =>
+    readFileSync(
+      new URL(`./fixtures/discovery/${ats}.xml`, import.meta.url),
+      "utf8",
+    );
+
+  it.each([
+    [
+      "teamtailor",
+      "00000000-0000-4000-8000-000000000123",
+      "Tokyo, Japan; Berlin, Germany",
+      "https://example.teamtailor.com/jobs/123-catalog-engineer",
+      "https://example.teamtailor.com/jobs/123-catalog-engineer",
+      ["Example Co"],
+    ],
+    [
+      "personio",
+      "452",
+      "Remote (Japan); Tokyo, Japan; Munich, Germany",
+      "https://example.jobs.personio.com/job/452?language=en",
+      "https://example.jobs.personio.com/job/452/apply?language=en",
+      [],
+    ],
+  ] as const)(
+    "normalizes %s postings from XML",
+    async (ats, id, location, url, apply, names) => {
+      const board =
+        ats === "personio"
+          ? { ...spec(ats), region: "com" as const }
+          : spec(ats);
+      const xml = vi.fn(async (_url: URL) => xmlFixture(ats));
+      const result = await fetchBoard(board, { xml, json: vi.fn() });
+      expect(xml.mock.calls.map(([url]) => url.href)).toEqual([
+        ats === "teamtailor"
+          ? "https://example.teamtailor.com/jobs.rss"
+          : "https://example.jobs.personio.com/xml?language=en",
+      ]);
+      expect(result.companyNames).toEqual(names);
+      expect(result.jobs).toEqual([
+        {
+          ats_job_id: id,
+          title: "Catalog Engineer",
+          url,
+          apply_url: apply,
+          location,
+          work_mode: "remote",
+          posted_at: "2026-01-02T00:00:00.000Z",
+          description:
+            ats === "teamtailor"
+              ? "Maintain the catalog & its index."
+              : "Duties & scope\n\nMaintain the catalog & its index.\n\nRequirements\n\n* Catalog management",
+        },
+      ]);
+    },
+  );
+
+  it.each([100, 101])(
+    "paginates and confirms %i Teamtailor postings",
+    async (count) => {
+      const fixture = xmlFixture("teamtailor");
+      const item = /<item>[\s\S]*?<\/item>/u.exec(fixture)?.[0] ?? "";
+      const items = Array.from({ length: count }, (_, index) =>
+        item.replace(
+          /<guid>[\s\S]*?<\/guid>/u,
+          `<guid>example-${index}</guid>`,
+        ),
+      );
+      const xml = vi.fn(async (url: URL) => {
+        const offset = Number(url.searchParams.get("offset"));
+        return fixture.replace(item, () =>
+          items.slice(offset, offset + 100).join(""),
+        );
+      });
+      const { jobs } = await fetchBoard(spec("teamtailor"), {
+        xml,
+        json: vi.fn(),
+      });
+      expect(jobs).toHaveLength(count);
+      expect(xml.mock.calls.map(([url]) => url.search)).toEqual([
+        "",
+        "?offset=100",
+        "",
+        "?offset=100",
+      ]);
+    },
+  );
+
+  it.each([
+    ["teamtailor", "<rss><channel>"],
+    ["teamtailor", "<rss><channel /></rss>"],
+    ["personio", "<html><body>Board unavailable</body></html>"],
+    ["personio", "<!DOCTYPE workzag-jobs><workzag-jobs/>"],
+    [
+      "personio",
+      "<workzag-jobs><position><id>1</id></position></workzag-jobs>",
+    ],
+  ] as const)("rejects malformed or incomplete %s feeds", async (ats, body) => {
+    await expect(
+      fetchBoard(spec(ats), { xml: async () => body, json: vi.fn() }),
+    ).rejects.toMatchObject({ code: "DISCOVERY" });
   });
 });
 

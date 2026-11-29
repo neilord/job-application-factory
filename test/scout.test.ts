@@ -2,8 +2,10 @@ import { readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
 import { command } from "../src/cli/commands/scout.js";
 import { loadPreferences, prepareWorkspace } from "../src/config/index.js";
-import { employerKey } from "../src/registry/index.js";
+import { PublicHttp } from "../src/discovery/http.js";
+import { employerKey, verifyAndRegisterBoard } from "../src/registry/index.js";
 import {
+  parseProposals,
   scoutBoards,
   scoutReport,
   summarizeFailures,
@@ -52,6 +54,8 @@ it("runs scout through the CLI and validates the proposed board before saving it
     expect(prompt).toContain(
       "https://boards-api.greenhouse.io/v1/boards/<slug>/jobs",
     );
+    expect(prompt).toContain("https://<slug>.teamtailor.com/jobs.rss");
+    expect(prompt).toContain("https://<slug>.jobs.personio.de/xml?language=en");
     expect(prompt).toContain("Propose similar employers too");
     expect(prompt).not.toContain("Alex Example");
     expect(fetcher.mock.calls.map(([url]) => String(url))).toEqual([
@@ -84,6 +88,70 @@ it("runs scout through the CLI and validates the proposed board before saving it
     temp.cleanup();
   }
 });
+
+it.each([
+  ["teamtailor", "https://example.teamtailor.com/jobs.rss"],
+  ["personio", "https://example.jobs.personio.com/xml?language=en"],
+] as const)(
+  "corroborates %s scout proposals with provider metadata",
+  async (ats, evidence_url) => {
+    const [proposal] = parseProposals(
+      JSON.stringify({
+        boards: [
+          {
+            ats,
+            slug: "example",
+            company: "Example Co",
+            region: null,
+            evidence_url,
+          },
+        ],
+      }),
+      1,
+    );
+    if (!proposal) throw new Error("Expected a board proposal");
+    const temp = temporaryWorkspace();
+    const store = Store.open(temp.workspace, { create: true });
+    const fixture = readFileSync(
+      new URL(`./fixtures/discovery/${ats}.xml`, import.meta.url),
+      "utf8",
+    );
+    const request = vi.fn<typeof fetch>(async (raw) => {
+      const url = String(raw);
+      if (url.endsWith("/robots.txt"))
+        return new Response(null, { status: 404 });
+      if (url === evidence_url) return new Response(fixture);
+      return new Response(
+        '<html><head><meta property="og:title" content="Jobs at Example Co"/></head></html>',
+      );
+    });
+    try {
+      await expect(
+        verifyAndRegisterBoard(
+          store,
+          new PublicHttp(request, 0),
+          proposal.spec,
+          "scout",
+        ),
+      ).resolves.toMatchObject({
+        board: { ats, company: "Example Co" },
+        postings: 1,
+      });
+      expect(request.mock.calls.map(([url]) => String(url))).toEqual(
+        ats === "personio"
+          ? [
+              "https://example.jobs.personio.com/robots.txt",
+              evidence_url,
+              "https://example.jobs.personio.com/?language=en",
+            ]
+          : ["https://example.teamtailor.com/robots.txt", evidence_url],
+      );
+    } finally {
+      store.close();
+      temp.cleanup();
+    }
+  },
+);
 
 it("accepts Claude Code's structured output envelope", async () => {
   const temp = temporaryWorkspace();

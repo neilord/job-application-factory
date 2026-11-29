@@ -7,6 +7,8 @@ import { employerKey } from "../registry/index.js";
 import {
   atsSchema,
   type BoardSpec,
+  boardFromUrl,
+  boardRegionSchema,
   boardSchema,
   boardUrl,
 } from "../registry/schema.js";
@@ -18,7 +20,7 @@ const proposalsSchema = z.strictObject({
       ats: atsSchema,
       slug: z.string(),
       company: z.string(),
-      region: z.enum(["global", "eu"]).nullable(),
+      region: boardRegionSchema.nullable(),
       evidence_url: z.string(),
     }),
   ),
@@ -35,7 +37,9 @@ const apiEndpoints = [
   "Ashby: https://api.ashbyhq.com/posting-api/job-board/<slug>",
   "Greenhouse: https://boards-api.greenhouse.io/v1/boards/<slug>/jobs",
   "Lever: https://api.lever.co/v0/postings/<slug> (EU: https://api.eu.lever.co/v0/postings/<slug>)",
+  "Personio: https://<slug>.jobs.personio.de/xml?language=en (also jobs.personio.com)",
   "Recruitee: https://<slug>.recruitee.com/api/offers",
+  "Teamtailor: https://<slug>.teamtailor.com/jobs.rss",
   "Workable: https://apply.workable.com/api/v1/widget/accounts/<slug>",
 ];
 
@@ -78,7 +82,7 @@ export function scoutPrompt(
   };
   return `Research up to ${count} distinct new employer job boards matching the job-search preferences below.
 Use web search. Find the exact employer name as published by the ATS and return a public evidence URL for each result. Registration requires corroborating company metadata from the provider.
-Return only boards supported by Ashby, Greenhouse, Lever, Recruitee, or Workable. Use the board slug from the ATS URL, with region eu only for jobs.eu.lever.co and global for jobs.lever.co. Use null for non-Lever boards.
+Return only boards supported by Ashby, Greenhouse, Lever, Personio, Recruitee, Teamtailor, or Workable. Use the board slug from the ATS URL. Use region eu for jobs.eu.lever.co, global for jobs.lever.co, and de or com for Personio's corresponding hosted domain. Use null for the other providers.
 Before proposing a board, open its ATS board URL or public API endpoint and confirm that the slug exists and lists open jobs. Never guess a slug. Public endpoints:
 ${apiEndpoints.map((line) => `- ${line}`).join("\n")}
 Prefer employers likely to have open roles in the listed role families in the target geographies, or remote roles open to the remote geographies.
@@ -256,9 +260,16 @@ export function parseProposals(raw: string, count: number) {
   const seen = new Set<string>();
   const proposals = [];
   for (const { evidence_url, region, ...candidate } of boards) {
+    const detected = boardFromUrl(evidence_url);
+    const evidenceRegion =
+      detected?.ats === candidate.ats &&
+      detected.slug === candidate.slug.trim().toLowerCase()
+        ? detected.region
+        : undefined;
+    if (region && evidenceRegion && region !== evidenceRegion) continue;
     const result = boardSchema.safeParse({
       ...candidate,
-      region: region ?? undefined,
+      region: region ?? evidenceRegion,
     });
     const evidence = URL.parse(evidence_url);
     if (
@@ -291,7 +302,7 @@ function boardLocators(ats: string): string[] {
   const locators = new Set([`${ats}:${slugMarker}`]);
   const parsed = atsSchema.safeParse(ats);
   if (parsed.success)
-    for (const region of [undefined, "eu"] as const) {
+    for (const region of [undefined, ...boardRegionSchema.options]) {
       const spec: BoardSpec = {
         ats: parsed.data,
         slug: slugMarker,

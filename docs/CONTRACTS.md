@@ -823,6 +823,8 @@ maps those to its error shape and exit code.
 
 ```sh
 jaf boards add lever example --company "Example" --region eu
+jaf boards add https://example.teamtailor.com/jobs --company "Example Co"
+jaf boards add https://example.jobs.personio.com/ --company "Example Co"
 jaf boards list [--ats <ats>]
 jaf boards validate [<ats> <slug>]
 jaf boards import <pack.json|example>
@@ -835,8 +837,13 @@ jaf discover [--ats <ats> [--slug <slug>]]
 
 A board pack has `version: 1` and a `boards` array of objects with `ats`,
 `slug`, `company`, and optional `region`. Supported ATS values are
-`ashby`, `greenhouse`, `lever`, `recruitee`, and `workable`. Lever
+`ashby`, `greenhouse`, `lever`, `personio`, `recruitee`, `teamtailor`,
+and `workable`. Lever
 defaults to the global region and accepts `eu` for an EU-hosted board.
+Personio defaults to `de` and accepts `com` for `jobs.personio.com`.
+Recruitee, Teamtailor, and Personio require DNS labels as slugs.
+`boards add` accepts a full HTTPS URL on a hosted Teamtailor or Personio
+subdomain. It derives the ATS, slug, and Personio domain from the host.
 The [example pack](../data/boards.example.json) shows the JSON format.
 
 `boards import registry` registers boards from the shipped
@@ -857,7 +864,8 @@ boards and `matched` those that passed the filter.
 
 `boards add`, `boards import`, and `scout` register a board after a
 successful public feed read. Empty feeds are accepted. `boards validate`
-checks the feed again and reports its posting count; untargeted, it skips
+checks the feed again and reports its posting count, with a `note` for a
+reachable empty feed. Untargeted validation skips
 disabled boards, while `boards validate <ats> <slug>` checks one anyway. `discover` refreshes
 registered active boards. Untargeted discovery reports how many manually
 seeded or unsupported boards it skipped in `skipped`, and disabled boards in
@@ -950,6 +958,17 @@ place and keeps multiple locations separated with semicolons. It uses Ashby
 postal addresses, Greenhouse posting and office locations, Lever location
 categories and the primary country, and the Workable and Recruitee location
 objects. Labels without country data remain available for geography matching.
+Teamtailor uses RSS GUIDs, location entries, remote status, and posting
+links. Personio uses position IDs, primary and additional offices, and
+description sections. It uses country information from the posting's own
+country, office, and subcompany fields. City-only labels without country
+evidence remain unresolved. Its English feed can contain other languages,
+which follow normal screening language detection. Personio uses the
+hosted `/job/<id>/apply?language=en` page as `apply_url`. Teamtailor uses
+the employer posting and confirms paginated scans before closing missing
+postings. Discovery confirms an empty Teamtailor or Personio board after
+three consecutive successful empty refreshes. The count persists between
+runs, resets when postings return, and advances only during discovery.
 An empty or missing description yields no new snapshot. Open postings are
 tracked per board. Discovery sets `closed_at` only when a complete refresh
 omits a previously seen posting and no other tracked board still lists it.
@@ -963,7 +982,9 @@ Provider references are linked below.
 - [Ashby public posting API](https://developers.ashbyhq.com/docs/public-job-posting-api)
 - [Greenhouse Job Board API](https://docs.greenhouse.io/job-board.html)
 - [Lever Postings API](https://github.com/lever/postings-api)
+- [Personio public jobs XML](https://support.personio.de/hc/en-us/articles/207576365)
 - [Recruitee public offers API](https://docs.recruitee.com/reference/offers)
+- [Teamtailor jobs RSS](https://support.teamtailor.com/en/articles/11171756-rss-feed-how-to-guide)
 - [Workable public published-jobs endpoint](https://help.workable.com/hc/en-us/articles/115012771647-Using-the-Workable-API-to-create-a-careers-page)
 
 Batch commands report individual failures with successful results. For

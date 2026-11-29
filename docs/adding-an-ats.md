@@ -3,7 +3,7 @@
 An ATS integration has two surfaces. The CLI reads the public jobs feed,
 and the application skill explains how to handle the corresponding live
 application form. Current discovery adapters cover Ashby, Greenhouse, Lever,
-Recruitee, and Workable.
+Personio, Recruitee, Teamtailor, and Workable.
 
 1. **Find the public feed.** Confirm provider terms and robots directives
    for the endpoints you plan to read. Identify the canonical board slug,
@@ -31,6 +31,8 @@ Recruitee, and Workable.
    recognize the live application, its redirects, form controls, upload and
    confirmation behavior, and any manual blockers. Preserve all claim,
    review, click-marker, and authorization checks.
+   For discovery-only integrations, document how to open the posting and use
+   the generic form helpers.
    [ATS notes](../skill/references/ats.md), [Form helpers](../skill/references/forms.md)
 6. **Test locally.** Add a fictionalized feed fixture and tests for field
    mapping, malformed and incomplete feeds, and the refresh behavior. The
@@ -58,3 +60,13 @@ jaf boards add <ats> <slug> --company "<name>"
 jaf boards validate <ats> <slug>
 jaf discover --ats <ats> --slug <slug>
 ```
+
+Teamtailor uses `/jobs.rss` on the hosted careers site and reads additional
+pages with `offset` after the first 100 postings.
+[Teamtailor RSS guide](https://support.teamtailor.com/en/articles/11171756-rss-feed-how-to-guide)
+
+Personio uses `/xml?language=en` on the employer's `jobs.personio.de` or
+`jobs.personio.com` host. Preserve the returned description text so screening
+can detect its actual language. Employer corroboration reads the hosted page's
+title metadata because the XML's optional subcompany names are specific to individual postings.
+[Personio XML guide](https://support.personio.de/hc/en-us/articles/207576365)

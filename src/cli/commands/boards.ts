@@ -12,6 +12,7 @@ import {
 import {
   atsSchema,
   boardFromRow,
+  boardFromUrl,
   boardSchema,
   packSchema,
   registeredSpec,
@@ -35,7 +36,8 @@ export const command: CommandDefinition = {
   summary:
     "Register, list, validate, import, disable, or enable public ATS boards.",
   usage: [
-    "jaf boards add <ats> <slug> --company <name> [--region eu|global]",
+    "jaf boards add <ats> <slug> --company <name> [--region eu|global|de|com]",
+    "jaf boards add [<ats>] <teamtailor-or-personio-url> --company <name>",
     "jaf boards list [--ats <ats>]",
     "jaf boards validate [<ats> <slug>]",
     "jaf boards import <pack.json|example>",
@@ -47,20 +49,36 @@ export const command: CommandDefinition = {
     switch (action) {
       case "add": {
         const {
-          positionals: [ats, slug],
+          positionals: [first, second],
           values,
         } = parseOptions(
           args,
           { company: { type: "string" }, region: { type: "string" } },
-          2,
+          [1, 2],
         );
+        const input = second ?? first ?? "";
+        const detected = boardFromUrl(input);
+        if (!second && !detected)
+          throw new JafError(
+            "USAGE",
+            "Expected an ATS and slug or a hosted Teamtailor or Personio URL.",
+          );
+        if (
+          detected &&
+          ((second && detected.ats !== first) ||
+            (values.region !== undefined && values.region !== detected.region))
+        )
+          throw new JafError(
+            "USAGE",
+            "The supplied ATS or region does not match the board URL.",
+          );
         const board = validate(
           boardSchema,
           {
-            ats,
-            slug,
+            ats: detected?.ats ?? first,
+            slug: detected?.slug ?? second,
             company: required(values.company, "company"),
-            region: values.region,
+            region: detected?.region ?? values.region,
           },
           "board",
         );
@@ -109,7 +127,9 @@ export const command: CommandDefinition = {
               boards,
               async (board) => {
                 const { jobs } = await fetchBoard(boardFromRow(board), http);
-                return { postings: jobs.length };
+                return jobs.length
+                  ? { postings: jobs.length }
+                  : { postings: 0, note: "The feed is reachable and empty." };
               },
               {
                 limits: feedConcurrency,

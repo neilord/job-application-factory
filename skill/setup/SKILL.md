@@ -372,8 +372,9 @@ terminal.
 With the user's agreement, use
 `jaf boards add <ats> <slug> --company <name>` for employers that match the
 user's field and locations. Add only relevant employers. Say when you find
-few matches. Supported ATSs are Ashby, Greenhouse, Lever, Recruitee, and
-Workable.
+few matches. Supported ATSs are Ashby, Greenhouse, Lever, Personio, Recruitee,
+Teamtailor, and Workable. For hosted Personio and Teamtailor pages, the
+command also accepts `jaf boards add <url> --company <name>`.
 
 ## postings
 

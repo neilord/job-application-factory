@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<workzag-jobs>
+  <position>
+    <id>452</id>
+    <subcompany>Example Co Services</subcompany>
+    <office>Remote (Japan)</office>
+    <additionalOffices>
+      <office>Tokyo, Japan</office>
+      <office>Munich, Germany</office>
+    </additionalOffices>
+    <name>Catalog Engineer</name>
+    <jobDescriptions>
+      <jobDescription>
+        <name>Duties &amp; scope</name>
+        <value><![CDATA[<p>Maintain the catalog &amp; its index.</p>]]></value>
+      </jobDescription>
+      <jobDescription>
+        <name>Requirements</name>
+        <value><![CDATA[<ul><li>Catalog management</li></ul>]]></value>
+      </jobDescription>
+    </jobDescriptions>
+    <createdAt>2026-01-02T01:00:00+0100</createdAt>
+  </position>
+</workzag-jobs>

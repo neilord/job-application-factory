@@ -1,6 +1,8 @@
-import { statSync } from "node:fs";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { readFileSync, statSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { command as boards } from "../src/cli/commands/boards.js";
+import { command as discover } from "../src/cli/commands/discover.js";
+import { PublicHttp } from "../src/discovery/http.js";
 import { JafError } from "../src/errors.js";
 import {
   buildRegistry,
@@ -9,7 +11,7 @@ import {
   parseDataset,
   summarizePostings,
 } from "../src/registry/build.js";
-import { boardUrl } from "../src/registry/schema.js";
+import { boardUrl, registeredSpec } from "../src/registry/schema.js";
 import {
   filterRegistry,
   loadRegistry,
@@ -260,6 +262,7 @@ describe("registry builder", () => {
       },
     };
     const http = {
+      xml: vi.fn(),
       async json(url: URL | string) {
         const body = feeds[String(url)];
         if (body === undefined)
@@ -333,6 +336,78 @@ describe("registry builder", () => {
     expect(companyFromSlug("alex_example-labs")).toBe("Alex Example Labs");
   });
 });
+
+it.each([
+  [
+    ["https://example.teamtailor.com/jobs?location=Tokyo"],
+    "teamtailor",
+    "https://example.teamtailor.com/",
+    "jobs.rss",
+  ],
+  [
+    ["personio", "https://example.jobs.personio.com/job/452"],
+    "personio",
+    "https://example.jobs.personio.com/",
+    "xml?language=en",
+  ],
+] as const)(
+  "registers and refreshes hosted XML boards from %j",
+  async (args, ats, url, feed) => {
+    const temp = temporaryWorkspace();
+    const store = Store.open(temp.workspace, { create: true });
+    const context = {
+      workspace: temp.workspace,
+      async withStore<T>(callback: (store: Store) => T | Promise<T>) {
+        return callback(store);
+      },
+    };
+    const fixture = readFileSync(
+      new URL(`./fixtures/discovery/${ats}.xml`, import.meta.url),
+      "utf8",
+    );
+    let feedBody = fixture;
+    const request = vi.fn<typeof fetch>(async (raw) =>
+      String(raw).endsWith("/robots.txt")
+        ? new Response("User-agent: *\nDisallow: /job/")
+        : new Response(feedBody),
+    );
+    const stub = vi
+      .spyOn(PublicHttp, "forWorkspace")
+      .mockImplementation(() => new PublicHttp(request, 0));
+    try {
+      await expect(
+        boards.run(["add", ...args, "--company", "Example Co"], context),
+      ).resolves.toMatchObject({
+        board: { ats, slug: "example", url },
+        postings: 1,
+      });
+      const board = store.getBoard(ats, "example");
+      expect(board && registeredSpec(board)).toMatchObject({
+        ats,
+        slug: "example",
+        ...(ats === "personio" ? { region: "com" } : {}),
+      });
+      const refresh = () =>
+        discover.run(["--ats", ats, "--slug", "example"], context);
+      await expect(refresh()).resolves.toMatchObject({
+        results: [{ fetched: 1, added: 1, snapshots: 1 }],
+      });
+      feedBody = fixture.slice(0, -20);
+      await expect(refresh()).rejects.toMatchObject({ code: "DISCOVERY" });
+      feedBody = fixture;
+      await expect(refresh()).resolves.toMatchObject({
+        results: [{ refreshed: 1, closed: 0, snapshots: 0 }],
+      });
+      expect(request.mock.calls.map(([url]) => String(url))).toContain(
+        new URL(feed, url).href,
+      );
+    } finally {
+      stub.mockRestore();
+      store.close();
+      temp.cleanup();
+    }
+  },
+);
 
 describe("boards import registry", () => {
   let temp: ReturnType<typeof temporaryWorkspace>;

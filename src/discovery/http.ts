@@ -95,6 +95,14 @@ export class PublicHttp {
     return this.read(value, "text/html", 2 * 1024 * 1024);
   }
 
+  xml(value: URL | string): Promise<string> {
+    return this.read(
+      value,
+      "application/rss+xml, application/xml, text/xml",
+      32 * 1024 * 1024,
+    );
+  }
+
   private async read(
     value: URL | string,
     accept: string,

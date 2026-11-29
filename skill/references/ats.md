@@ -12,5 +12,7 @@ Use the canonical posting or application URL from the claim. Review the live pos
   applicable options for the question and check any separate required
   consent box.
 - **Lever.** Prefer the application URL returned by discovery. Confirm that the tab corresponds to the claimed job and that the CV picker shows the selected file.
+- **Personio.** Open the employer's hosted posting and follow its Apply link. Use the generic form helpers and fall back to the browser UI for unsupported controls.
 - **Recruitee.** Recheck the form after completing initial fields. Verify any conditional questions and required consent controls in the browser.
+- **Teamtailor.** Open the posting linked by the feed and follow its Apply link. Use the generic form helpers and fall back to the browser UI for unsupported controls.
 - **Workable.** Follow the posting's own application link. Stop when the site rate-limits access or requires account, challenge, or verification steps.

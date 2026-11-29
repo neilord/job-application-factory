@@ -15,6 +15,16 @@ function fakeFetch(responses: Response[]) {
 }
 
 describe("public feed HTTP policy", () => {
+  it("honors robots rules before requesting an XML feed", async () => {
+    const request = fakeFetch([
+      new Response("User-agent: *\nDisallow: /jobs.rss"),
+    ]);
+    await expect(
+      new PublicHttp(request, 0).xml("https://example.teamtailor.com/jobs.rss"),
+    ).rejects.toThrow("robots.txt disallows /jobs.rss");
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
   it("treats an unavailable robots.txt as absent for public feeds", async () => {
     const request = fakeFetch([
       new Response(null, { status: 401 }),
