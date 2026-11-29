@@ -8,10 +8,12 @@ import {
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   truncateSync,
   writeFileSync,
@@ -30,6 +32,7 @@ import {
   it,
   vi,
 } from "vitest";
+import { prepareWorkspace } from "../src/config/workspace.js";
 import { fetchBoard } from "../src/discovery/adapters.js";
 import { confidentLanguage } from "../src/prescreen/language.js";
 import { boardUrl } from "../src/registry/schema.js";
@@ -37,7 +40,12 @@ import { type JsonValue, Store } from "../src/store/index.js";
 import { processIdentity } from "../src/workers/identity.js";
 import { fakeAgents } from "./fake-agent.js";
 import { postings } from "./fixtures/posting-languages.js";
-import { migrations, seed, temporaryWorkspace } from "./workspace.js";
+import {
+  migrations,
+  seed,
+  seedLegacyDatabase,
+  temporaryWorkspace,
+} from "./workspace.js";
 
 const project = fileURLToPath(new URL("../", import.meta.url));
 const cli = join(project, "dist", "cli", "index.js");
@@ -140,6 +148,69 @@ describe("compiled jaf CLI", () => {
     expect(run(["version"])).toMatchObject(expected);
     expect(run(["--version"])).toMatchObject(expected);
   });
+
+  it("reports pnpm recovery for missing packages but preserves missing-file errors", () => {
+    const checkout = join(temp.workspace.root, "stale checkout");
+    const entry = join(checkout, "dist", "cli", "index.js");
+    cpSync(join(project, "dist"), join(checkout, "dist"), { recursive: true });
+    writeFileSync(join(checkout, "package.json"), '{"type":"module"}');
+    writeFileSync(
+      join(dirname(entry), "commands", "missing-file.js"),
+      'import "./missing-local-file.js";',
+    );
+    const invoke = (...args: string[]) =>
+      spawnSync(process.execPath, [entry, ...args], {
+        cwd: temp.workspace.root,
+        env: temp.env,
+        encoding: "utf8",
+        timeout: 15_000,
+      });
+    const instruction = `Dependencies changed; run \`pnpm install\` then \`pnpm build\` in ${realpathSync(checkout)}`;
+    const human = invoke("discover");
+    expect(human.status).toBe(1);
+    expect(human.stderr).toContain(instruction);
+    const json = invoke("--json", "--help");
+    expect(json.status).toBe(1);
+    expect(JSON.parse(json.stdout)).toMatchObject({
+      ok: false,
+      error: { message: instruction },
+    });
+    const missingFile = invoke("--json", "missing-file");
+    expect(missingFile.status).toBe(1);
+    expect(JSON.parse(missingFile.stdout)).toMatchObject({
+      ok: false,
+      error: {
+        code: "INTERNAL",
+        message: expect.stringMatching(
+          /Cannot find module .*missing-local-file\.js/,
+        ),
+      },
+    });
+  });
+
+  it.each(["init", "stats"])(
+    "reports pending migrations in doctor and applies them with %s",
+    (command) => {
+      const previousVersion = migrations.length - 1;
+      seedLegacyDatabase(temp.workspace.db, previousVersion, () => {});
+      prepareWorkspace(temp.workspace);
+      configureCandidate();
+      const env = prerequisiteEnv();
+      expect(
+        run(["doctor"], 5, env).error.details.checks.database,
+      ).toMatchObject({
+        status: "invalid",
+        detail:
+          "Workspace database has pending migrations. Run `jaf init` to apply them.",
+      });
+      expect(() => Store.check(temp.workspace)).toThrow(/pending migrations/);
+      run([command], 0, env);
+      expect(run(["doctor"], 0, env).checks.database).toMatchObject({
+        status: "ok",
+        detail: { schema_version: migrations.length },
+      });
+    },
+  );
 
   it("reports prerequisites and one workspace check before init", () => {
     const root = join(temp.workspace.root, "absent");
@@ -1702,6 +1773,7 @@ describe("compiled jaf CLI", () => {
         second,
         {
           status: "BLOCKED",
+          reason: "Application form requires manual intervention.",
           evidence: "Requires manual intervention.",
           cv_variant: "general",
           answers: [
@@ -1744,7 +1816,7 @@ describe("compiled jaf CLI", () => {
       "Portfolio project notes.",
       "A fictional catalog project.",
       "It served two teams and cut lookup time by 25%",
-      "BLOCKED · CV general",
+      "BLOCKED (Application form requires manual intervention.) · CV general",
       "start date: this attempt — 2027-01-15",
       "salary expectations: this attempt — 82000",
       "87000",
@@ -1847,6 +1919,10 @@ describe("compiled jaf CLI", () => {
             claim.attempt_id,
             {
               status,
+              reason:
+                status === "SUBMITTED" || status === "SUBMIT_UNCERTAIN"
+                  ? undefined
+                  : "Application form needs manual review.",
               answers: [],
               evidence: "Fictional outcome",
             },
@@ -2385,6 +2461,52 @@ describe("compiled jaf CLI", () => {
       },
     });
   }, 20_000);
+
+  it.each(["MANUAL", "NEEDS_USER", "BLOCKED"])(
+    "requires and persists a reason for %s",
+    (status) => {
+      run(["init"]);
+      const store = Store.open(temp.workspace);
+      store.addJob(seed("reason"));
+      const claim = store.claimNext({
+        worker: "cli-worker",
+        caps: { per_company: 3 },
+      });
+      store.close();
+      if (!claim) throw new Error("Expected a claim");
+      writeFileSync(join(temp.workspace.root, "answers.json"), "[]");
+      const args = [
+        "record",
+        String(claim.attempt_id),
+        "--status",
+        status,
+        "--answers",
+        "answers.json",
+        "--evidence",
+        "Inspected the application form.",
+        "--worker",
+        "cli-worker",
+      ];
+      for (const reason of [[], ["--reason", " \t"], ["--reason", ""]]) {
+        expect(run([...args, ...reason], 2)).toMatchObject({
+          ok: false,
+          error: {
+            code: "USAGE",
+            message: expect.stringContaining("--reason"),
+          },
+        });
+      }
+      const reason = "Application form requires an account.";
+      expect(run([...args, "--reason", `  ${reason}  `])).toMatchObject({
+        attempt: { status, reason },
+      });
+      expect(run(["stats", "--by", "reason"]).rows).toContainEqual({
+        key: reason,
+        status,
+        count: 1,
+      });
+    },
+  );
 
   it("allows concurrent init processes to open a fresh workspace", async () => {
     const runInit = promisify(execFile);

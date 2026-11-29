@@ -229,7 +229,7 @@ export function fitReviewWarning(
 
 async function runCheck(
   run: () => CheckDetail | Promise<CheckDetail>,
-  fix: string,
+  fix?: string,
 ): Promise<Check> {
   try {
     const detail = await run();
@@ -239,7 +239,7 @@ async function runCheck(
     const detail = Array.isArray(details)
       ? { message, issues: details }
       : message;
-    return { status: "invalid", detail, fix };
+    return { status: "invalid", detail, ...(fix === undefined ? {} : { fix }) };
   }
 }
 
@@ -311,7 +311,7 @@ export async function checkWorkspace(
       ? await runCheck(async () => {
           const { Store } = await import("../store/index.js");
           return Store.check(workspace);
-        }, "Run jaf init to apply pending database migrations.")
+        })
       : {
           status: "invalid",
           detail: "SQLite check requires Node.js 24 or newer.",

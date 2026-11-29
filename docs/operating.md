@@ -26,6 +26,22 @@ also use `node dist/cli/index.js` from the checkout in place of `jaf`. If your
 shell cannot find `jaf`, check that npm's global executable directory is on
 PATH.
 
+## Update a checkout
+
+After pulling changes, run these commands from the checkout.
+
+```sh
+pnpm install
+pnpm build
+jaf init
+```
+
+Use `node dist/cli/index.js init` if you run jaf directly from the checkout.
+`jaf init` applies pending database migrations and preserves existing
+configuration. Commands that open the database for writing also apply
+pending migrations. `jaf doctor` checks the database read-only and tells
+you when to run `jaf init`.
+
 ## Check progress
 
 `jaf setup status` reports each setup step and the next action. Add `--json`

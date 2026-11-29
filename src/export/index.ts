@@ -149,7 +149,7 @@ function show(value: string | null) {
 }
 
 function status(app: ApplicationHistoryRow) {
-  return `${app.status}${app.reason ? ` (${app.reason})` : ""}`;
+  return `${app.status}${app.reason ? ` (${inline(app.reason)})` : ""}`;
 }
 
 function renderPack(

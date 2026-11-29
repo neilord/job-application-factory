@@ -459,7 +459,17 @@ describe("Store", () => {
       store.markClick(attempt_id, undefined, undefined, { worker });
 
       await expect(
-        store.record(attempt_id, { ...submitted, status }, { worker }),
+        store.record(
+          attempt_id,
+          {
+            ...submitted,
+            status,
+            ...(status === "DRAFTED"
+              ? {}
+              : { reason: "Application form was blocked." }),
+          },
+          { worker },
+        ),
       ).rejects.toMatchObject({
         code: "CONFLICT",
         message: expect.stringContaining("SUBMIT_UNCERTAIN"),
