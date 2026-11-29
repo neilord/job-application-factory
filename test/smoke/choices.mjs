@@ -1102,6 +1102,47 @@ try {
     "#job_application_answers_attributes_0_text_value",
   );
   assert.deepEqual(sponsorship.options, ["--", "Yes", "No"]);
+  assert.equal(sponsorship.value, "");
+  assert.ok(
+    ghInspect.required_unanswered.some(
+      ({ selector }) => selector === sponsorship.selector,
+    ),
+  );
+  for (const [index, label, value, disabled] of [
+    [0, "No answer recorded", "", false],
+    [0, "--", "pending", false],
+    [1, "Yes", "1", true],
+  ]) {
+    await inPage(
+      ghTab,
+      `{
+        const select = document.querySelector(${JSON.stringify(sponsorship.selector)});
+        Object.assign(select.options[${index}], ${JSON.stringify({ label, value, disabled })});
+        select.selectedIndex = ${index};
+      }`,
+    );
+    const inspect = await run(["form", "inspect", ...ghTarget]);
+    assert.equal(
+      byLabel(inspect.choices, "Will you now or in the future").value,
+      "",
+    );
+    assert.ok(
+      inspect.required_unanswered.some(
+        ({ selector }) => selector === sponsorship.selector,
+      ),
+    );
+  }
+  await inPage(
+    ghTab,
+    `{
+      const select = document.querySelector(${JSON.stringify(sponsorship.selector)});
+      select.options[0].removeAttribute("label");
+      select.options[0].value = "";
+      select.options[1].removeAttribute("label");
+      select.options[1].disabled = false;
+      select.selectedIndex = 0;
+    }`,
+  );
   const authorized = byLabel(ghInspect.choices, "Are you authorized to work");
   assert.equal(authorized.kind, "radio");
   assert.equal(authorized.required, true);
@@ -1420,7 +1461,52 @@ try {
       search: "United Exampleland",
     },
   ]);
+  await inPage(
+    strayTab,
+    `{
+      const input = document.querySelector("#csrf-choice");
+      const wrapper = input.closest(".select__container");
+      const cases = [
+        ["own-placeholder", 'placeholder="Browse the directory"', "Browse the directory"],
+        ["react-placeholder", "", "Find an office"],
+        ["aria-placeholder", 'aria-valuetext="Find an office"', ""],
+        ["prompt", "", "Pick one"],
+        ["punctuation", "", "—…"],
+        ["hidden-id", "", "", '<input type="hidden" name="hidden-id" value="id-match">'],
+        ["hidden-name", 'name="answer"', "", '<input type="hidden" name="answer" value="name-match">'],
+      ];
+      wrapper.parentElement.insertAdjacentHTML(
+        "afterend",
+        cases.map(([id, attributes, value, hidden = ""]) =>
+          '<section class="field"><label for="' + id + '">' + id + '</label>' +
+          '<div class="select__container"><div class="select__placeholder">Find an office</div>' +
+          '<input id="' + id + '" role="combobox" aria-required="true" aria-expanded="false" readonly ' +
+          attributes + ' value="' + value + '">' + hidden + '</div></section>'
+        ).join("")
+      );
+    }`,
+  );
   const strayInspect = await run2(["form", "inspect", ...strayTarget]);
+  for (const id of [
+    "own-placeholder",
+    "react-placeholder",
+    "aria-placeholder",
+    "prompt",
+    "punctuation",
+  ]) {
+    assert.equal(byLabel(strayInspect.choices, id).value, "", id);
+    assert.ok(
+      strayInspect.required_unanswered.some(
+        ({ selector }) => selector === `#${id}`,
+      ),
+      id,
+    );
+  }
+  assert.equal(byLabel(strayInspect.choices, "hidden-id").value, "id-match");
+  assert.equal(
+    byLabel(strayInspect.choices, "hidden-name").value,
+    "name-match",
+  );
   const strayCountry = byLabel(strayInspect.choices, "Country of residence");
   assert.equal(strayCountry.expanded, true);
   assert.equal(strayCountry.value, "");
@@ -1531,6 +1617,11 @@ try {
     })()`,
     ),
     ["United Exampleland", "false", "true"],
+  );
+  const closedInspect = await run2(["form", "inspect", ...strayTarget]);
+  assert.equal(
+    byLabel(closedInspect.choices, "Country of residence").value,
+    "Selected for review",
   );
 
   const failedCityEdit = await run2(

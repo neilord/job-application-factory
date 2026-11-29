@@ -44,8 +44,8 @@
     data-options="Exampleland|Fictionland|Nowhereland|Placeholderia|Sampleton|Testovia|Mockistan|Demoland|Specimenia|Notaria|Imaginaria|Pretendia"></div>
   <template id="regression-fields">
     <div class="field" data-select="csrf-choice" data-label="CSRF test choice" data-required
+      data-hidden-name="authenticity_token" data-hidden-value="fixture-csrf"
       data-options="Exampleland"></div>
-    <input type="hidden" name="authenticity_token" value="fixture-csrf">
     <section class="field">
       <label for="unrelated-choice">Unrelated hidden input test*</label>
       <input id="unrelated-choice" role="combobox" aria-expanded="false">
@@ -129,9 +129,6 @@
     const input = field.querySelector(".select__input");
     const hidden = field.querySelector("input[type=hidden]");
     const placeholder = field.querySelector(".select__placeholder");
-    if (field.dataset.straySearch && new URLSearchParams(location.search).has("stray")) {
-      field.insertAdjacentHTML("beforeend", '<input type="hidden" name="country_context" value="fixture-context">');
-    }
     if (field.dataset.restore) {
       hidden.name = "cityId";
       field.append(hidden);
@@ -279,6 +276,8 @@
       paint();
     });
     if (field.dataset.straySearch && new URLSearchParams(location.search).has("stray")) {
+      hidden.insertAdjacentHTML("afterend", '<input type="hidden" name="country_context" value="fixture-context">');
+      input.setAttribute("aria-valuetext", "Selected for review");
       input.focus();
       input.value = field.dataset.straySearch;
       open();

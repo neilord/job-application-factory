@@ -606,13 +606,21 @@ export function choiceKit(
         input: undefined,
         container: undefined,
         label: fieldLabel(select),
-        options: Array.from(select.options, (option) => ({
-          element: option,
-          target: undefined,
-          label: clean(option.label),
-          checked: option.selected,
-          disabled: option.matches(":disabled"),
-        })),
+        options: Array.from(select.options, (option, index) => {
+          const label = clean(option.label);
+          const disabled = option.matches(":disabled");
+          return {
+            element: option,
+            target: undefined,
+            label,
+            checked:
+              option.selected &&
+              option.value !== "" &&
+              !disabled &&
+              (index !== 0 || !placeholderLike(label)),
+            disabled,
+          };
+        }),
       }));
   }
 
@@ -993,7 +1001,14 @@ export function choiceKit(
     return [
       ...new Set([
         ...named,
-        ...(container?.querySelectorAll("input[type=hidden]") ?? []),
+        ...Array.from(
+          container?.querySelectorAll<HTMLInputElement>("input[type=hidden]") ??
+            [],
+        ).filter(
+          (node) =>
+            node.name &&
+            (node.name === control?.name || node.name === element.id),
+        ),
       ]),
     ]
       .filter(
@@ -1006,26 +1021,36 @@ export function choiceKit(
       .filter(Boolean);
   }
 
-  function committedDisplay(choice: Choice, open: boolean): string {
-    const { input, element, container } = choice;
-    const placeholder = clean(
-      element.getAttribute("placeholder") ||
-        element.getAttribute("aria-placeholder") ||
-        container?.getAttribute("placeholder") ||
-        container?.getAttribute("aria-placeholder"),
+  function placeholderLike(value: string): boolean {
+    return (
+      /^(pick|select|choose|please)\b/i.test(value) ||
+      /^[\p{P}\s]*$/u.test(value)
     );
-    const label = (text: string | null | undefined) => {
-      const value = clean(text);
-      return value === placeholder ||
-        /^(select|choose|please select|--)/i.test(value)
-        ? ""
-        : value;
-    };
+  }
+
+  function committedDisplay(choice: Choice, wrapper: HTMLElement): string {
+    const { input, element, container } = choice;
     const valueText =
       element.getAttribute("aria-valuetext") ??
       container?.getAttribute("aria-valuetext");
-    if (typeof valueText === "string") return label(valueText);
-    if (open) return "";
+    const placeholders = [
+      element.getAttribute("placeholder"),
+      element.getAttribute("aria-placeholder"),
+      container?.getAttribute("placeholder"),
+      container?.getAttribute("aria-placeholder"),
+      wrapper.querySelector('[class*="__placeholder"], [class*="-placeholder"]')
+        ?.textContent,
+    ].map(clean);
+    if (typeof valueText === "string") {
+      const value = clean(valueText);
+      return placeholders.includes(value) ? "" : value;
+    }
+    const label = (text: string) => {
+      const value = clean(text);
+      return placeholders.includes(value) || placeholderLike(value)
+        ? ""
+        : value;
+    };
     // Ashby discards uncommitted search text on blur.
     if (input?.matches(ashbyAutocomplete) && document.activeElement !== input)
       return label(input.value);
@@ -1058,7 +1083,7 @@ export function choiceKit(
     const open = expanded(choice) || lists.some(visible);
     const values = hiddenValues(choice);
     return comboboxValue(
-      [chips, single, [committedDisplay(choice, open)], values],
+      [chips, single, open ? [] : [committedDisplay(choice, wrapper)], values],
       chips.length > 0 ||
         lists.some(
           (list) => list.getAttribute("aria-multiselectable") === "true",
