@@ -485,6 +485,25 @@ describe("setup status", () => {
     });
   });
 
+  it("advances to queue after importing only a scouted posting", async () => {
+    personalize();
+    await buildCVs(temp.workspace, "engineering");
+    expect((await status()).next).toMatchObject({ step: "boards" });
+    store.addScoutedPostings([
+      {
+        company: "Fictional Library",
+        title: "Catalog Engineer",
+        url: "https://jobs.example.test/catalog",
+        description: "Build a fictional library catalog.",
+        identity_keys: [],
+        valid_through: null,
+      },
+    ]);
+    expect(await checkStep("boards")).toMatchObject({ status: "done" });
+    expect(await checkStep("postings")).toMatchObject({ status: "done" });
+    expect((await status()).next).toMatchObject({ step: "queue" });
+  });
+
   it("keeps ranked queue progress through a refresh and reports claimability and the daily cap", async () => {
     personalize();
     await buildCVs(temp.workspace, "engineering");

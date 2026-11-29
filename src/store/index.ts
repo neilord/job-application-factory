@@ -177,16 +177,11 @@ function unwrapJob(row: JobRow): Job {
   return { ...row, score_breakdown: JSON.parse(row.score_breakdown) };
 }
 
-function standaloneKeys({
-  url,
-  apply_url,
-}: Pick<ManualJob, "url" | "apply_url">): string[] {
-  return [url, apply_url].flatMap((value) => {
-    const canonical = value && canonicalJobUrl(value);
-    return canonical
-      ? [`url:${postingUrlKey(canonical)}`, ...postingIdKeys(canonical)]
-      : [];
-  });
+function standaloneKeys({ url }: Pick<ManualJob, "url">): string[] {
+  const canonical = canonicalJobUrl(url);
+  return canonical
+    ? [`url:${postingUrlKey(canonical)}`, ...postingIdKeys(canonical)]
+    : [];
 }
 
 function withoutFragment(value: string | null): string | undefined {
@@ -274,6 +269,7 @@ const readyJobs = `SELECT j.* ${readyJobFilter} ORDER BY ${queueOrder} LIMIT ?`;
 const boardColumns =
   "id, ats, slug, company, url, added_by, last_fetched_at, status";
 const emptyRefreshThreshold = 3;
+const goneConfirmationInterval = 24 * 60 * 60 * 1000;
 
 export class Store {
   private constructor(
@@ -394,108 +390,134 @@ export class Store {
 
   addScoutedPostings(postings: ScoutedPosting[]): { jobs: ManualJobResult[] } {
     if (!postings.length) return { jobs: [] };
-    return transaction(this.db, () => {
-      const now = new Date().toISOString();
-      const strong = new Map<
-        string,
-        { id: number; ats: string; closed_at: string | null }
-      >();
-      const fingerprints = new Map<string, number>();
-      const locationKey = (
-        fingerprint: string,
-        location: string | null | undefined,
-      ) =>
-        JSON.stringify([
-          fingerprint,
-          [
-            ...new Set(
-              (location ?? "")
-                .split(";")
-                .map((part) => normalizeIdentity(part))
-                .filter(Boolean),
-            ),
-          ].sort(),
-        ]);
-      const existing = this.db
-        .prepare(`
-        SELECT j.id, j.ats, j.ats_job_id, j.company_norm, j.fingerprint, j.location, j.url, j.apply_url,
-          j.closed_at, s.identity_keys FROM jobs j LEFT JOIN scouted_postings s ON s.job_id = j.id
-        ORDER BY j.closed_at IS NULL, j.id DESC
-      `)
-        .iterate() as unknown as Iterable<{
+    return transaction(this.db, () => ({
+      jobs: this.saveScoutedPostings(postings, new Date().toISOString()),
+    }));
+  }
+
+  private saveScoutedPostings(postings: ScoutedPosting[], now: string) {
+    const strong = new Map<
+      string,
+      {
         id: number;
         ats: string;
-        ats_job_id: string;
-        company_norm: string;
-        fingerprint: string;
-        location: string | null;
-        url: string;
-        apply_url: string | null;
         closed_at: string | null;
-        identity_keys: string | null;
-      }>;
-      for (const row of existing) {
-        const keys = standaloneKeys(row);
-        if (row.identity_keys)
-          keys.push(...(JSON.parse(row.identity_keys) as string[]));
-        if (registeredAts.has(row.ats))
-          keys.push(
-            `identifier:${row.company_norm}:${normalizeIdentity(row.ats_job_id)}`,
-          );
-        if (["greenhouse", "lever", "ashby", "workable"].includes(row.ats))
-          keys.push(`${row.ats}:${row.ats_job_id.toLowerCase()}`);
-        for (const key of keys) strong.set(key, row);
-        if (!row.closed_at)
-          fingerprints.set(locationKey(row.fingerprint, row.location), row.id);
+        company_norm: string;
+        title_norm: string;
       }
-      const track = this.db.prepare(`
-        INSERT INTO scouted_postings (job_id, identity_keys, valid_through, checked_at)
-        VALUES (?, ?, ?, ?)
-      `);
-      const jobs = postings.map(({ identity_keys, valid_through, ...job }) => {
-        const company = normalizeCompany(job.company);
-        const fingerprint = locationKey(
-          jobFingerprint(company, normalizeIdentity(job.title)),
-          job.location,
+    >();
+    const fingerprints = new Map<string, number>();
+    const locationKey = (
+      fingerprint: string,
+      location: string | null | undefined,
+    ) =>
+      JSON.stringify([
+        fingerprint,
+        [
+          ...new Set(
+            (location ?? "")
+              .split(";")
+              .map((part) => normalizeIdentity(part))
+              .filter(Boolean),
+          ),
+        ].sort(),
+      ]);
+    const existing = this.db
+      .prepare(`
+      SELECT j.id, j.ats, j.ats_job_id, j.company_norm, j.title_norm, j.fingerprint, j.location, j.url,
+        j.closed_at, s.identity_keys FROM jobs j LEFT JOIN scouted_postings s ON s.job_id = j.id
+      WHERE s.replaced IS NOT 1
+      ORDER BY j.closed_at IS NULL, j.id DESC
+    `)
+      .iterate() as unknown as Iterable<{
+      id: number;
+      ats: string;
+      ats_job_id: string;
+      company_norm: string;
+      title_norm: string;
+      fingerprint: string;
+      location: string | null;
+      url: string;
+      closed_at: string | null;
+      identity_keys: string | null;
+    }>;
+    for (const row of existing) {
+      const keys = standaloneKeys(row);
+      if (row.identity_keys)
+        keys.push(...(JSON.parse(row.identity_keys) as string[]));
+      if (registeredAts.has(row.ats))
+        keys.push(
+          `identifier:${row.company_norm}:${normalizeIdentity(row.ats_job_id)}`,
         );
-        const keys = [...new Set([...standaloneKeys(job), ...identity_keys])];
-        const matches = keys.flatMap((key) => strong.get(key) ?? []);
-        const active =
-          matches.find((row) => !row.closed_at)?.id ??
-          fingerprints.get(fingerprint);
-        if (active !== undefined) return { job_id: active, duplicate: true };
+      if (["greenhouse", "lever", "ashby", "workable"].includes(row.ats))
+        keys.push(`${row.ats}:${row.ats_job_id.toLowerCase()}`);
+      for (const key of keys) strong.set(key, row);
+      if (!row.closed_at)
+        fingerprints.set(locationKey(row.fingerprint, row.location), row.id);
+    }
+    const track = this.db.prepare(`
+      INSERT INTO scouted_postings (job_id, identity_keys, valid_through, checked_at)
+      VALUES (?, ?, ?, ?)
+    `);
+    const hasAtsId = this.db.prepare(
+      "SELECT 1 FROM jobs WHERE ats = 'posting-scout' AND ats_job_id = ?",
+    );
+    return postings.map(({ identity_keys, valid_through, ...job }) => {
+      const company = normalizeCompany(job.company);
+      const title = normalizeIdentity(job.title);
+      const fingerprint = locationKey(
+        jobFingerprint(company, title),
+        job.location,
+      );
+      const keys = [...new Set([...standaloneKeys(job), ...identity_keys])];
+      const matches = keys.flatMap((key) => strong.get(key) ?? []);
+      const active =
+        matches.find((row) => !row.closed_at)?.id ??
+        fingerprints.get(fingerprint);
+      if (active !== undefined) return { job_id: active, duplicate: true };
 
-        const match = matches[0];
-        if (match && match.ats !== "posting-scout")
-          return { job_id: match.id, duplicate: true };
-        const id = match
-          ? match.id
-          : this.insertStandaloneJob(job, "posting-scout", job.url, now).job.id;
-        if (match) {
-          this.updateScoutedPosting(
-            id,
-            { ...job, identity_keys: keys, valid_through },
-            now,
-          );
-          this.event(now, "posting-scout", "job.reopened", id, {
-            ats: "posting-scout",
-          });
-        } else {
-          track.run(id, JSON.stringify(keys), valid_through, now);
-        }
-        for (const key of keys)
-          strong.set(key, { id, ats: "posting-scout", closed_at: null });
-        fingerprints.set(fingerprint, id);
-        return { job_id: id, duplicate: false };
-      });
-      return { jobs };
+      const match = matches.find(
+        (row) =>
+          row.ats !== "posting-scout" ||
+          (row.company_norm === company && row.title_norm === title),
+      );
+      if (match && match.ats !== "posting-scout")
+        return { job_id: match.id, duplicate: true };
+      // A reused page URL may already be the internal ID of a closed job.
+      const atsId = hasAtsId.get(job.url) ? randomUUID() : job.url;
+      const id = match
+        ? match.id
+        : this.insertStandaloneJob(job, "posting-scout", atsId, now).job.id;
+      if (match) {
+        this.updateScoutedPosting(
+          id,
+          { ...job, identity_keys: keys, valid_through },
+          now,
+        );
+        this.event(now, "posting-scout", "job.reopened", id, {
+          ats: "posting-scout",
+        });
+      } else {
+        track.run(id, JSON.stringify(keys), valid_through, now);
+      }
+      for (const key of keys)
+        strong.set(key, {
+          id,
+          ats: "posting-scout",
+          closed_at: null,
+          company_norm: company,
+          title_norm: title,
+        });
+      fingerprints.set(fingerprint, id);
+      return { job_id: id, duplicate: false };
     });
   }
 
   scoutedPostingsToCheck(limit: number): ScoutedPostingRef[] {
     const rows = this.db
       .prepare(`
-      SELECT j.id AS job_id, j.url, j.title, b.company, s.identity_keys, s.checked_at
+      SELECT j.id AS job_id, j.url, j.title, b.company, s.identity_keys, s.checked_at,
+        s.first_gone_at, s.first_http_gone_at
       FROM scouted_postings s JOIN jobs j ON j.id = s.job_id
         JOIN boards b ON b.id = j.board_id
       WHERE j.closed_at IS NULL AND b.status = 'active'
@@ -506,14 +528,17 @@ export class Store {
     })[];
     return rows.map(({ identity_keys, ...row }) => ({
       ...row,
-      identity_keys: JSON.parse(identity_keys),
+      identity_keys: [
+        ...new Set([...standaloneKeys(row), ...JSON.parse(identity_keys)]),
+      ],
     }));
   }
 
-  checkScoutedPosting(ref: ScoutedPostingRef, check: PostingCheck): boolean {
+  checkScoutedPosting(ref: ScoutedPostingRef, check: PostingCheck) {
     return transaction(this.db, () => {
+      const observedAt = Date.now();
       const now = new Date(
-        Math.max(Date.now(), Date.parse(ref.checked_at) + 1),
+        Math.max(observedAt, Date.parse(ref.checked_at) + 1),
       ).toISOString();
       const claimed = this.db
         .prepare(`
@@ -524,16 +549,45 @@ export class Store {
         .run(now, ref.job_id, ref.checked_at);
       if (!claimed.changes)
         throw new JafError("CONFLICT", "Posting changed during refresh.");
-      if (check.state === "failed") return false;
+      if (check.state === "failed") return "unchanged";
       if (check.state === "open")
-        return this.updateScoutedPosting(ref.job_id, check.posting, now);
+        return this.updateScoutedPosting(ref.job_id, check.posting, now)
+          ? "updated"
+          : "unchanged";
+      if (check.state === "gone") {
+        const http = check.evidence === "http";
+        const firstHttp = ref.first_http_gone_at;
+        if (
+          !http ||
+          !firstHttp ||
+          observedAt - Date.parse(firstHttp) < goneConfirmationInterval
+        ) {
+          const seenAt = new Date(observedAt).toISOString();
+          this.db
+            .prepare(`
+            UPDATE scouted_postings
+            SET first_gone_at = COALESCE(first_gone_at, ?),
+              first_http_gone_at = COALESCE(first_http_gone_at, ?)
+            WHERE job_id = ?
+          `)
+            .run(seenAt, http ? seenAt : null, ref.job_id);
+          return "unchanged";
+        }
+      }
       this.db
         .prepare("UPDATE jobs SET closed_at = ? WHERE id = ?")
         .run(now, ref.job_id);
+      if (check.state === "replaced") {
+        this.db
+          .prepare("UPDATE scouted_postings SET replaced = 1 WHERE job_id = ?")
+          .run(ref.job_id);
+        this.saveScoutedPostings([check.posting], now);
+      }
       this.event(now, "discover", "job.closed", ref.job_id, {
         ats: "posting-scout",
+        reason: check.state,
       });
-      return true;
+      return "closed";
     });
   }
 
@@ -586,7 +640,10 @@ export class Store {
     ).toISOString();
     this.db
       .prepare(`
-      UPDATE scouted_postings SET identity_keys = ?, valid_through = ?, checked_at = ? WHERE job_id = ?
+      UPDATE scouted_postings
+      SET identity_keys = ?, valid_through = ?, checked_at = ?,
+        first_gone_at = NULL, first_http_gone_at = NULL
+      WHERE job_id = ?
     `)
       .run(
         JSON.stringify([...identityKeys]),
@@ -1510,7 +1567,7 @@ export class Store {
           SELECT 1 FROM events WHERE kind = 'board.fetched'
             AND json_extract(payload, '$.fetched') > 0
         )) AS postings,
-        EXISTS (SELECT 1 FROM jobs WHERE ats = 'manual') AS manual_postings,
+        EXISTS (SELECT 1 FROM jobs WHERE ats IN ('manual', 'posting-scout')) AS individual_postings,
         (EXISTS (SELECT 1 FROM events WHERE kind = 'queue.ranked')
           OR EXISTS (SELECT 1 FROM jobs WHERE status = 'ready' AND ${managed})
           OR EXISTS (SELECT 1 FROM attempts)) AS queued,
@@ -1542,9 +1599,9 @@ export class Store {
           .get() as { status: string; reason: string | null } | undefined;
         return {
           boards:
-            Boolean(history?.manual_postings) ||
+            Boolean(history?.individual_postings) ||
             this.listBoards().some((board) => registeredSpec(board) !== null),
-          postings: Boolean(history?.postings || history?.manual_postings),
+          postings: Boolean(history?.postings || history?.individual_postings),
           first_application: Boolean(history?.first_application),
           queued: Boolean(history?.queued || history?.first_application),
           claimable: dailyCapBlocksClaims ? 0 : eligible,

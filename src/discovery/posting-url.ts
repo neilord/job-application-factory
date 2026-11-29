@@ -30,7 +30,9 @@ export function canonicalJobUrl(value: string, base?: URL): URL | null {
   url.hash = "";
   for (const key of [...url.searchParams.keys()]) {
     if (
-      /^(?:utm_|gh_src$|lever-source$|fbclid$|gclid$|msclkid$|trk$)/iu.test(key)
+      /^(?:utm_|(?:ref|src|source|gh_src|lever-source|fbclid|gclid|msclkid|trk)$)/iu.test(
+        key,
+      )
     )
       url.searchParams.delete(key);
   }

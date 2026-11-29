@@ -1030,11 +1030,14 @@ request, including at redirects. URLs on supported ATS hosts are routed to
 normal verified board registration when the board can be identified. Run
 `jaf discover` to import those boards' jobs. On other hosts, jaf prefers
 schema.org JobPosting JSON-LD and uses bounded, tool-free agent extraction
-from visible text as a fallback. A date-only deadline includes that date in UTC.
+from visible text as a fallback. Fallback titles, employers, and locations must
+appear in the page. A remote label without geographic scope leaves the
+location unresolved. A date-only deadline includes that date in UTC.
 Imported jobs start in `new` through the same intake used by `jobs add`, with
 the canonical URL and a `posting-scout` source. Intake checks normalized
-canonical URLs, known ATS and employer posting IDs, and an open job's
-normalized company, title, and location. A location fingerprint compares
+posting page URLs, known ATS and employer posting IDs, and an open job's
+normalized company, title, and location. Application URLs do not contribute
+deduplication keys. A location fingerprint compares
 multiple locations independent of order. The jobs then go through the usual
 screening and ranking.
 
@@ -1054,9 +1057,15 @@ search succeeds. Agent or search-output errors return `DISCOVERY`.
 `discover --postings` checks open scouted jobs in active sources, oldest
 check first, with a default limit of 100. It accepts a positive
 `--limit` and is exclusive with `--ats` and `--slug`. It closes jobs
-on confirmed expiry, explicit closure text, or HTTP 404/410 at the
-posting. A blocked, partial, failed, or inconclusive read leaves the job
-open. Changed descriptions create a snapshot and material changes send
+when a structured `validThrough` has passed or when the posting returns
+HTTP 404 or 410 on two refreshes at least 24 hours apart. Jaf records
+explicit closure text as an initial signal. Confirmation requires the two
+HTTP observations. An open result clears the recorded removal evidence.
+A blocked, partial, failed, or inconclusive read leaves the job open.
+When the same page starts serving an opening from a different employer
+or with a different normalized title and no matching ID, jaf closes
+the previous job as replaced and imports the new opening separately.
+Changed descriptions create a snapshot and material changes send
 previously screened jobs through screening again, with the same claim and
 attempt protections as board discovery. The result includes
 `{ refreshed, updated, closed, unchanged, failed, failures }`, with each

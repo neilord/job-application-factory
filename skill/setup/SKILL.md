@@ -394,8 +394,11 @@ SmartRecruiters, and JOIN. Read `imported`, `duplicates`, and
 `rejections`. Run `jaf discover` for any new `registered_boards`.
 Jaf verifies public pages and some will be blocked or lack readable
 posting text. On subsequent refreshes run `jaf discover --postings`
-before screening and ranking. It rechecks open scouted jobs and closes
-confirmed expired or removed postings.
+before screening and ranking. It closes jobs whose structured
+`validThrough` has passed or whose posting returned HTTP 404 or 410
+on two refreshes at least 24 hours apart. Closure text marks the first
+sign of removal. An individual import satisfies both setup milestones,
+`boards` and `postings`.
 
 For a specific posting that already matches the user's preferences, use
 `jaf jobs add --json <file>` or pass

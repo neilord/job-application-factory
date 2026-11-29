@@ -142,11 +142,15 @@ export type ScoutedPostingRef = {
   title: string;
   identity_keys: string[];
   checked_at: string;
+  first_gone_at: string | null;
+  first_http_gone_at: string | null;
 };
 
 export type PostingCheck =
   | { state: "open"; posting: ScoutedPosting }
-  | { state: "closed" }
+  | { state: "replaced"; posting: ScoutedPosting }
+  | { state: "expired" }
+  | { state: "gone"; evidence: "http" | "agent" }
   | { state: "failed" };
 
 export const answerSchema = z.strictObject({

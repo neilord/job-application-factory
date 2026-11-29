@@ -95,7 +95,9 @@ the shipped template. If you stopped the workspace, setup reports
    gaps in the roles or locations you want. Review `results` and
    `rejections` with `--json`, and run `jaf discover` for any newly
    registered boards. Use `jaf jobs add` with the description for a specific
-   posting you already have. Run `jaf screen`
+   posting you already have. Importing an individual posting through either
+   command satisfies both the boards and postings setup milestones.
+   Run `jaf screen`
    to apply eligibility and preference gates, then `jaf rank` to score the
    screened jobs. By default (`screening.fit_review: agent`) screening also
    has the configured agent review every posting that passes the rules for

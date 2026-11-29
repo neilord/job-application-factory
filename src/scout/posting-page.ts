@@ -21,12 +21,26 @@ const list = (value: unknown): unknown[] =>
 const text = (value: unknown): string | null =>
   typeof value === "string" && value.trim() ? value.trim() : null;
 
+export function normalizePostingText(value: string): string {
+  // Some careers sites encode the same value more than once.
+  for (let pass = 0; pass < 4; pass++) {
+    const decoded = decodeHTML(value);
+    if (decoded === value) break;
+    value = decoded;
+  }
+  return value.replace(/\s+/gu, " ").trim();
+}
+
 const pageTextLimit = 24_000;
 export function visiblePostingText(html: string): string {
   return convert(html, {
     wordwrap: false,
     selectors: [
       { selector: "a", options: { ignoreHref: true } },
+      ...["h1", "h2", "h3", "h4", "h5", "h6"].map((selector) => ({
+        selector,
+        options: { uppercase: false },
+      })),
       ...[
         "head",
         "script",
@@ -48,7 +62,7 @@ function attributes(tag: string): Record<string, string> {
   return Object.fromEntries(
     Array.from(
       tag.matchAll(
-        /([^\s"'<>/=]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>\x60]+))/gu,
+        /(?:^|\s)([^\s"'<>/=]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>\x60]+))/gu,
       ),
       ([, name, quoted, single, bare]) => [
         name?.toLowerCase(),
@@ -59,7 +73,7 @@ function attributes(tag: string): Record<string, string> {
 }
 
 /** Scan tag boundaries once, including when a page omits closing tags. */
-function* pairedTags(html: string, name: "script" | "a") {
+function* pairedTags(html: string, name: "script" | "a" | "title") {
   const tokens = new RegExp(`<${name}\\b([^>]{0,4096})>|</${name}\\s*>`, "giu");
   let open: { attributes: string; end: number } | undefined;
   for (const match of html.matchAll(tokens)) {
@@ -117,17 +131,19 @@ function jobLocation(value: unknown): string | null {
   );
 }
 
+function bareRemote(location: string): boolean {
+  return /^remote$/iu.test(location.trim());
+}
+
 function structuredLocation(posting: Fields, remote: boolean) {
   const places = list(posting.jobLocation).map(jobLocation);
   const applicant = list(posting.applicantLocationRequirements)
     .map(locationName)
-    .filter(Boolean);
+    .filter((place): place is string => Boolean(place && !bareRemote(place)));
   // For remote listings the applicant geography takes precedence over the office.
-  const locations = remote
-    ? (applicant.length ? applicant : places)
-        .filter(Boolean)
-        .map((place) => `Remote, ${place}`)
-    : places.filter(Boolean);
+  const locations = (remote && applicant.length ? applicant : places)
+    .filter((place): place is string => Boolean(place && !bareRemote(place)))
+    .map((place) => (remote ? `Remote, ${place}` : place));
   return [...new Set(locations)].join("; ") || null;
 }
 
@@ -184,7 +200,8 @@ function sameSitePosting(value: unknown, fetched: URL): URL | null {
 }
 
 function canonicalLink(html: string, fetched: URL) {
-  for (const [, tag] of html.matchAll(/<link\b([^>]*)>/giu)) {
+  // Reject nested tag starts and cap attribute text, even for unclosed links.
+  for (const [, tag] of html.matchAll(/<link(?=[\s/>])([^<>]{0,4096})>/giu)) {
     const { rel, href } = attributes(tag ?? "");
     if (rel?.toLowerCase().split(/\s+/u).includes("canonical")) {
       const url = sameSitePosting(href, fetched);
@@ -241,8 +258,15 @@ function identityKeys(
 
 export type PostingPage = { url: URL; html: string };
 export type ExtractedPosting =
-  | { state: "open"; posting: ScoutedPosting; extraction: "json_ld" | "agent" }
-  | { state: "expired" | "gone"; posting?: ScoutedPosting }
+  | { state: "open"; posting: ScoutedPosting; extraction: "json_ld" }
+  | {
+      state: "open";
+      posting: ScoutedPosting;
+      extraction: "agent";
+      deadlinePassed: boolean;
+    }
+  | { state: "expired"; posting?: ScoutedPosting }
+  | { state: "gone" }
   | { state: "not_posting" | "extraction_failed" };
 
 export function readStructuredPosting(
@@ -269,7 +293,9 @@ export function readStructuredPosting(
   const expired = valid_through !== null && Date.parse(valid_through) < now;
   const company = list(job.hiringOrganization)
     .map((value) => text(object(value).name) ?? text(value))
+    .map((value) => value && normalizePostingText(value))
     .find(Boolean);
+  const title = text(job.title ?? job.name);
   const remote = list(job.jobLocationType).some(
     (value) => text(value)?.toUpperCase() === "TELECOMMUTE",
   );
@@ -280,7 +306,7 @@ export function readStructuredPosting(
       : text(rawIdentifier);
   const description = text(job.description);
   const parsed = manualJobSchema.safeParse({
-    title: text(job.title ?? job.name),
+    title: title && normalizePostingText(title),
     company,
     description:
       description &&
@@ -327,19 +353,29 @@ export const pageExtractionSchema = z.strictObject({
   ),
 });
 
+const wordCharacter = /[\p{L}\p{M}\p{N}]/u;
+
+function containsPhrase(haystack: string, phrase: string): boolean {
+  if (!phrase) return false;
+  let start = haystack.indexOf(phrase);
+  while (start !== -1) {
+    if (
+      !wordCharacter.test(haystack[start - 1] ?? "") &&
+      !wordCharacter.test(haystack[start + phrase.length] ?? "")
+    )
+      return true;
+    start = haystack.indexOf(phrase, start + phrase.length);
+  }
+  return false;
+}
+
 export function readAgentPosting(
   page: PostingPage,
   visible: string,
   result: z.output<typeof pageExtractionSchema>["pages"][number],
   now = Date.now(),
 ): ExtractedPosting {
-  const {
-    company,
-    title,
-    description_start,
-    description_end,
-    closure_evidence,
-  } = result;
+  const { description_start, description_end, closure_evidence } = result;
   if (
     result.status === "gone" &&
     closure_evidence?.trim() &&
@@ -351,12 +387,33 @@ export function readAgentPosting(
     return { state: "gone" };
   if (
     result.status !== "open" ||
-    !company?.trim() ||
-    !title?.trim() ||
     !description_start?.trim() ||
     !description_end?.trim()
   )
     return { state: "not_posting" };
+  const content = normalizePostingText(visible);
+  const sources = [
+    content,
+    ...Array.from(pairedTags(page.html, "title"), ({ body }) =>
+      normalizePostingText(body),
+    ),
+  ];
+  const company = normalizePostingText(result.company ?? "");
+  const title = normalizePostingText(result.title ?? "");
+  if (
+    ![company, title].every((value) =>
+      sources.some((source) => containsPhrase(source, value)),
+    )
+  )
+    return { state: "extraction_failed" };
+  const locations = normalizePostingText(result.location ?? "")
+    .split(";")
+    .map((place) => place.trim())
+    .filter((place) => sources.some((source) => containsPhrase(source, place)));
+  const location =
+    locations.filter((place) => !bareRemote(place)).join("; ") || null;
+  const workMode =
+    result.work_mode ?? (locations.some(bareRemote) ? "remote" : null);
   const start = visible.indexOf(description_start.trim());
   const end = visible.lastIndexOf(description_end.trim());
   if (start < 0 || end < start) return { state: "extraction_failed" };
@@ -367,27 +424,31 @@ export function readAgentPosting(
     url: url.href,
     description: visible.slice(start, end + description_end.trim().length),
     apply_url: applicationLink(page.html, page.url),
-    location: text(result.location),
-    work_mode: result.work_mode,
+    location,
+    work_mode: workMode,
     posted_at: isoDate(result.date_posted),
   });
   if (!parsed.success) return { state: "not_posting" };
   const expiryEvidence = text(result.valid_through_evidence);
-  const valid_through =
+  const deadline =
     expiryEvidence && visible.includes(expiryEvidence)
       ? endDate(result.valid_through)
       : null;
+  const identifier = normalizePostingText(result.posting_id ?? "");
   const posting = {
     ...parsed.data,
-    valid_through,
+    valid_through: null,
     identity_keys: identityKeys(
       company,
-      text(result.posting_id),
+      containsPhrase(content, identifier) ? identifier : null,
       page.url,
       url,
     ),
   };
-  return valid_through && Date.parse(valid_through) < now
-    ? { state: "expired", posting }
-    : { state: "open", posting, extraction: "agent" };
+  return {
+    state: "open",
+    posting,
+    extraction: "agent",
+    deadlinePassed: deadline !== null && Date.parse(deadline) < now,
+  };
 }
