@@ -5,31 +5,47 @@ import { basename, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { WorkspacePaths } from "../config/workspace.js";
 import { JafError } from "../errors.js";
-import type { Attempt } from "../store/types.js";
+import type {
+  Attempt,
+  CvAttachmentMode,
+  RequiredQuestion,
+} from "../store/types.js";
 import {
   type ChoiceEdit,
   type ChoiceKind,
   choiceKit,
+  committedComboboxValue,
+  dateKit,
   matchOption,
   type Point,
+  requiredMarker,
   selectedButtons,
 } from "./choices.js";
-import { type FieldEdit, type FormEdit, formAction } from "./document.js";
+import {
+  type FieldEdit,
+  type FormEdit,
+  type FormRequest,
+  formAction,
+  satisfiedCheckbox,
+} from "./document.js";
 import { withBrowser } from "./index.js";
 import { workerPage } from "./page.js";
 import { browserWorker, requireBrowserActive } from "./tabs.js";
 
-type Request = Parameters<typeof formAction>[2];
 interface Evaluated {
   result: { objectId?: string; className?: string; value?: unknown };
   exceptionDetails?: unknown;
 }
-type Evaluate = (request: Request) => Promise<Evaluated["result"]>;
+type Evaluate = (request: FormRequest) => Promise<Evaluated["result"]>;
+type ChoiceStep = Extract<FormRequest, { kind: "choice" }>["step"];
+type Step = (phase: ChoiceStep) => Promise<StepResult>;
+type ChoiceFailure = (message: string, details?: object) => JafError;
 // Trusted pointer and keyboard input for widgets that ignore scripted events.
 interface PageInput {
   focus: () => Promise<void>;
   click: (point: Point) => Promise<void>;
   type: (text: string) => Promise<void>;
+  escape: () => Promise<void>;
 }
 
 async function withForm<T>(
@@ -70,7 +86,12 @@ async function withForm<T>(
       { frameId: frame.id, worldName: "jaf-forms" },
     );
     const { result: action } = await send<Evaluated>("Runtime.evaluate", {
-      expression: `(${formAction.toString()}).bind({ document, root: document.documentElement }, ${JSON.stringify(url)}, (${choiceKit.toString()})(${matchOption.toString()}, ${selectedButtons.toString()}))`,
+      expression: `((satisfiedCheckbox) => (${formAction.toString()}).bind(
+        { document, root: document.documentElement },
+        ${JSON.stringify(url)},
+        (${choiceKit.toString()})(${matchOption.toString()}, ${selectedButtons.toString()}, satisfiedCheckbox, ${requiredMarker.toString()}, ${dateKit.toString()}, ${committedComboboxValue.toString()}),
+        satisfiedCheckbox,
+      ))(${satisfiedCheckbox.toString()})`,
       contextId: executionContextId,
     });
     const current = await mainFrame();
@@ -81,7 +102,7 @@ async function withForm<T>(
     )
       throw new JafError("BROWSER", "The tab document changed.");
 
-    const evaluate = async (request: Request) => {
+    const evaluate = async (request: FormRequest) => {
       if (request.kind !== "submit") requireBrowserActive(workspace);
       const evaluated = await send<Evaluated>("Runtime.callFunctionOn", {
         objectId: action.objectId,
@@ -148,6 +169,16 @@ async function withForm<T>(
           await focus();
           await send("Input.insertText", { text });
         },
+        async escape() {
+          await focus();
+          for (const type of ["keyDown", "keyUp"])
+            await send("Input.dispatchKeyEvent", {
+              type,
+              key: "Escape",
+              code: "Escape",
+              windowsVirtualKeyCode: 27,
+            });
+        },
       },
     );
   });
@@ -164,15 +195,28 @@ interface StepResult {
   busy?: boolean;
   value?: unknown;
   expanded?: boolean;
+  escape?: boolean;
   committed?: boolean;
   matches?: boolean;
   valid?: boolean;
+  editable?: boolean;
+  moving?: boolean;
+  formats?: number;
+  picked?: string | null;
+  popup?: boolean;
+  shown?: boolean;
+  unambiguous?: boolean;
+  text?: string;
 }
 
 const optionTimeout = 5_000;
+// How long an opened list may show no match before an editable combobox
+// gets a search typed.
+const openTime = 1_000;
 const commitTimeout = 3_000;
 const pollInterval = 100;
 const settleTime = 2_000;
+const uploadTimeout = 8_000;
 
 function detailsOf(error: unknown): Record<string, unknown> | undefined {
   if (!(error instanceof JafError)) return undefined;
@@ -188,8 +232,68 @@ function editKey(edit: FormEdit) {
     : { selector: edit.selector ?? "" };
 }
 
-async function choose(evaluate: Evaluate, input: PageInput, edit: ChoiceEdit) {
-  const step = async (phase: Extract<Request, { kind: "choice" }>["step"]) =>
+// A text date picker: click it, then type each candidate display format
+// until the open calendar marks the wanted day (or, with no calendar, the
+// text reads back as that date alone), close the calendar with Escape, and
+// leave the field. The kit records the accepted format on the input.
+async function chooseDate(
+  step: Step,
+  input: PageInput,
+  start: StepResult,
+  failure: ChoiceFailure,
+) {
+  if (!start.click) throw failure("The date picker could not be clicked.");
+  await input.click(start.click);
+  const tried: string[] = [];
+  for (let format = 0; format < (start.formats ?? 0); format++) {
+    const typed = await step({ phase: "date", action: "type", format });
+    if (typed.type === undefined) break;
+    await input.type(typed.type);
+    tried.push(typed.type);
+    // Pickers parse typed text on change and redraw the calendar.
+    let read: StepResult | undefined;
+    const deadline = performance.now() + openTime;
+    for (;;) {
+      await sleep(pollInterval * 2);
+      read = await step({ phase: "date", action: "read", format });
+      if (read.picked || !read.popup || performance.now() > deadline) break;
+    }
+    // An open calendar must mark exactly the requested day. Without one, the
+    // typed text must stay and mean only that date.
+    const accepted =
+      read.value === read.text &&
+      (read.picked
+        ? read.shown === true
+        : !read.popup && read.unambiguous === true);
+    if (!accepted) continue;
+    await input.escape();
+    const committed = performance.now() + commitTimeout;
+    for (;;) {
+      const state = await step({ phase: "date", action: "commit", format });
+      if (state.committed && !state.popup) return;
+      if (performance.now() > committed)
+        throw failure("The date picker did not keep the typed date.", {
+          value: state.value,
+          popup: state.popup,
+        });
+      await input.escape();
+      await sleep(pollInterval);
+    }
+  }
+  await input.escape();
+  throw failure(
+    "The date picker did not show the requested date in any known format. Use the browser UI and check the result.",
+    { tried },
+  );
+}
+
+async function choose(
+  evaluate: Evaluate,
+  input: PageInput,
+  edit: ChoiceEdit,
+  attempt = 1,
+): Promise<void> {
+  const step: Step = async (phase) =>
     (await evaluate({ kind: "choice", edit, step: phase })).value as StepResult;
   const failure = (message: string, details: object = {}) =>
     new JafError("BROWSER", message, { ...editKey(edit), ...details });
@@ -198,6 +302,10 @@ async function choose(evaluate: Evaluate, input: PageInput, edit: ChoiceEdit) {
   await input.focus();
   let result = await step({ phase: "start" });
   if (result.done) return;
+  if (result.kind === "date") {
+    await chooseDate(step, input, result, failure);
+    return;
+  }
   if (result.kind !== "combobox") {
     // Each click toggles one option. Stop if a click leaves the state as it was.
     let previous: string | undefined;
@@ -225,35 +333,105 @@ async function choose(evaluate: Evaluate, input: PageInput, edit: ChoiceEdit) {
     return;
   }
 
+  const cancel = async () => {
+    const state = await step({ phase: "cancel" });
+    if (state.escape) await input.escape();
+  };
+  try {
+    const state = await chooseCombobox(step, input, edit, result, failure);
+    if (!state) return;
+    if (attempt === 1) {
+      // A missed click can leave a search open. Dismiss it before retrying.
+      await cancel();
+    } else {
+      throw failure("The combobox did not keep the chosen option.", state);
+    }
+  } catch (error) {
+    // The tab might have changed or stopped. Keep the original failure.
+    await cancel().catch(() => {});
+    throw error;
+  }
+  await choose(evaluate, input, edit, attempt + 1);
+}
+
+async function chooseCombobox(
+  step: Step,
+  input: PageInput,
+  edit: ChoiceEdit,
+  result: StepResult,
+  failure: ChoiceFailure,
+) {
+  // The start step opens the list with a click, or types a search when the
+  // control cannot be clicked. An editable combobox gets a search typed once
+  // the open list shows no match (or right away when the edit names one).
+  let typed = result.type !== undefined;
   if (result.type !== undefined) await input.type(result.type);
   else if (result.click) await input.click(result.click);
-
-  // Wait for the option list to settle after debounced searches. Click a
-  // match once two polls agree. Give up early when a non-empty list without a
-  // match stays unchanged.
-  const deadline = performance.now() + optionTimeout;
+  let deadline = performance.now() + optionTimeout;
   let seen: string | undefined;
   let since = performance.now();
+  const opened = performance.now();
+  // The open list before a search, reported if the search finds nothing.
+  let listed: StepResult | undefined;
+  const search = async () => {
+    const searched = await step({ phase: "search" });
+    if (searched.type === undefined) return false;
+    await input.type(searched.type);
+    typed = true;
+    deadline = performance.now() + optionTimeout;
+    seen = undefined;
+    since = performance.now();
+    return true;
+  };
+  if (!typed && edit.search !== undefined) await search();
+
+  // Wait for the option list to settle after debounced searches. Click a
+  // match once two polls agree on the list and on where the option is: pages
+  // keep scrolling for a moment after a menu opens, and a click computed
+  // during that motion lands on a neighbouring option. Give up early when a
+  // non-empty list without a match stays unchanged.
+  let point: string | undefined;
   for (;;) {
     result = await step({ phase: "options" });
     const options = JSON.stringify(result.options ?? []);
-    if (result.click && options === seen && result.option) {
-      await input.click(result.click);
+    const at = result.click ? `${result.click.x},${result.click.y}` : undefined;
+    if (at && at === point && options === seen && result.option) {
+      await input.click(result.click as Point);
       break;
     }
+    point = at;
     const now = performance.now();
     if (options !== seen) since = now;
     seen = options;
+    // Opening showed nothing usable: no list, an empty list (an async
+    // lookup), or a steady list without the option. Search instead.
+    if (
+      !typed &&
+      result.editable &&
+      !result.click &&
+      !result.busy &&
+      now - (result.options?.length ? since : opened) > openTime
+    ) {
+      if (result.options?.length) listed = result;
+      if (await search()) {
+        await sleep(pollInterval);
+        continue;
+      }
+    }
     const settled =
       Boolean(result.options?.length) &&
       !result.busy &&
+      !result.moving &&
       now - since > settleTime;
     if (now > deadline || (settled && !result.click)) {
+      if (!result.options?.length && listed) result = listed;
       const message = !result.options?.length
         ? "No options appeared for the combobox."
-        : result.ambiguous
-          ? "More than one option matches. Use the full option label."
-          : "No option matches the requested value.";
+        : result.moving
+          ? "The option list kept moving, so no option was clicked."
+          : result.ambiguous
+            ? "More than one option matches. Use the full option label."
+            : "No option matches the requested value.";
       throw failure(message, { options: result.options ?? [] });
     }
     await sleep(pollInterval);
@@ -265,11 +443,11 @@ async function choose(evaluate: Evaluate, input: PageInput, edit: ChoiceEdit) {
     const state = await step({ phase: "commit", option });
     if (state.committed) return;
     if (performance.now() > committed)
-      throw failure("The combobox did not keep the chosen option.", {
+      return {
         option,
         value: state.value,
         expanded: state.expanded,
-      });
+      };
     await sleep(pollInterval);
   }
 }
@@ -319,22 +497,37 @@ export async function inspectForm(
   url: string,
   worker = browserWorker(),
 ) {
-  return withForm(
-    workspace,
-    tab,
-    url,
-    worker,
-    async (evaluate) =>
-      (await evaluate({ kind: "inspect" })).value as {
-        fields: unknown[];
-        choices: unknown[];
-        submit_controls: {
-          selector: string;
-          label: string;
-          disabled: boolean;
-        }[];
-      },
-  );
+  return withForm(workspace, tab, url, worker, async (evaluate) => {
+    await settle(evaluate);
+    return (await evaluate({ kind: "inspect" })).value as {
+      fields: unknown[];
+      choices: unknown[];
+      required_unanswered: RequiredQuestion[];
+      controls: number;
+      submit_controls: {
+        selector: string;
+        label: string;
+        disabled: boolean;
+      }[];
+    };
+  });
+}
+
+const settleQuiet = 600;
+const settleTimeout = 5_000;
+
+// Waits until the page has gone settleQuiet ms without a DOM change (at
+// most settleTimeout), so answers that reveal or remove conditional
+// questions have rendered before completeness is read.
+async function settle(evaluate: Evaluate) {
+  const deadline = performance.now() + settleTimeout;
+  for (;;) {
+    const { quiet } = (await evaluate({ kind: "settle" })).value as {
+      quiet: number;
+    };
+    if (quiet >= settleQuiet || performance.now() >= deadline) return;
+    await sleep(Math.max(pollInterval, settleQuiet - quiet));
+  }
 }
 
 export async function fillForm(
@@ -392,10 +585,16 @@ export async function fillForm(
         }
         await flush();
       }
+      await settle(evaluate);
       const fields = await verifyEdits(evaluate, edits);
+      const { required_unanswered, controls } = (
+        await evaluate({ kind: "completeness" })
+      ).value as { required_unanswered: RequiredQuestion[]; controls: number };
       return {
         fields,
         verified: fields.every(({ matches, valid }) => matches && valid),
+        required_unanswered,
+        controls,
       };
     },
   );
@@ -440,15 +639,26 @@ export async function attachFile(
             "Chrome did not return the file input.",
           );
         await setFile(objectId, staged);
-        const { files, matchesStaged } = (
-          await evaluate({ kind: "filename", selector })
-        ).value as { files: string[]; matchesStaged: boolean };
-        verified = matchesStaged && files[0] === basename(staged);
-        return {
-          files,
-          verified,
-          attachment: verified ? { path: staged, sha256 } : null,
-        };
+        const deadline = performance.now() + uploadTimeout;
+        for (;;) {
+          const { files, mode, pending, scope } = (
+            await evaluate({ kind: "filename" })
+          ).value as {
+            files: string[];
+            mode: CvAttachmentMode | null;
+            pending?: boolean;
+            scope?: string;
+          };
+          if (!pending || performance.now() >= deadline) {
+            const attachment =
+              mode && files[0] === basename(staged)
+                ? { path: staged, sha256, mode, scope: scope ?? null }
+                : null;
+            verified = attachment !== null;
+            return { files, verified, attachment };
+          }
+          await sleep(pollInterval);
+        }
       },
     );
   } finally {
@@ -463,7 +673,11 @@ export async function submitForm(
   selector: string,
   edits: FormEdit[],
   markClick: () => Attempt,
-  expectedAttachment: string | null = null,
+  expectedAttachment: {
+    path: string;
+    mode: CvAttachmentMode;
+    scope?: string | null;
+  } | null = null,
   worker = browserWorker(),
 ) {
   return withForm(
@@ -472,8 +686,23 @@ export async function submitForm(
     url,
     worker,
     async (evaluate, _setFile, filePath) => {
-      await evaluate({ kind: "check-submit", selector, edits });
-      if (expectedAttachment !== null) {
+      if (expectedAttachment?.mode === "uploaded" && !expectedAttachment.scope)
+        throw new JafError(
+          "CONFLICT",
+          "The CV upload was recorded before jaf kept the uploader's container. Attach the CV again with jaf form attach before submitting.",
+        );
+      const review = {
+        selector,
+        edits,
+        ...(expectedAttachment?.mode === "uploaded"
+          ? {
+              uploadedFilename: basename(expectedAttachment.path),
+              uploadedScope: expectedAttachment.scope ?? "",
+            }
+          : {}),
+      };
+      await evaluate({ kind: "check-submit", ...review });
+      if (expectedAttachment?.mode === "input") {
         // Read paths from the pinned File objects, which are rechecked at click.
         for (let index = 0; ; index++) {
           const { objectId } = await evaluate({
@@ -485,12 +714,12 @@ export async function submitForm(
               "BROWSER",
               "The form does not contain the CV attached to this attempt.",
             );
-          if ((await filePath(objectId)) === expectedAttachment) break;
+          if ((await filePath(objectId)) === expectedAttachment.path) break;
         }
       }
       const attempt = markClick();
       try {
-        const { value } = await evaluate({ kind: "submit", selector, edits });
+        const { value } = await evaluate({ kind: "submit", ...review });
         if ((value as { clicked?: boolean } | undefined)?.clicked !== true)
           throw new JafError("BROWSER", "Chrome did not confirm the click.");
         return { attempt, clicked: true };

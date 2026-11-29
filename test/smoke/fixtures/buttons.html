@@ -35,9 +35,28 @@
   </div>
 
   <div class="_fieldEntry">
-    <div class="_label" id="office-label">Which office do you prefer?</div>
+    <div class="_label" id="office-label">Which office do you prefer?*</div>
     <button type="button" id="office" aria-haspopup="listbox" aria-expanded="false"
-      aria-labelledby="office-label">Select...</button>
+      aria-labelledby="office-label">Select a country</button>
+  </div>
+
+  <div class="_fieldEntry">
+    <label for="dismissed">Dismissed country*</label>
+    <input id="dismissed" role="combobox" aria-controls="dismissed-list" aria-expanded="false" value="Nor">
+    <div id="dismissed-list" role="listbox" aria-label="Country suggestions" hidden>
+      <div role="option" aria-selected="true" tabindex="-1">North Exampleland</div>
+    </div>
+  </div>
+
+  <div class="_fieldEntry">
+    <label for="custom-prompt">Custom placeholder*</label>
+    <input id="custom-prompt" role="combobox" aria-expanded="false" readonly placeholder="Country of residence" value="Country of residence">
+  </div>
+
+  <div class="_fieldEntry">
+    <label for="explicit-value">Committed country*</label>
+    <!-- biome-ignore lint/a11y/useAriaPropsSupportedByRole: matches an ATS that exposes the committed label this way -->
+    <input id="explicit-value" role="combobox" aria-expanded="false" aria-valuetext="Exampleland">
   </div>
 
   <div class="_fieldEntry">
@@ -56,36 +75,40 @@
 <script>
   const offices = ["North Office", "South Office"];
   function listbox(trigger) {
-    let list;
+    const list = document.createElement("div");
+    list.className = "_portal";
+    list.id = `${trigger.id}-listbox`;
+    list.setAttribute("role", "listbox");
+    trigger.setAttribute("aria-controls", list.id);
+    function show(open) {
+      if (open) document.body.append(list);
+      else list.remove();
+      trigger.setAttribute("aria-expanded", String(open));
+    }
+    for (const item of offices) {
+      const option = document.createElement("div");
+      option.setAttribute("role", "option");
+      option.setAttribute("aria-selected", "false");
+      option.textContent = item;
+      option.addEventListener("click", (event) => {
+        if (!event.isTrusted) return;
+        for (const other of list.children)
+          other.setAttribute("aria-selected", String(other === option));
+        trigger.textContent = item;
+        show(false);
+      });
+      list.append(option);
+    }
+    show(false);
     trigger.addEventListener("click", (event) => {
       if (!event.isTrusted) return;
-      if (list) {
-        list.remove();
-        list = undefined;
-        trigger.setAttribute("aria-expanded", "false");
-        return;
-      }
-      list = document.createElement("div");
-      list.className = "_portal";
-      list.setAttribute("role", "listbox");
       const rect = trigger.getBoundingClientRect();
       list.style.left = `${rect.left + window.scrollX}px`;
       list.style.top = `${rect.bottom + window.scrollY}px`;
-      for (const item of offices) {
-        const option = document.createElement("div");
-        option.setAttribute("role", "option");
-        option.textContent = item;
-        option.addEventListener("click", (clicked) => {
-          if (!clicked.isTrusted) return;
-          trigger.textContent = item;
-          list.remove();
-          list = undefined;
-          trigger.setAttribute("aria-expanded", "false");
-        });
-        list.append(option);
-      }
-      document.body.append(list);
-      trigger.setAttribute("aria-expanded", "true");
+      show(!list.isConnected);
+    });
+    trigger.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") show(false);
     });
   }
   listbox(document.querySelector("#trap-office"));

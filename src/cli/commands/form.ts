@@ -9,7 +9,7 @@ import {
 import { browserWorker, requireBrowserActive } from "../../browser/tabs.js";
 import { assertRealProfile } from "../../config/index.js";
 import { JafError } from "../../errors.js";
-import { httpUrl } from "../../store/types.js";
+import { httpUrl, type RequiredQuestion } from "../../store/types.js";
 import { validate } from "../../validation.js";
 import {
   attemptId,
@@ -98,27 +98,71 @@ function formTarget(values: {
 export const command: CommandDefinition = {
   summary: "Inspect and fill application forms in the dedicated Chrome.",
   usage:
-    "jaf form inspect | fill/check --fields <json-file> (value or choice edits) | attach [--attempt <id>] --selector <css> --file <path> | submit <attempt> --selector <css> [--fields <json-file>] [--claim-token <token> or JAF_CLAIM_TOKEN] (all require --tab <id> --url <url> and --worker <name> or JAF_WORKER) [--json]",
+    "jaf form inspect | fill --fields <json-file> (value or choice edits) | check [--fields <json-file>] | attach [--attempt <id>] --selector <css> --file <path> | submit <attempt> --selector <css> [--fields <json-file>] [--claim-token <token> or JAF_CLAIM_TOKEN] (all require --tab <id> --url <url> and --worker <name> or JAF_WORKER) [--json]",
   async run([subcommand, ...args], { workspace, withStore }) {
     requireBrowserActive(workspace);
+    // Keep each form command's required-unanswered list on the worker's
+    // attempt whose posting or application URL is the tab URL, so a
+    // rehearsal DRAFTED record can refuse an incomplete draft. A page
+    // without any form control (a posting overview) says nothing about the
+    // form and is not kept. Other forms report attempt_id null.
+    const remember = async <
+      T extends { required_unanswered: RequiredQuestion[]; controls: number },
+    >(
+      worker: string,
+      url: string,
+      { controls, ...result }: T,
+    ) => ({
+      ...result,
+      attempt_id:
+        controls > 0
+          ? await withStore((store) =>
+              store.recordFormCompleteness(
+                worker,
+                url,
+                result.required_unanswered,
+              ),
+            )
+          : null,
+    });
     if (subcommand === "inspect") {
       const { values } = parseOptions(args, target);
-      return inspectForm(
-        workspace,
-        ...formTarget(values),
-        browserWorker(values.worker),
+      const [tab, url] = formTarget(values);
+      const worker = browserWorker(values.worker);
+      return remember(
+        worker,
+        url,
+        await inspectForm(workspace, tab, url, worker),
       );
     }
     if (subcommand === "fill" || subcommand === "check") {
       const { values } = parseOptions(args, { ...target, ...fields });
-      const edits = readEdits(required(values.fields, "fields"));
-      return fillForm(
-        workspace,
-        ...formTarget(values),
-        edits,
-        subcommand === "fill",
-        browserWorker(values.worker),
+      // check without --fields only reports the required-unanswered list.
+      const edits =
+        subcommand === "check" && values.fields === undefined
+          ? []
+          : readEdits(required(values.fields, "fields"));
+      const [tab, url] = formTarget(values);
+      const worker = browserWorker(values.worker);
+      const result = await remember(
+        worker,
+        url,
+        await fillForm(
+          workspace,
+          tab,
+          url,
+          edits,
+          subcommand === "fill",
+          worker,
+        ),
       );
+      if (subcommand === "check" && result.required_unanswered.length > 0)
+        return {
+          ...result,
+          guidance:
+            "Use jaf form fill to answer the listed fields or re-select their choices, then run jaf form check again.",
+        };
+      return result;
     }
     if (subcommand === "attach") {
       const { values } = parseOptions(args, {
@@ -140,7 +184,11 @@ export const command: CommandDefinition = {
           (source) => attachFile(workspace, tab, url, control, source, worker),
           number,
         );
-        return { ...result, sha256: attachment?.sha256 ?? null };
+        return {
+          ...result,
+          sha256: attachment?.sha256 ?? null,
+          mode: attachment?.mode ?? null,
+        };
       });
     }
     if (subcommand === "submit") {
@@ -202,7 +250,13 @@ export const command: CommandDefinition = {
               marked = true;
               return markedAttempt;
             },
-            attempt.cv_attachment_path,
+            attempt.cv_attachment_path === null
+              ? null
+              : {
+                  path: attempt.cv_attachment_path,
+                  mode: attempt.cv_attachment_mode ?? "input",
+                  scope: store.cvAttachmentScope(number),
+                },
             worker,
           );
         } catch (error) {

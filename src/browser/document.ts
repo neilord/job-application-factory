@@ -9,13 +9,21 @@ export interface FieldEdit {
 
 export type FormEdit = FieldEdit | ChoiceEdit;
 
-type Request =
-  | { kind: "inspect" | "assign-file" }
+export type FormRequest =
+  | {
+      kind: "inspect" | "completeness" | "settle" | "assign-file" | "filename";
+    }
   | { kind: "fill" | "verify"; edits: FieldEdit[] }
   | { kind: "choice"; edit: ChoiceEdit; step: ChoiceStep }
-  | { kind: "file" | "filename"; selector: string }
+  | { kind: "file"; selector: string }
   | { kind: "submission-file"; index: number }
-  | { kind: "check-submit" | "submit"; selector: string; edits: FormEdit[] };
+  | {
+      kind: "check-submit" | "submit";
+      selector: string;
+      edits: FormEdit[];
+      uploadedFilename?: string;
+      uploadedScope?: string;
+    };
 
 type Field = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
 type Submitter = HTMLButtonElement | HTMLInputElement;
@@ -30,11 +38,20 @@ type ControlState = [
 interface FormReview {
   document: Document;
   root: HTMLElement | null;
+  // When the page last changed, kept by a MutationObserver that the first
+  // settle request starts.
+  changes?: { observer: MutationObserver; last: number };
   attachment?: {
     input: HTMLInputElement;
     form: HTMLFormElement | null;
     staging: HTMLInputElement;
     selector: string;
+    // The uploader's own container (the file input's role=group, fieldset,
+    // or field wrapper) and a selector that finds it again after the widget
+    // re-renders. Upload evidence counts only inside it.
+    scope: Element;
+    scopeSelector: string;
+    filenameWasVisible?: boolean;
   };
   submission?: {
     submitter: Submitter;
@@ -45,16 +62,47 @@ interface FormReview {
   };
 }
 
+// Serialized into the isolated world and shared by native and choice edits.
+export function satisfiedCheckbox(field: Element): field is HTMLInputElement {
+  if (
+    !(field instanceof HTMLInputElement) ||
+    field.type !== "checkbox" ||
+    !field.validity.valueMissing ||
+    field.validity.customError ||
+    field.closest(":disabled, [inert], [aria-disabled=true]")
+  )
+    return false;
+  // Only checkboxes that share a nonempty name in the same form form a
+  // group. A shared fieldset or role=group is not enough: a fieldset that
+  // wraps a privacy box and a terms box must not let one stand in for the
+  // other.
+  if (!field.name) return false;
+  return Array.from(
+    document.querySelectorAll<HTMLInputElement>(
+      `input[type=checkbox][required][name=${CSS.escape(field.name)}]`,
+    ),
+  ).some(
+    (peer) =>
+      peer.checked &&
+      peer.form === field.form &&
+      peer.willValidate &&
+      !peer.closest("[inert], [aria-disabled=true]"),
+  );
+}
+
 // Runs inside a page's isolated world. Keep all runtime dependencies inside
 // this function. The choice kit is built in the page and passed in.
 export function formAction(
   this: FormReview,
   url: string,
   kit: ChoiceKit,
-  request: Request,
+  satisfied: typeof satisfiedCheckbox,
+  request: FormRequest,
 ) {
   const review = this;
   function documentError() {
+    if (location.protocol === "chrome-error:")
+      return { error: "The page failed to load." };
     if (location.href !== url) return { error: "The tab URL changed." };
     if (
       review.document !== document ||
@@ -76,6 +124,66 @@ export function formAction(
       visibilityProperty: true,
       opacityProperty: true,
     });
+  }
+
+  // The container that belongs to one file input: its nearest role=group,
+  // fieldset, or field wrapper that holds no other file input, otherwise the
+  // largest ancestor below its form that holds no other file input.
+  function uploaderScope(input: HTMLInputElement): Element {
+    const top = input.form ?? document.body;
+    const alone = (element: Element) =>
+      Array.from(element.querySelectorAll("input[type=file]")).every(
+        (other) => other === input,
+      );
+    const marked = input.parentElement?.closest(
+      "[role=group], fieldset, [data-field-path]",
+    );
+    if (marked && marked !== top && top.contains(marked) && alone(marked))
+      return marked;
+    let scope: Element = input.parentElement ?? input;
+    while (
+      scope.parentElement &&
+      scope.parentElement !== top &&
+      top.contains(scope.parentElement) &&
+      alone(scope.parentElement)
+    )
+      scope = scope.parentElement;
+    return scope;
+  }
+
+  // The uploader container a stored selector names, inside the given form.
+  function scopeIn(
+    selector: string | undefined,
+    form: HTMLFormElement | null,
+  ): Element | undefined {
+    if (!selector) return undefined;
+    let found: Element | undefined;
+    try {
+      found = select(selector);
+    } catch {
+      return undefined;
+    }
+    return found && (!form || form.contains(found)) ? found : undefined;
+  }
+
+  function showsFilename(scope: Element | null | undefined, filename: string) {
+    if (!scope?.isConnected) return false;
+    const text = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
+    for (let node = text.nextNode(); node; node = text.nextNode()) {
+      const parent = node.parentElement;
+      if (
+        node.textContent?.trim() === filename &&
+        parent &&
+        !parent.closest("script, style") &&
+        visible(parent)
+      )
+        return true;
+    }
+    return false;
+  }
+
+  function fieldValid(field: Field): boolean {
+    return field.validity.valid || satisfied(field);
   }
 
   function fieldValue(field: Field): FieldValue {
@@ -104,7 +212,7 @@ export function formAction(
     );
   }
 
-  function stableSelector(element: Submitter): string {
+  function stableSelector(element: Element): string {
     const parts: string[] = [];
     for (
       let current: Element | null = element;
@@ -114,6 +222,14 @@ export function formAction(
       const id = current.id ? `#${CSS.escape(current.id)}` : "";
       if (id && select(id) === current) {
         parts.unshift(id);
+        break;
+      }
+      const labelledBy = current.getAttribute("aria-labelledby");
+      const labelled = labelledBy
+        ? `${current.localName}[aria-labelledby="${CSS.escape(labelledBy)}"]`
+        : "";
+      if (labelled && select(labelled) === current) {
+        parts.unshift(labelled);
         break;
       }
       const tag = current.localName;
@@ -191,6 +307,14 @@ export function formAction(
     return documentError();
   }
 
+  function formElements(form: HTMLFormElement): HTMLFormControlsCollection {
+    // A named control can shadow properties on HTMLFormElement.
+    return Object.getOwnPropertyDescriptor(
+      HTMLFormElement.prototype,
+      "elements",
+    )?.get?.call(form) as HTMLFormControlsCollection;
+  }
+
   function submissionState(
     submitter: Submitter,
     form: HTMLFormElement,
@@ -198,11 +322,6 @@ export function formAction(
   ) {
     const formAttribute = (name: string) =>
       Element.prototype.getAttribute.call(form, name);
-    // A named control can shadow properties on HTMLFormElement.
-    const elements = Object.getOwnPropertyDescriptor(
-      HTMLFormElement.prototype,
-      "elements",
-    )?.get?.call(form) as HTMLFormControlsCollection;
     return {
       submitter,
       form,
@@ -218,7 +337,7 @@ export function formAction(
         submitter.name,
         submitter.value,
       ]),
-      controls: Array.from(elements)
+      controls: Array.from(formElements(form))
         .filter(
           (field): field is Field =>
             field.matches(controls) && field !== submitter,
@@ -257,7 +376,7 @@ export function formAction(
       attachment.input.type !== "file" ||
       attachment.input.form !== attachment.form ||
       !enabled(attachment.input) ||
-      !attachment.staging.files?.length
+      !attachment.staging.files?.[0]
     )
       return {
         error:
@@ -265,8 +384,54 @@ export function formAction(
       };
     // CDP loaded the file into a detached input. Only this guarded evaluation
     // can assign it to the reviewed application control.
+    // A name already shown anywhere in the form (another uploader, a stale
+    // label) could not prove this upload, so such an attachment stays
+    // unverified. The new name must then appear in this uploader's scope.
+    attachment.filenameWasVisible = showsFilename(
+      attachment.form,
+      attachment.staging.files[0].name,
+    );
     attachment.input.files = attachment.staging.files;
     return notify(attachment.input) ?? {};
+  }
+
+  if (request.kind === "filename") {
+    const attachment = review.attachment;
+    const staged = attachment?.staging.files?.[0];
+    if (!attachment || !staged)
+      return { error: "Chrome could not stage the attachment." };
+    const { input, form, selector, filenameWasVisible, scopeSelector } =
+      attachment;
+    if (!input.isConnected) {
+      // The widget may re-render its container: find it again by selector.
+      const scope =
+        scopeIn(scopeSelector, form) ??
+        (attachment.scope.isConnected ? attachment.scope : undefined);
+      const canVerifyUpload =
+        filenameWasVisible === false && form?.isConnected && scope;
+      const uploaded = canVerifyUpload && showsFilename(scope, staged.name);
+      return {
+        files: uploaded ? [staged.name] : [],
+        mode: uploaded ? "uploaded" : null,
+        pending: Boolean(canVerifyUpload && !uploaded),
+        scope: scopeSelector,
+      };
+    }
+    if (
+      select(selector) !== input ||
+      input.type !== "file" ||
+      input.form !== form ||
+      !enabled(input)
+    )
+      return {
+        error: "The file input changed. Inspect the form before continuing.",
+      };
+    return {
+      files: fieldValue(input),
+      mode:
+        input.files?.length === 1 && input.files[0] === staged ? "input" : null,
+      scope: scopeSelector,
+    };
   }
 
   if (request.kind === "submission-file") {
@@ -275,9 +440,122 @@ export function formAction(
 
   if (request.kind === "choice") return kit.step(request.edit, request.step);
 
-  if (request.kind === "inspect") {
+  // How long the page has gone without a DOM change. Answers can reveal or
+  // remove conditional questions a moment after the click, so completeness
+  // is read only once the page has been quiet for a while.
+  if (request.kind === "settle") {
+    if (!review.changes) {
+      const changes = { last: performance.now() } as NonNullable<
+        FormReview["changes"]
+      >;
+      changes.observer = new MutationObserver(() => {
+        changes.last = performance.now();
+      });
+      changes.observer.observe(document.documentElement, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        characterData: true,
+      });
+      review.changes = changes;
+    }
+    return { quiet: performance.now() - review.changes.last };
+  }
+
+  // Visible native fields with their labels and state. Required counts the
+  // required and aria-required attributes and visual markers on the
+  // question label (Ashby's `_required_` class, a trailing `*`).
+  function listFields() {
+    return Array.from(document.querySelectorAll<Field>(controls))
+      .filter(
+        (field) =>
+          field.matches(`${editable}, input[type=file]`) &&
+          !field.matches("[autocomplete=one-time-code]") &&
+          (visible(field) ||
+            (field.type === "file" &&
+              Array.from(field.labels ?? []).some(visible))),
+      )
+      .map((field) => {
+        const found = kit.field(field);
+        return {
+          element: field,
+          id: field.id || null,
+          name: field.name || null,
+          selector:
+            field.id && select(`#${CSS.escape(field.id)}`) === field
+              ? `#${CSS.escape(field.id)}`
+              : found.selector,
+          label:
+            field.getAttribute("aria-label") ||
+            field
+              .getAttribute("aria-labelledby")
+              ?.split(/\s+/)
+              .map(
+                (id) => document.getElementById(id)?.textContent?.trim() ?? "",
+              )
+              .filter(Boolean)
+              .join(" ") ||
+            Array.from(field.labels ?? [], (label) =>
+              label.textContent.trim(),
+            ).join(" ") ||
+            found.label ||
+            field.getAttribute("placeholder") ||
+            field.name,
+          type: field.type,
+          required:
+            field.required ||
+            field.getAttribute("aria-required") === "true" ||
+            found.required,
+          disabled: !enabled(field),
+          valid: fieldValid(field),
+          value: fieldValue(field),
+          ...(field instanceof HTMLSelectElement
+            ? { options: options(field) }
+            : {}),
+        };
+      });
+  }
+
+  // Required questions still without an answer: choices from the choice
+  // kit, then native text, textarea, and file fields that no choice owns.
+  function completeness() {
+    const survey = kit.survey();
+    const fields = listFields();
+    const unanswered = [
+      ...survey.unanswered,
+      ...fields
+        .filter(
+          ({ element, required, disabled, value }) =>
+            required &&
+            !disabled &&
+            !survey.owned.has(element) &&
+            !(
+              element instanceof HTMLInputElement &&
+              ["checkbox", "radio"].includes(element.type)
+            ) &&
+            (Array.isArray(value)
+              ? value.length === 0
+              : typeof value === "string" && value.trim() === ""),
+        )
+        .map(({ type, label, selector }) => ({ kind: type, label, selector })),
+    ];
+    return { survey, fields, unanswered };
+  }
+
+  if (request.kind === "completeness") {
+    const { survey, fields, unanswered } = completeness();
     return {
-      choices: kit.inspect(),
+      required_unanswered: unanswered,
+      controls: survey.choices.length + fields.length,
+    };
+  }
+
+  if (request.kind === "inspect") {
+    const { survey, fields, unanswered } = completeness();
+    return {
+      choices: survey.choices,
+      required_unanswered: unanswered,
+      controls: survey.choices.length + fields.length,
       submit_controls: Array.from(
         document.querySelectorAll(
           "button, input:is([type=submit], [type=image])",
@@ -294,47 +572,10 @@ export function formAction(
               : control.textContent.trim()),
           disabled: !enabled(control),
         })),
-      fields: Array.from(document.querySelectorAll<Field>(controls))
-        .filter(
-          (field) =>
-            field.matches(`${editable}, input[type=file]`) &&
-            !field.matches("[autocomplete=one-time-code]") &&
-            (visible(field) ||
-              (field.type === "file" &&
-                Array.from(field.labels ?? []).some(visible))),
-        )
-        .map((field) => ({
-          id: field.id || null,
-          name: field.name || null,
-          selector:
-            field.id && select(`#${CSS.escape(field.id)}`) === field
-              ? `#${CSS.escape(field.id)}`
-              : null,
-          label:
-            field.getAttribute("aria-label") ||
-            field
-              .getAttribute("aria-labelledby")
-              ?.split(/\s+/)
-              .map(
-                (id) => document.getElementById(id)?.textContent?.trim() ?? "",
-              )
-              .filter(Boolean)
-              .join(" ") ||
-            Array.from(field.labels ?? [], (label) =>
-              label.textContent.trim(),
-            ).join(" ") ||
-            field.getAttribute("placeholder") ||
-            field.name,
-          type: field.type,
-          required:
-            field.required || field.getAttribute("aria-required") === "true",
-          disabled: !enabled(field),
-          valid: field.validity.valid,
-          value: fieldValue(field),
-          ...(field instanceof HTMLSelectElement
-            ? { options: options(field) }
-            : {}),
-        })),
+      fields: fields.map(({ element, ...field }) => ({
+        ...field,
+        value: survey.comboboxValues.get(element) ?? field.value,
+      })),
     };
   }
 
@@ -404,7 +645,7 @@ export function formAction(
           {
             selector,
             matches: matchesValue(field, value),
-            valid: field.validity.valid,
+            valid: fieldValid(field),
           },
         ];
       }),
@@ -413,33 +654,23 @@ export function formAction(
 
   if (!("selector" in request)) return { error: "Expected a field selector." };
   const element = select(request.selector);
-  if (request.kind === "file" || request.kind === "filename") {
+  if (request.kind === "file") {
     if (
       !(element instanceof HTMLInputElement) ||
       element.type !== "file" ||
       !enabled(element)
     )
       return { error: "The selector must identify an enabled file input." };
-    if (request.kind === "filename") {
-      const attachment = review.attachment;
-      if (attachment?.input !== element || attachment.form !== element.form)
-        return {
-          error: "The file input changed. Inspect the form before continuing.",
-        };
-      return {
-        files: fieldValue(element),
-        matchesStaged:
-          element.files?.length === 1 &&
-          element.files[0] === attachment.staging.files?.[0],
-      };
-    }
     const staging = document.createElement("input");
     staging.type = "file";
+    const scope = uploaderScope(element);
     review.attachment = {
       input: element,
       form: element.form,
       staging,
       selector: request.selector,
+      scope,
+      scopeSelector: stableSelector(scope),
     };
     return staging;
   }
@@ -454,8 +685,29 @@ export function formAction(
       error:
         "The selector must identify a visible, enabled submit control with a form.",
     };
-  if (Element.prototype.matches.call(element.form, ":invalid"))
-    return { error: "At least one field fails the form's native validation." };
+  const satisfiedRequired: HTMLInputElement[] = [];
+  if (Element.prototype.matches.call(element.form, ":invalid")) {
+    for (const field of formElements(element.form)) {
+      // A fieldset reflects its descendants' validity and cannot block submit itself.
+      if (field instanceof HTMLFieldSetElement || !field.matches(":invalid"))
+        continue;
+      if (!satisfied(field))
+        return {
+          error: "At least one field fails the form's native validation.",
+        };
+      satisfiedRequired.push(field);
+    }
+  }
+  if ("uploadedFilename" in request && request.uploadedFilename !== undefined) {
+    // The uploaded CV's name must show inside the resume uploader's own
+    // container, not anywhere in the form (a cover letter widget can show
+    // the same name after the resume was removed).
+    const scope = scopeIn(request.uploadedScope, element.form);
+    if (!scope || !showsFilename(scope, request.uploadedFilename))
+      return {
+        error: "The form does not show the CV uploaded for this attempt.",
+      };
+  }
   if ("edits" in request) {
     const mismatches = request.edits
       .filter((edit) => {
@@ -511,6 +763,18 @@ export function formAction(
       error:
         "The reviewed submit control, form, destination, or field values changed.",
     };
-  element.click();
+  // Native submission would still reject the unchecked members. Suspend only
+  // their required constraints for this click, then restore the attributes.
+  const required = satisfiedRequired.map(
+    (field) => field.getAttribute("required") ?? "",
+  );
+  try {
+    for (const field of satisfiedRequired) field.required = false;
+    element.click();
+  } finally {
+    satisfiedRequired.forEach((field, index) => {
+      field.setAttribute("required", required[index] ?? "");
+    });
+  }
   return { clicked: true };
 }

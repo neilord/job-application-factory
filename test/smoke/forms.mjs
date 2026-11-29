@@ -74,6 +74,10 @@ const server = createServer(async (request, response) => {
     );
     return;
   }
+  if (request.url === "/failed") {
+    request.socket.destroy();
+    return;
+  }
   response.setHeader("Content-Type", "text/html");
   if (request.url === "/posting") {
     response.end(`<!doctype html><title>Test posting</title>
@@ -245,6 +249,31 @@ try {
   const tab = ["--tab", targetId];
   const target = [...tab, "--url", url];
   await waitForTitle(targetId, "Test posting");
+
+  const failedEnv = { JAF_WORKER: "failed" };
+  const failedUrl = `${origin}/failed`;
+  const { targetId: failedId } = await run(
+    ["browser", "open", failedUrl],
+    0,
+    failedEnv,
+  );
+  const failedTab = ["--tab", failedId];
+  await waitForTab(
+    ({ targetId, url, title }) =>
+      targetId === failedId && url === failedUrl && Boolean(title),
+    "the Chrome network error",
+    failedEnv,
+  );
+  for (const command of [
+    ["browser", "text", ...failedTab],
+    ["form", "inspect", ...failedTab, "--url", failedUrl],
+  ]) {
+    assert.equal(
+      (await run(command, 7, failedEnv)).error.message,
+      "The page failed to load.",
+    );
+  }
+  await run(["browser", "close-tabs"], 0, failedEnv);
 
   const otherEnv = { JAF_WORKER: "other" };
   const { targetId: otherId } = await run(
@@ -516,11 +545,13 @@ try {
   assert.deepEqual(substituted.files, ["fixture-cv.pdf"]);
   assert.equal(substituted.verified, false);
   assert.equal(substituted.sha256, null);
+  assert.equal(substituted.mode, null);
   assert.equal(stagedCv(), null);
 
   const upload = await run(attach);
   assert.deepEqual(upload.files, ["fixture-cv.pdf"]);
   assert.equal(upload.verified, true);
+  assert.equal(upload.mode, "input");
   assert.equal(upload.attempt_id, attempt);
   assert.equal(upload.sha256, expectedHash);
   assert.equal(await inPage(targetId, "window.uploadedFile"), "fixture-cv.pdf");
@@ -596,7 +627,7 @@ try {
               marked = true;
               return { id: attempt, click_marker_at: new Date().toISOString() };
             },
-            stagedCv(),
+            { path: stagedCv(), mode: "input" },
             "smoke",
           ),
           /Submit was marked/,
@@ -720,6 +751,7 @@ try {
   assert.equal(recorded.cv_path, cv);
   assert.equal(recorded.cv_sha256, expectedHash);
   assert.equal(recorded.cv_attachment_path, finalStagedCv);
+  assert.equal(recorded.cv_attachment_mode, "input");
   assert.equal(await readFile(finalStagedCv, "utf8"), cvContent);
   assert.match(warnings?.[0] ?? "", /changed/i);
   const {

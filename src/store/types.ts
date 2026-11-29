@@ -188,6 +188,15 @@ export interface JobSnapshot {
   language_confidence: number | null;
 }
 
+export type CvAttachmentMode = "input" | "uploaded";
+
+/** A required question a form command found without an answer. */
+export interface RequiredQuestion {
+  kind: string;
+  label: string;
+  selector: string | null;
+}
+
 export interface Attempt {
   id: number;
   job_id: number;
@@ -203,6 +212,7 @@ export interface Attempt {
   cv_path: string | null;
   cv_sha256: string | null;
   cv_attachment_path: string | null;
+  cv_attachment_mode: CvAttachmentMode | null;
   confirmation_text: string | null;
   confirmation_url: string | null;
   screenshot_path: string | null;

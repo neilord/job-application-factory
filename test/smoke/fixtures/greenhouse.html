@@ -43,7 +43,65 @@
     <label><input type="checkbox" id="consent" name="consent" required> I consent to the processing of this fictional application.</label>
   </div>
 
+  <div id="tools" class="field">
+    <div class="application-label">Which tools have you used?</div>
+    <label><input type="checkbox" name="tools" id="catalogs" value="catalogs" required> Catalogs</label>
+    <label><input type="checkbox" name="tools" id="archives" value="archives" required> Archives</label>
+  </div>
+
+  <fieldset>
+    <legend>Which shifts can you work?</legend>
+    <label><input type="checkbox" name="shifts[]" id="mornings" value="mornings" required> Mornings</label>
+    <label><input type="checkbox" name="shifts[]" id="evenings" value="evenings" required> Evenings</label>
+  </fieldset>
+
+  <fieldset>
+    <legend>Agreements</legend>
+    <label><input type="checkbox" name="privacy" id="privacy" required> I accept the fictional privacy notice.</label>
+    <label><input type="checkbox" name="terms" id="terms" required> I accept the fictional terms.</label>
+  </fieldset>
+
+  <div class="field" id="resume-field">
+    <label for="resume">Resume</label>
+    <input id="resume" name="resume" type="file" required>
+    <span id="upload-status"></span>
+  </div>
+
+  <div class="field">
+    <label for="cover_letter">Cover letter</label>
+    <input id="cover_letter" name="cover_letter" type="file">
+    <span id="cover-status"></span>
+  </div>
+
   <button type="submit" id="submit_app">Submit Application</button>
 </form>
+<form id="other_form">
+  <label><input type="checkbox" name="tools" value="search" checked required> Search</label>
+</form>
+<script>
+  // Like Greenhouse's cover letter uploader: it takes over the file and
+  // shows its name.
+  document.querySelector('#cover_letter').addEventListener('change', (event) => {
+    const input = event.currentTarget;
+    const file = input.files[0];
+    input.remove();
+    document.querySelector('#cover-status').textContent = file.name;
+  });
+  document.querySelector('#resume').addEventListener('change', async (event) => {
+    const input = event.currentTarget;
+    const file = input.files[0];
+    const status = document.querySelector('#upload-status');
+    input.remove();
+    status.textContent = `Uploading ${file.name}`;
+    const response = await fetch('/upload', { method: 'POST', body: file });
+    if (response.status !== 201) return;
+    status.textContent = file.name;
+    const uploaded = document.createElement('input');
+    uploaded.type = 'hidden';
+    uploaded.name = 'uploaded_resume';
+    uploaded.value = 'fixture-upload-id';
+    status.after(uploaded);
+  });
+</script>
 </body>
 </html>

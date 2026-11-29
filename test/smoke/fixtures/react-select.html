@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>React-select application</title>
+<style>
+  /* Greenhouse smooth-scrolls, so a scroll is not finished when it returns. */
+  html { scroll-behavior: smooth; }
+  body { font: 14px sans-serif; margin: 16px; }
+  .intro { height: 1400px; }
+  .field { margin: 24px 0; width: 420px; }
+  .select__control { display: flex; align-items: center; border: 1px solid #888; min-height: 34px; cursor: default; }
+  .select__value-container { display: grid; flex: 1; padding: 2px 8px; }
+  .select__placeholder, .select__single-value, .select__input-container { grid-area: 1 / 1 / 2 / 3; }
+  .select__placeholder { color: #777; }
+  .select__input { border: 0; outline: 0; padding: 0; width: 100%; font: inherit; background: transparent; }
+  .select__menu { position: absolute; z-index: 10; background: #fff; border: 1px solid #888; width: 420px; }
+  .select__menu-list { max-height: 160px; overflow-y: auto; }
+  .select__option { padding: 6px 8px; }
+  .select__menu-notice { padding: 6px 8px; color: #777; }
+  .outro { height: 1200px; }
+</style>
+</head>
+<body>
+<h1>Fictional application form</h1>
+<!-- Greenhouse's current form uses react-select comboboxes. Options mount
+     only after a pointer press on the control, typing while closed opens
+     nothing, the menu renders elsewhere in the DOM and closes on blur, and a
+     chosen value is shown beside an emptied (and transparent) text box. -->
+<form id="application_form" method="post">
+  <div class="intro">Fictional posting text for Sam Example.</div>
+  <div class="field">
+    <label for="first_name">First Name</label>
+    <input id="first_name" name="first_name">
+  </div>
+  <div class="field" data-select="authorized" data-label="Are you legally authorized to work in Exampleland?" data-required
+    data-options="Yes, I am authorized to work in Exampleland|No, I am not authorized"></div>
+  <div class="field" data-select="sponsorship" data-label="Will you now or in the future require sponsorship?" data-required
+    data-options="Yes|No"></div>
+  <div class="field" data-select="previous" data-label="Have you previously worked for Example Co?" data-required
+    data-options="Yes|No"></div>
+  <div class="field" data-select="country" data-label="Country of residence" data-required
+    data-stray-search="United Exampleland"
+    data-options="Exampleland|Fictionland|Nowhereland|Placeholderia|Sampleton|Testovia|Mockistan|Demoland|Specimenia|Notaria|Imaginaria|Pretendia"></div>
+  <template id="regression-fields">
+    <div class="field" data-select="csrf-choice" data-label="CSRF test choice" data-required
+      data-hidden-name="authenticity_token" data-hidden-value="fixture-csrf"
+      data-options="Exampleland"></div>
+    <section class="field">
+      <label for="unrelated-choice">Unrelated hidden input test*</label>
+      <input id="unrelated-choice" role="combobox" aria-expanded="false">
+      <input type="hidden" name="request_context" value="fixture-context">
+    </section>
+    <section class="field">
+      <label for="linked-choice">Linked hidden choice*</label>
+      <input id="linked-choice" name="location_value" role="combobox" aria-expanded="false">
+    </section>
+    <div class="field" data-select="restored-city" data-label="Saved city" data-required
+      data-restore="Springfield" data-hidden-value="1091" data-options="Springfield|Shelbyville"></div>
+    <div class="field" data-select="modal-choice" data-label="Modal test choice"
+      data-modal data-options="Exampleland"></div>
+    <div class="field">
+      <label id="offices-label" for="offices">Preferred offices*</label>
+      <div class="css-b62m3t-container">
+        <div class="css-13cymwt-control">
+          <div class="css-1dyz3mf">
+            <div class="css-1p3m7a8-multiValue">
+              <div class="css-9jq23d-multiValueLabel">East Office</div>
+              <!-- biome-ignore lint/a11y/useSemanticElements: matches react-select MultiValueRemove -->
+              <div role="button" tabindex="-1" class="css-v7duua" aria-label="Remove East Office">
+                <svg width="14" height="14" aria-hidden="true"><title>Remove</title><path d="M2 2L12 12M12 2L2 12"/></svg>
+              </div>
+            </div>
+            <div class="css-1p3m7a8-multiValue">
+              <div class="css-9jq23d-multiValueLabel">West Office</div>
+              <!-- biome-ignore lint/a11y/useSemanticElements: matches react-select MultiValueRemove -->
+              <div role="button" tabindex="-1" class="css-v7duua" aria-label="Remove West Office">
+                <svg width="14" height="14" aria-hidden="true"><title>Remove</title><path d="M2 2L12 12M12 2L2 12"/></svg>
+              </div>
+            </div>
+            <div class="css-19bb58m" data-value="">
+              <input id="offices" role="combobox" aria-autocomplete="list" aria-expanded="false"
+                aria-labelledby="offices-label" aria-required="true" autocomplete="off">
+            </div>
+          </div>
+        </div>
+        <div><input type="hidden" name="office_ids" value="10"><input type="hidden" name="office_ids" value="20"></div>
+      </div>
+    </div>
+    <dialog id="unrelated-modal"><p>Unrelated field help</p><button type="button">Close help</button></dialog>
+    <input type="hidden" name="location_value" value="1091">
+  </template>
+  <div class="field" data-select="location" data-label="Location (City)" data-async
+    data-options="Springfield, Exampleland|Springfield Heights, Fictionland|Shelbyville, Exampleland|Ogdenville, Exampleland"></div>
+  <!-- Greenhouse's phone country picker shows only the dialing code. -->
+  <div class="field" data-select="phone-country" data-label="Country" data-display="code"
+    data-options="Exampleland +31|Fictionland +32|Mockland +32|Sampleton +33"></div>
+  <div class="field">
+    <label for="resume">Resume/CV</label>
+    <input id="resume" name="resume" type="file">
+  </div>
+  <div class="outro"></div>
+  <button type="submit" id="submit_app">Submit application</button>
+</form>
+<script>
+  function reactSelect(field) {
+    const id = field.dataset.select;
+    const all = field.dataset.options.split("|");
+    const async = field.hasAttribute("data-async");
+    const listboxId = `react-select-${id}-listbox`;
+    field.innerHTML = `
+      <label id="${id}-label" for="${id}">${field.dataset.label}${field.hasAttribute("data-required") ? "*" : ""}</label>
+      <div class="select__container">
+        <div class="select__control">
+          <div class="select__value-container">
+            <div class="select__placeholder" id="react-select-${id}-placeholder">Select...</div>
+            <div class="select__input-container">
+              <input class="select__input" id="${id}" type="text" autocomplete="off" role="combobox"
+                aria-autocomplete="list" aria-expanded="false" aria-haspopup="true"
+                aria-labelledby="${id}-label" aria-required="${field.hasAttribute("data-required")}"
+                aria-describedby="react-select-${id}-placeholder">
+            </div>
+          </div>
+          <button type="button" class="icon-button" aria-label="Toggle flyout" tabindex="-1">&#9662;</button>
+        </div>
+        <input type="hidden" name="${field.dataset.hiddenName || id}" value="${field.dataset.hiddenValue || ""}">
+      </div>`;
+    const control = field.querySelector(".select__control");
+    const input = field.querySelector(".select__input");
+    const hidden = field.querySelector("input[type=hidden]");
+    const placeholder = field.querySelector(".select__placeholder");
+    if (field.dataset.restore) {
+      hidden.name = "cityId";
+      field.append(hidden);
+    }
+    let menu = null;
+    const restoredLabel = field.dataset.restore;
+    if (restoredLabel) input.value = restoredLabel;
+    let chosen = "";
+    let timer;
+
+    function matching(query) {
+      if (async) {
+        if (query.length < 2) return [];
+        const lower = query.toLowerCase();
+        return all.filter((label) => label.toLowerCase().includes(lower));
+      }
+      // A case-sensitive prefix filter: typing "yes" finds nothing.
+      return all.filter((label) => label.startsWith(query));
+    }
+    function render(labels) {
+      if (!menu) return;
+      const list = menu.firstElementChild;
+      list.replaceChildren();
+      if (!labels.length) {
+        const notice = document.createElement("div");
+        notice.className = "select__menu-notice";
+        notice.textContent = async && input.value.length < 2 ? "Type to search" : "No options";
+        list.append(notice);
+      }
+      input.removeAttribute("aria-activedescendant");
+      labels.forEach((label, index) => {
+        const option = document.createElement("div");
+        option.className = "select__option";
+        option.id = `react-select-${id}-option-${index}`;
+        option.setAttribute("role", "option");
+        option.setAttribute("aria-disabled", "false");
+        if (field.dataset.straySearch === input.value && index === 0) {
+          option.setAttribute("aria-selected", "true");
+          input.setAttribute("aria-activedescendant", option.id);
+        }
+        option.tabIndex = -1;
+        option.textContent = label;
+        option.addEventListener("click", (event) => {
+          // Only a trusted pointer click commits.
+          if (!event.isTrusted) return;
+          chosen = label;
+          hidden.value = label;
+          input.value = "";
+          close();
+          paint();
+        });
+        list.append(option);
+      });
+    }
+    function open() {
+      if (menu) return;
+      menu = document.createElement("div");
+      menu.className = "select__menu";
+      const list = document.createElement("div");
+      list.className = "select__menu-list";
+      list.setAttribute("role", "listbox");
+      list.id = listboxId;
+      menu.append(list);
+      menu.addEventListener("mousedown", (event) => event.preventDefault());
+      const rect = control.getBoundingClientRect();
+      menu.style.left = `${rect.left + scrollX}px`;
+      menu.style.top = `${rect.bottom + scrollY}px`;
+      // A portal: the menu lives at the end of the body.
+      document.body.append(menu);
+      input.setAttribute("aria-expanded", "true");
+      input.setAttribute("aria-controls", listboxId);
+      render(async ? [] : matching(input.value));
+      paint();
+      scrollToMenu();
+    }
+    // React-select's menuShouldScrollIntoView: after opening, an eased
+    // animation writes an absolute scroll position every frame, overriding
+    // any other scroll until it ends, so options keep moving for a while.
+    let animation = 0;
+    function scrollToMenu() {
+      cancelAnimationFrame(animation);
+      const from = scrollY;
+      const distance = 200;
+      const started = performance.now();
+      const frame = (now) => {
+        const t = Math.min(1, (now - started) / 400);
+        const eased = 1 - (1 - t) ** 3;
+        window.scrollTo({ top: from + distance * eased, behavior: "instant" });
+        if (t < 1) animation = requestAnimationFrame(frame);
+      };
+      animation = requestAnimationFrame(frame);
+    }
+    function close() {
+      clearTimeout(timer);
+      menu?.remove();
+      menu = null;
+      input.setAttribute("aria-expanded", "false");
+      input.removeAttribute("aria-controls");
+      input.removeAttribute("aria-activedescendant");
+    }
+    function paint() {
+      field.querySelector(".select__single-value")?.remove();
+      placeholder.style.display = chosen || input.value ? "none" : "";
+      if (chosen && !input.value) {
+        const value = document.createElement("div");
+        value.className = "select__single-value";
+        value.textContent =
+          field.dataset.display === "code" ? chosen.split(" ").at(-1) : chosen;
+        placeholder.after(value);
+      }
+      // React-select hides the focused text box while it shows a value.
+      input.style.opacity = chosen && !input.value && document.activeElement === input ? "0" : "1";
+    }
+    control.addEventListener("mousedown", (event) => {
+      if (event.target !== input) event.preventDefault();
+      input.focus();
+      if (menu && event.target !== input) close();
+      else open();
+      paint();
+    });
+    input.addEventListener("focus", paint);
+    input.addEventListener("input", () => {
+      if (restoredLabel && !input.value) hidden.value = "";
+      if (field.hasAttribute("data-modal") && input.value) {
+        document.querySelector("#unrelated-modal").showModal();
+      }
+      // Typing while the menu is closed opens nothing.
+      paint();
+      if (!menu) return;
+      clearTimeout(timer);
+      if (async) timer = setTimeout(() => render(matching(input.value)), 300);
+      else render(matching(input.value));
+    });
+    input.addEventListener("blur", () => {
+      if (field.hasAttribute("data-modal") && document.querySelector("#unrelated-modal").open) return;
+      if (!field.hasAttribute("data-stray-search")) input.value = restoredLabel || "";
+      close();
+      paint();
+    });
+    input.addEventListener("keydown", (event) => {
+      if (!event.isTrusted || event.key !== "Escape" || !menu) return;
+      field.dataset.escaped = "true";
+      if (restoredLabel) input.value = restoredLabel;
+      close();
+      paint();
+    });
+    if (field.dataset.straySearch && new URLSearchParams(location.search).has("stray")) {
+      hidden.insertAdjacentHTML("afterend", '<input type="hidden" name="country_context" value="fixture-context">');
+      input.setAttribute("aria-valuetext", "Selected for review");
+      input.focus();
+      input.value = field.dataset.straySearch;
+      open();
+      render(["Exampleland"]);
+    }
+  }
+  if (new URLSearchParams(location.search).has("stray")) {
+    const fixture = document.querySelector("#regression-fields");
+    fixture.replaceWith(fixture.content.cloneNode(true));
+  }
+  document.querySelectorAll("[data-select]").forEach(reactSelect);
+</script>
+</body>
+</html>

@@ -54,12 +54,15 @@ Rehearsal mode measures how fast and how reliably workers complete
 applications without submitting any. Workers claim jobs, open the posting,
 fill every field, attach the CV, answer the questions, and stop before the
 final submit. They take a screenshot and record `DRAFTED` with evidence of
-the completed form, including any required fields they could not fill, or
-`NEEDS_USER`, `MANUAL`, `BLOCKED`, or a skip for the usual reasons. jaf
-enforces this: while rehearsal is on, and for every attempt claimed during
-rehearsal, `jaf mark-click` and `jaf form submit` fail with `REHEARSAL`
-(exit 8), and recording `SUBMITTED` or `SUBMIT_UNCERTAIN` is refused. Each
-claim reports `rehearsal: true` so workers know.
+the completed form, or `NEEDS_USER` (naming the required questions only the
+candidate can answer), `MANUAL`, `BLOCKED`, or a skip for the usual reasons.
+jaf enforces this: while rehearsal is on, and for every attempt claimed
+during rehearsal, `jaf mark-click` and `jaf form submit` fail with
+`REHEARSAL` (exit 8), and recording `SUBMITTED` or `SUBMIT_UNCERTAIN` is
+refused. `DRAFTED` is refused with `CONFLICT` while the latest
+`jaf form inspect`, `fill`, or `check` of the attempt still lists required
+questions in `required_unanswered`, so a draft counts only when the form
+was complete. Each claim reports `rehearsal: true` so workers know.
 
 ```sh
 jaf rehearse on

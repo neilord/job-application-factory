@@ -51,6 +51,9 @@ building.
    follow an Apply link or button, use
    `jaf browser click --tab <id> --url <current-url> --text 'Apply'` or pass
    `--selector <css>` in place of `--text`. Read the new page after navigating.
+   For a Greenhouse job, `apply_url` is Greenhouse's hosted application form:
+   fill it there, not on the employer careers page in `url`, whose embedded
+   form `jaf form` cannot reach or attach to.
    Review the [ATS notes](references/ats.md) and follow
    [email and verification](references/email.md) for email-only postings,
    codes, or verification links. Email access requires `email.enabled: true`.
@@ -58,10 +61,12 @@ building.
    choice controls, and visible native submit controls. Follow the
    [form guide](references/forms.md) to fill supported controls and attach a
    candidate-approved CV. Answer comboboxes, location pickers, radio groups,
-   checkbox groups, and button groups (Yes/No questions drawn as plain
-   buttons, listed with `kind: "buttons"`) with choice edits (`label` plus
-   `choose`, the full option label for a combobox) before falling back to the
-   browser UI.
+   checkbox groups, button groups (Yes/No questions drawn as plain
+   buttons, listed with `kind: "buttons"`), and date fields (`kind: "date"`,
+   `choose` an ISO date such as `2026-12-15`) with choice edits (`label` or
+   the `selector` from `inspect`, plus `choose`, the full option label for a
+   combobox) before falling back to the browser UI. Yes/No questions share
+   their option labels, so never answer them by clicking text.
    Choice edits refuse controls that would submit the form. Read the
    entire visible application again, including conditional fields, consent,
    and disclosures. Write free-text answers in `answer_language`. Translate
@@ -112,23 +117,31 @@ as in steps 2 to 4, but never submit it. jaf refuses `mark-click`,
 
 1. Fill every field, attach the CV with `jaf form attach`, and answer every
    question, exactly as for a real application. Run `jaf form check` to
-   confirm the accepted values.
+   confirm the accepted values, and answer everything it lists in
+   `required_unanswered` (see [required questions](references/forms.md#required-questions)).
 2. Stop before the final submit. Never click a submit, send, or finish
    control, including custom buttons with `jaf browser click`, and never
    send or save an email. For an email-only posting, record `DRAFTED` with
    the recipient and a summary of the prepared message as evidence.
 3. Take a screenshot of the completed form with
    `jaf browser screenshot --tab <id> --out <new-png-path>` under the workspace.
-4. Record `DRAFTED` with `--screenshot <png>`, the answers file, the CV
-   options, and evidence that says the form was complete before the final
-   submit. Name any required fields left empty and why, or say none remain.
-   Record `NEEDS_USER`, `MANUAL`, `BLOCKED`, or skip for the usual reasons
-   instead, with the same evidence.
+4. Run `jaf form check` (no `--fields` needed) on the application page
+   once more right before recording. Record
+   `DRAFTED` only when its `required_unanswered` is empty, with
+   `--screenshot <png>`, the answers file, the CV options, and evidence that
+   says the form was complete before the final submit and that no required
+   questions remain. jaf refuses `DRAFTED` with `CONFLICT` while the latest
+   check of any page of the claimed posting or application URL lists
+   unanswered required questions; a check of a page without form fields or
+   of another URL never clears it. When a required
+   question needs the candidate, record `NEEDS_USER` and list each
+   unanswered required question in the evidence. Record `MANUAL`, `BLOCKED`,
+   or skip for the usual reasons instead, with the same evidence.
 
 ```sh
 jaf record <attempt> --claim-token <token> --status DRAFTED --answers <answers.json> \
   --screenshot '<png>' --cv-path '<file>' --cv-variant '<variant>' \
-  --evidence 'Rehearsal: form complete before the final submit. Required fields left empty: none.'
+  --evidence 'Rehearsal: form complete before the final submit. jaf form check: required_unanswered empty.'
 ```
 
 You can use these browser commands with shell access alone. If you have your

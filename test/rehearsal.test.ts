@@ -95,6 +95,131 @@ describe("rehearsal mode", () => {
     expect(recorded).toMatchObject({ status: "DRAFTED", rehearsal: true });
   });
 
+  it("refuses a rehearsal draft while the latest form check lists unanswered required questions", async () => {
+    const input = seed("incomplete");
+    store.addJob({
+      ...input,
+      job: {
+        ...input.job,
+        apply_url: "https://example.com/jobs/incomplete/application",
+      },
+    });
+    store.setRehearsal(true);
+    const { attempt_id, job } = claim();
+    const sponsor = {
+      kind: "buttons",
+      label: "Will you require sponsorship?",
+      selector: 'input[name="790b5934"]',
+    };
+    // Another worker's form command never lands on this attempt.
+    expect(store.recordFormCompleteness("worker-b", job.url, [sponsor])).toBe(
+      null,
+    );
+    expect(store.recordFormCompleteness(worker, job.url, [sponsor])).toBe(
+      attempt_id,
+    );
+    await expect(
+      store.record(attempt_id, drafted, { worker }),
+    ).rejects.toMatchObject({
+      code: "CONFLICT",
+      message: expect.stringMatching(/jaf form fill.*re-select/),
+      details: { required_unanswered: [sponsor] },
+    });
+    // NEEDS_USER stays available for questions only the candidate can answer.
+    expect(store.getAttempt(attempt_id)?.released_at).toBeNull();
+    // An unrelated page never lands on the attempt, so it cannot clear it.
+    expect(
+      store.recordFormCompleteness(
+        worker,
+        "https://elsewhere.example/apply",
+        [],
+      ),
+    ).toBe(null);
+    // Another page of the job (here the application URL) keeps its own
+    // list and does not clear the list of the page with the questions.
+    expect(
+      store.recordFormCompleteness(
+        worker,
+        "https://example.com/jobs/incomplete/application",
+        [],
+      ),
+    ).toBe(attempt_id);
+    await expect(
+      store.record(attempt_id, drafted, { worker }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    // A later check of the same page that finds everything answered allows
+    // the draft.
+    expect(store.recordFormCompleteness(worker, `${job.url}#top`, [])).toBe(
+      attempt_id,
+    );
+    const recorded = await store.record(attempt_id, drafted, { worker });
+    expect(recorded).toMatchObject({ status: "DRAFTED" });
+    expect(recorded.warnings).toBeUndefined();
+  });
+
+  it("refuses a rehearsal draft when the saved form check cannot be read", async () => {
+    store.addJob(seed("garbled"));
+    store.setRehearsal(true);
+    const { attempt_id, job } = claim();
+    store.recordFormCompleteness(worker, job.url, []);
+    for (const garbled of ["not json", "[]", '{"x": 1}']) {
+      const db = new DatabaseSync(temp.workspace.db);
+      db.prepare(
+        "UPDATE attempts SET required_unanswered = ? WHERE id = ?",
+      ).run(garbled, attempt_id);
+      db.close();
+      await expect(
+        store.record(attempt_id, drafted, { worker }),
+      ).rejects.toMatchObject({
+        code: "CONFLICT",
+        details: {
+          required_unanswered: [expect.objectContaining({ kind: "unknown" })],
+        },
+      });
+    }
+    // A new check replaces the unreadable value.
+    store.recordFormCompleteness(worker, job.url, []);
+    expect(await store.record(attempt_id, drafted, { worker })).toMatchObject({
+      status: "DRAFTED",
+    });
+  });
+
+  it("warns when a rehearsal draft had no form check and allows other outcomes", async () => {
+    store.addJob(seed("unchecked"));
+    store.addJob(seed("needs-user"));
+    store.setRehearsal(true);
+    const first = claim();
+    const recorded = await store.record(first.attempt_id, drafted, { worker });
+    expect(recorded.warnings).toEqual([
+      expect.stringContaining("could not confirm"),
+    ]);
+    const second = claim();
+    store.recordFormCompleteness(worker, second.job.url, [
+      { kind: "date", label: "When can you start?", selector: null },
+    ]);
+    const needsUser = await store.record(
+      second.attempt_id,
+      {
+        status: "NEEDS_USER",
+        evidence: "Required question needs the candidate: When can you start?",
+        answers,
+      },
+      { worker },
+    );
+    expect(needsUser).toMatchObject({ status: "NEEDS_USER" });
+  });
+
+  it("does not apply the completeness rule to live attempts", async () => {
+    store.addJob(seed("live"));
+    const { attempt_id, job } = claim();
+    store.recordFormCompleteness(worker, job.url, [
+      { kind: "text", label: "Full Name", selector: "#name" },
+    ]);
+    const recorded = await store.record(attempt_id, drafted, { worker });
+    expect(recorded).toMatchObject({ status: "DRAFTED", rehearsal: false });
+    expect(recorded.warnings).toBeUndefined();
+  });
+
   it("keeps a rehearsal claim unsubmittable after rehearsal ends and re-queues its draft", async () => {
     store.addJob(seed("late"));
     store.setRehearsal(true);
