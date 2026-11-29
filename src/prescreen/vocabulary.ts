@@ -54,18 +54,65 @@ const seniorityPatterns = new Map(
   seniorityLevels.map((level) => [level, termPattern(seniorityTerms[level])]),
 );
 
-export function titleSeniority(
+const levelSeparator = /\s*\/\s*|\s+or\s+/iu;
+const titleDescription = /\s+(?:[-–—|:]\s+|mentors?\s+)/iu;
+const roleNoun =
+  /\b(?:analyst|architect|associate|consultant|coordinator|designer|developer|director|engineer|lead|manager|officer|researcher|scientist|specialist|technician|writer)$/iu;
+
+export function titleSeniorities(
   title: string,
   additions: PreferencesConfig["screening"]["seniority_terms"],
-): Seniority | undefined {
+): Seniority[] {
   const normalized = title.normalize("NFC");
-  return seniorityLevels.findLast((level) => {
-    const extras = additions[level];
-    return (
-      seniorityPatterns.get(level)?.test(normalized) ||
-      (extras?.length && termPattern(extras).test(normalized))
-    );
-  });
+  const role = normalized.split(titleDescription, 1)[0] ?? "";
+  const allLevels = /\(\s*all levels\s*\)/iu.exec(role);
+  const adjacentLevels = levelSeparator.test(role);
+  const levelTerm =
+    allLevels || adjacentLevels
+      ? bounded(
+          alternatives(
+            seniorityLevels.flatMap((key) => [
+              ...seniorityTerms[key],
+              ...(additions[key] ?? []),
+            ]),
+          ),
+        )
+      : "";
+  if (allLevels) {
+    const before = role.slice(0, allLevels.index).trimEnd();
+    if (roleNoun.test(before) || new RegExp(`${levelTerm}$`, "iu").test(before))
+      return [];
+  }
+  const highest = (value: string) =>
+    seniorityLevels.findLast((level) => {
+      const extras = additions[level];
+      return (
+        seniorityPatterns.get(level)?.test(value) ||
+        (extras?.length && termPattern(extras).test(value))
+      );
+    });
+
+  // Only separators between explicit level terms indicate alternatives.
+  // A slash between roles or "Senior Staff" still uses the highest level.
+  if (adjacentLevels) {
+    const levels = new RegExp(
+      `${levelTerm}(?:(?:${levelSeparator.source})${levelTerm})+`,
+      "iu",
+    ).exec(role);
+    if (levels) {
+      const before = role.slice(0, levels.index);
+      const after = role.slice(levels.index + levels[0].length);
+      return [
+        ...new Set(
+          levels[0]
+            .split(levelSeparator)
+            .map((choice) => highest(before + choice + after)),
+        ),
+      ].filter((choice) => choice !== undefined);
+    }
+  }
+  const level = highest(normalized);
+  return level === undefined ? [] : [level];
 }
 
 const clearanceTerms = [
@@ -83,15 +130,23 @@ function buildClearancePatterns(additions: string[]) {
   const name = additions.length
     ? `(?:security clearance|clearance|${alternatives(additions)})`
     : "(?:security )?clearance";
-  const qualified = `(?:${words}+ ){0,4}${name}`;
+  // Stop at the first credential so a separate requirement remains visible.
+  const qualified = `(?:${words}+ ){0,4}?${name}`;
   const required = `(?:security |secret |top secret |dv |sc )clearance${additions.length ? `|${alternatives(additions)}` : ""}`;
   const current = new RegExp(
     bounded(
-      `(?:active|current|existing|valid) ${qualified}|(?:must (?:have|hold)|requires?) (?:an? )?${qualified}|(?:${required}) (?:is )?(?:required|mandatory)`,
+      `(?:active|current|existing|valid) ${qualified}|(?:must (?:currently |already )?(?:have|hold)|requires?) (?:an? )?${qualified}|(?:${required}) (?:is )?(?:required|mandatory)`,
     ),
-    "iu",
+    "giu",
   );
-  return { current, level };
+  const eligibilityQualifier = `(?!(?:and|or|but) )${words}`;
+  const eligibility = new RegExp(
+    bounded(
+      `(?:eligib(?:le|ility) for|(?:(?:ability|able|eligib(?:le|ility)|willing) to|must) (?:obtain|acquire|pass|qualify for)) (?:(?:${eligibilityQualifier}+|\\(${words}+\\)) ){0,5}(?:${name}|${alternatives([...clearanceTerms, ...additions])})`,
+    ),
+    "giu",
+  );
+  return { current, eligibility, level };
 }
 
 const defaultClearancePatterns = buildClearancePatterns([]);

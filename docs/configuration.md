@@ -303,8 +303,14 @@ there.
 
 Screening parks titles without a role-family match under `FIT/no_role_family`
 unless `allow_unmatched_roles` is enabled. It uses the highest recognizable
-seniority in the title to check the configured band. "Intermediate", as in
-"Intermediate Backend Engineer", counts as `mid`, like "Mid" and "Mid-Level".
+seniority in the title to check the configured band. Explicit alternatives
+such as "Senior / Staff", "Senior or Staff", or "Mid/Senior" pass if any
+offered level is within the band. "(All levels)" passes the seniority gate
+when attached to the role or level. An explicit hiring clause such as
+"filling this opening at Principal level only" or "this specific opening is
+for a Principal Engineer" must also meet the band.
+"Intermediate", as in "Intermediate Backend Engineer", counts as `mid`,
+like "Mid" and "Mid-Level".
 Numbered levels such as "Engineer II" or "Engineer III" carry no seniority,
 because the same number means different levels at different employers; add
 them under `screening.seniority_terms` if your target employers use one
@@ -453,9 +459,12 @@ remote_geographies: [Iberia, Bay Area, anywhere]
 Country information from the feed takes precedence over city inference unless
 a configured alias supplies the countries. A US state or DC abbreviation after
 a city resolves to the US unless the table recognizes the city in the country
-with that same code. Canadian province abbreviations, such as `Toronto, ON`,
-still resolve to Canada. For bare places, the [city table](../src/geography/cities.ts) lists national
-capitals and large metro areas, with selected local spellings. Alternate names
+with that same code. `Atlanta, Georgia` and `Georgia, US` resolve to the US.
+`Tbilisi, Georgia`, `Batumi, Georgia`, and bare `Georgia` resolve to GE.
+`United States, Tbilisi, Georgia` includes both the US and GE. Canadian province
+abbreviations, such as `Toronto, ON`, still resolve to Canada. For bare places,
+the [city table](../src/geography/cities.ts) lists national capitals and large
+metro areas, with selected local spellings. Alternate names
 of one city, such as `Lisbon` and `Lisboa` or `Munich`, `München` and
 `Muenchen`, count as the same place, so a city preference, bare or qualified
 by its country as in `Lisbon, Portugal`, matches postings that use any of
@@ -572,8 +581,18 @@ in <place> is required"; "8+ years in …" or "a minimum of 8 years in …"
 without the word "experience" when it describes the candidate rather than the
 team or company; and "Distinguished" titles as `principal`. "Ideally",
 "preferably", "is an advantage", "beneficial" or "would be great" keeps that
-wording from parking a posting. With `fit_review: off` the rules screen
-exactly as before.
+wording from parking a posting.
+
+In both fit-review modes, the experience limit applies to the candidate's
+requirements, such as "10+ years required". A team description counts if
+it explicitly says the experience is required for the role. Exemptions
+apply within individual clauses, including clauses separated by punctuation,
+spaced dashes, or parentheses.
+A requirement in another clause still counts. Eligibility to obtain a
+clearance is flagged for review.
+Eligibility may depend on nationality or residency.
+An explicit requirement to already hold or transfer an existing clearance
+parks the posting if the profile has no matching clearance.
 
 **After upgrading (including to fit review version 2), or after editing any fit fact**, expect the queue to
 shrink before it refills. No posting has a cached fit review yet (or the

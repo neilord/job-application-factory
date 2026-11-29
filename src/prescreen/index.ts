@@ -18,7 +18,7 @@ import {
 import {
   clearancePatterns,
   hasClearance,
-  titleSeniority,
+  titleSeniorities,
 } from "./vocabulary.js";
 
 const languageNames = [
@@ -59,7 +59,7 @@ const languageNames = [
 const proficiency =
   /\b(?:native|mother tongue|near-native|bilingual|fluen\w*|professional|business(?:[- ]level)?|advanced|intermediate|conversational|basic|[ABC][12])\b/iu;
 const optional =
-  /\b(?:preferred|desirable|optional|nice to have|a plus|bonus|not (?:a requirement|required|necessary|mandatory))\b/iu;
+  /\b(?:preferred|desirable|optional|nice[- ]to[- ]have|a plus|bonus|not (?:a requirement|required|necessary|mandatory))\b/iu;
 const mandatory =
   /\b(?:must|required|mandatory|essential|minimum|need(?:ed)? to)\b/iu;
 const technical =
@@ -110,12 +110,28 @@ function offersLearning(clause: string, language: string): boolean {
 const escapeRegex = (value: string) =>
   value.replace(/[.*+?^$\x7b\x7d()|[\]\\]/gu, "\\$&");
 
-// Softer optional wording than `optional`. The rules added for the fit review
-// (CEFR levels, "fluent in", years without the word "experience") skip a
-// clause that uses it, so "German C1 is an advantage" or "ideally 6+ years in
-// X" is never decisive. The older rules keep their behaviour.
+// Softer optional wording than `optional`. It can qualify a language, a
+// clearance, or the years wording recognized with the fit review on.
 const softOptional =
   /\b(?:ideally|preferably|advantage(?:ous)?|beneficial|an asset|would be (?:great|nice|good|ideal)|is a bonus)\b/iu;
+
+// An exemption applies only to its own clause. An independent requirement
+// in any other clause still counts.
+function splitClauses(text: string): string[] {
+  const boundaries =
+    /(\(\s*(?:[ABC][12]\+?|DV|SC|TS\/SCI)\s*\))|[;()]|\s+[-–—]\s+|(?<!\b[UA]\.[SK]\.)(?<=[.!?])\s+/giu;
+  const clauses = [];
+  let start = 0;
+  for (const boundary of text.matchAll(boundaries)) {
+    // Keep inline proficiency and clearance abbreviations with their nouns.
+    if (boundary[1]) continue;
+    clauses.push(text.slice(start, boundary.index));
+    start = boundary.index + boundary[0].length;
+  }
+  clauses.push(text.slice(start));
+  return clauses;
+}
+
 // Wording that offers a language rather than requiring it ("we support you to
 // reach German B2").
 const languageOffer =
@@ -132,18 +148,6 @@ function cefrNextTo(normalized: string, name: string): boolean {
     `(?<![\\p{L}\\p{N}])(?:${language}\\s*\\(?\\s*[abc][12]\\+?(?![\\p{L}\\p{N}])|[abc][12]\\+?\\)?\\s+${language}(?![\\p{L}\\p{N}]))`,
     "u",
   ).test(normalized);
-}
-
-// Soft optional wording counts for a language in the same list item ("German
-// C1 would be beneficial") or before it ("Ideally fluent in German"). "Fluent
-// in German (C1), English is an advantage" still requires German.
-function softlyOptional(normalized: string, name: string): boolean {
-  const piece = clausePieces(normalized).find((part) => hasPhrase(part, name));
-  const soft = softOptional.exec(normalized);
-  return (
-    (piece !== undefined && softOptional.test(piece)) ||
-    (soft !== null && soft.index < normalized.indexOf(name))
-  );
 }
 
 // "Fluent in <language>" or "fluency in <language>" is a requirement when the
@@ -176,12 +180,23 @@ function languageRequirement(
   extended: boolean,
 ): boolean {
   if (technical.test(clause)) return false;
-  const mentioned = languages.filter(
+  const candidates = languages.filter((language) =>
+    hasPhrase(clause, language),
+  );
+  if (candidates.length === 0) return false;
+  const pieces = clausePieces(clause);
+  const optionalLead = /^(?:ideally|preferably)\s*,/iu.test(clause);
+  const requiredPieces = pieces.filter(
+    (piece) =>
+      mandatory.test(piece) || (!optionalLead && !softOptional.test(piece)),
+  );
+  const mentioned = candidates.filter(
     (language) =>
-      hasPhrase(clause, language) && !offersLearning(clause, language),
+      requiredPieces.some((piece) => hasPhrase(piece, language)) &&
+      !offersLearning(clause, language),
   );
   if (mentioned.length === 0) return false;
-  const level = languageLevel(clause);
+  const level = languageLevel(requiredPieces.join(" "));
   const normalized = normalizeIdentity(clause).replace(/[.!?;:]+$/u, "");
   const prefix = proficiency.exec(normalized);
   const afterLevel =
@@ -189,7 +204,7 @@ function languageRequirement(
       ? normalized.slice(prefix[0].length).trimStart().replace(/^in /u, "")
       : "";
   if (
-    !/\b(?:language|speaking|written|spoken|write|speak|proficiency|command of)\b/iu.test(
+    !/\b(?:languages?|speaking|written|spoken|write|speak|proficiency|command of)\b/iu.test(
       clause,
     ) &&
     !mentioned.some((language) => {
@@ -201,7 +216,6 @@ function languageRequirement(
             normalized.includes(`${name} required`))) ||
         (level > 0 && normalized.startsWith(`${name} (`)) ||
         (extended &&
-          !softlyOptional(normalized, name) &&
           (cefrNextTo(normalized, name) || fluentIn(normalized, name))) ||
         (afterLevel.startsWith(name) &&
           !/^[\p{L}\p{N}]/u.test(afterLevel.slice(name.length)))
@@ -209,9 +223,8 @@ function languageRequirement(
     })
   )
     return false;
-  const pieces = clausePieces(clause);
   const meets = (language: string) => {
-    const ownPiece = pieces.find((piece) => hasPhrase(piece, language));
+    const ownPiece = requiredPieces.find((piece) => hasPhrase(piece, language));
     const requiredLevel = (ownPiece && languageLevel(ownPiece)) || level;
     return profile.languages.some(
       (entry) =>
@@ -240,8 +253,16 @@ function isBenefitHeading(heading: string): boolean {
 }
 const organizationSubject =
   /^(?:(?:(?:join|meet|work with) )?(?:our|the) (?:[\p{L}-]+ ){0,3}(?:team|company|organization|business|client|founders?)\b|we (?:have|bring|boast|offer)\b)/iu;
+const colleagueExperience =
+  /^\s*(?:(?:(?:you(?:['’]ll| will) )?(?:join|work (?:with|alongside)) (?:our |the |an? )?|(?:our|the) )(?:(?:experienced|senior|expert|technical|engineering|leadership|dedicated|global) ){0,3}(?:team|company|organization|business|engineers|developers|colleagues|mentors)(?: (?:includes?|has) (?!.*\b(?:candidates?|applicants?|you|requir\w*|hir\w*)\b)[\p{L}-]+(?: [\p{L}-]+){0,6} with| (?:with|(?:who |that )?(?:has|have|brings?|combines?)))|we (?:have|bring|boast))\s+(?:(?:a combined|over|more than)\s+)?$/iu;
+const combinedEngineerExperience =
+  /^\s*(?:(?:our|the) )?(?:engineers|developers|colleagues|mentors) with\s*$/iu;
+const exclusiveHiringLevel =
+  /\b(?:hir(?:e|ing)|recruit(?:ing)?|fill(?:ing)?|(?:role|position|opening) (?:is|will be))\b.*?\b(?:(?:only at) ([\p{L}\p{M}\s-]+?) level|at ([\p{L}\p{M}\s-]+?) level only)\b/iu;
+const specificOpeningTitle =
+  /^this (?:particular|specific) (?:opening|position|role|vacancy) is for (?:an? )?([\p{L}\p{M}-]+(?: [\p{L}\p{M}-]+){0,4})[.!]?$/iu;
 const newQualification =
-  /^(?:an? |the )?(?:(?:ability|eligibility) to obtain|(?:must|you (?:must|need|have|bring|possess)|we require)\b)/iu;
+  /^(?:an? |the )?(?:ability to obtain|eligibility (?:to obtain|for)|(?:must|you (?:must|need|have|bring|possess)|we require)\b)/iu;
 
 // A list item: a bullet glyph or a number ("1." / "2)") followed by a space.
 const listItem = /^\s*(?:[-*•◦▪]|\d{1,2}[.)])\s+/u;
@@ -292,9 +313,7 @@ function postingClauses(description: string) {
       if (colon < 0 || colon === value.length - 1) continue;
     }
     const content = recognized && colon >= 0 ? value.slice(colon + 1) : value;
-    for (const sentence of content.split(
-      /(?<!\b[UA]\.[SK]\.)(?<=[.!?])\s+(?=[\p{Lu}\d])|;\s*/u,
-    )) {
+    for (const sentence of splitClauses(content)) {
       const parts = sentence.split(/(,?\s+\b(?:and|but)\s+|,\s+)/iu);
       let clause = parts[0] ?? "";
       const push = () => {
@@ -335,17 +354,16 @@ function postingClauses(description: string) {
 }
 
 function yearsRequired(clause: string, extended: boolean): number {
-  if (
-    organizationSubject.test(clause) &&
-    !/\b(?:requires?|expects?|(?:looking|searching) for|seeks?)\b/iu.test(
-      clause,
-    )
-  )
-    return 0;
   const yearsPattern =
     /\b(\d{1,2})(?:\s*(?:[-–—]|to)\s*\d{1,2})?\s*(?:\+\s*)?years?(?:['’])?\s+(?:of\s+)?(?:[\p{L}-]+\s+){0,3}experience\b/giu;
   const bareYearsPattern =
     /(?:\b(minimum|at least)\s+(?:of\s+)?)?\b(\d{1,2})(?:\s*(?:[-–—]|to)\s*\d{1,2})?\s*(\+\s*)?years?\s+(?:of\s+)?(?:in|as|on|across|building|developing|designing|leading|working|managing|hands-on)\b/giu;
+  const explicitYearsPattern =
+    /\b(\d{1,2})(?:\s*(?:[-–—]|to)\s*\d{1,2})?\s*\+?\s*years?\s+(?:(?:is|are) )?(?:required|mandatory)\b/giu;
+  const hiringYearsPattern =
+    /\b(?:hir(?:e|es|ing)|interview(?:s|ing)|recruit(?:s|ing)) (?:[\p{L}-]+ ){0,4}(?:engineers|developers|candidates|applicants) with (\d{1,2})\s*\+\s*years?\b/giu;
+  const requiredForRole =
+    /^\s+(?:(?:is|are) )?(?:required|mandatory) for (?:this|the) (?:role|position|job|opening|vacancy)\b/iu;
   const equivalent =
     /\b(?:equivalent|comparable|degree|diploma|certification|bachelor(?:['’]s)?|master(?:['’]s)?|ph\.?d\.?)\b/iu;
   // Without the word "experience" ("8+ years in solutions architecture", "a
@@ -367,9 +385,24 @@ function yearsRequired(clause: string, extended: boolean): number {
   };
   const bareCounts = extended && !softOptional.test(clause);
   const alternatives = clause.split(/\bor\b/iu).map((part) => {
-    const years = Array.from(part.matchAll(yearsPattern), (match) =>
+    const years = [...part.matchAll(hiringYearsPattern)].map((match) =>
       Number(match[1]),
     );
+    for (const match of part.matchAll(yearsPattern)) {
+      const subject = part.slice(0, match.index).split(":").at(-1) ?? "";
+      if (
+        requiredForRole.test(part.slice(match.index + match[0].length)) ||
+        (!colleagueExperience.test(subject) &&
+          !(
+            combinedEngineerExperience.test(subject) &&
+            /\bcombined experience\b/iu.test(match[0])
+          ))
+      )
+        years.push(Number(match[1]));
+    }
+    for (const match of part.matchAll(explicitYearsPattern))
+      if (leadsCandidate(part.slice(0, match.index)))
+        years.push(Number(match[1]));
     if (bareCounts)
       for (const match of part.matchAll(bareYearsPattern))
         if (
@@ -399,8 +432,8 @@ const authorization =
 // our mission" is not a requirement.
 const authorizationExtended =
   /\b(?:must (?:already )?(?:be |have |hold )(?:legally )?(?:authori[sz](?:ed|ation)|(?:the )?right to work)|must (?:already )?(?:have|hold|possess) (?:a |an )?(?:valid |current )?(?:work|residence)(?: and residence)? (?:permit|visa)s?|must (?:already )?(?:have|hold|possess) (?:valid |current )?work authori[sz]ation|must (?:already )?be (?:legally )?eligible to work|(?:work autho(?:ri[sz]ation|risation)|right to work) (?:is )?required|(?:work autho(?:ri[sz]ation|risation)|right to work)(?= in (?:(?!\b(?:are|were|will|must|should|can)\b)[^.;!?]){1,60}? (?:is )?(?:required|mandatory|essential)\b(?!\s+to\s+(?:our|the|its|their|your|this|a|an)\b)))\b/iu;
-const obtainClearance =
-  /\b(?:(?:ability|able|eligible|willing) to|must) (?:obtain|acquire|pass|qualify for)\b/iu;
+const obtainSameClearance =
+  /^\s*,?\s*or\s+(?:(?:the )?(?:ability|eligibility)|be (?:able|eligible|willing)) to (?:obtain|acquire) (?:one|it)\b/iu;
 const residency =
   /\b(?:must (?:currently )?(?:reside|live|be (?:currently )?(?:based|located)) in|only (?:consider|accept) (?:applicants|candidates) (?:currently )?(?:based|located|residing) in|(?:current )?residency in)\s*/iu;
 const requiredRelocation =
@@ -610,28 +643,29 @@ export function screenJob(
   ) {
     block("work_mode", `Posting lists ${job.work_mode}.`);
   }
-  // Rule coverage added with the fit review runs only when it is on, so
-  // `fit_review: off` screens exactly as before.
+  // Additional requirement wording is recognized when fit review is on.
   const extended = preferences.screening.fit_review !== "off";
   const seniorityTerms = preferences.screening.seniority_terms;
-  const level = titleSeniority(
-    job.title,
-    extended
-      ? {
-          ...seniorityTerms,
-          principal: [...(seniorityTerms.principal ?? []), "distinguished"],
-        }
-      : seniorityTerms,
-  );
+  const terms = extended
+    ? {
+        ...seniorityTerms,
+        principal: [...(seniorityTerms.principal ?? []), "distinguished"],
+      }
+    : seniorityTerms;
+  const levels = titleSeniorities(job.title, terms);
   const { min, max } = preferences.seniority;
-  const levelIndex = level === undefined ? -1 : seniorityLevels.indexOf(level);
-  if (
-    levelIndex >= 0 &&
-    ((min && levelIndex < seniorityLevels.indexOf(min)) ||
-      (max && levelIndex > seniorityLevels.indexOf(max)))
-  ) {
-    block("seniority", `Title indicates ${level} seniority: ${job.title}`);
-  }
+  const outsideSeniorityBand = (level: (typeof seniorityLevels)[number]) => {
+    const index = seniorityLevels.indexOf(level);
+    return (
+      (min !== null && index < seniorityLevels.indexOf(min)) ||
+      (max !== null && index > seniorityLevels.indexOf(max))
+    );
+  };
+  if (levels.length && levels.every(outsideSeniorityBand))
+    block(
+      "seniority",
+      `Title indicates ${levels.join(" or ")} seniority: ${job.title}`,
+    );
 
   if (
     !preferences.allow_unmatched_roles &&
@@ -758,6 +792,16 @@ export function screenJob(
     if (hasApplicationAiPolicy(clause, applicationSection))
       block("ai_policy", clause);
     if (optional) continue;
+    const exclusiveLevel =
+      exclusiveHiringLevel.exec(clause) ?? specificOpeningTitle.exec(clause);
+    if (exclusiveLevel) {
+      const hiringLevels = titleSeniorities(
+        exclusiveLevel[1] ?? exclusiveLevel[2] ?? "",
+        terms,
+      );
+      if (hiringLevels.length && hiringLevels.every(outsideSeniorityBand))
+        block("seniority", clause);
+    }
     if (
       !benefitItem &&
       languageRequirement(clause, profile, languages, extended)
@@ -876,13 +920,49 @@ export function screenJob(
     }
 
     const clearanceText = clause.normalize("NFC");
-    const clearance = clearanceRules.current.exec(clearanceText);
-    if (clearance) {
-      const obtain = obtainClearance.exec(clearanceText);
-      const obtainableAlternative =
-        obtain &&
-        (obtain.index < clearance.index + clearance[0].length ||
-          /\bor\b/iu.test(clearanceText.slice(clearance.index, obtain.index)));
+    // Eligibility to transfer a clearance presupposes holding it.
+    const eligibility = [
+      ...clearanceText.matchAll(clearanceRules.eligibility),
+    ].filter(
+      (match) =>
+        !/\btransfer of\b/iu.test(match[0]) &&
+        !(
+          match[0].search(clearanceRules.current) >= 0 &&
+          /^\s+transfer\b/iu.test(
+            clearanceText.slice(match.index + match[0].length),
+          )
+        ),
+    );
+    if (eligibility.length)
+      add(
+        "clearance",
+        `Eligibility to obtain clearance requires review. ${clause}`,
+        "flag",
+      );
+    for (const clearance of clearanceText.matchAll(clearanceRules.current)) {
+      if (
+        obtainSameClearance.test(
+          clearanceText.slice(clearance.index + clearance[0].length),
+        )
+      ) {
+        add(
+          "clearance",
+          `Eligibility to obtain clearance requires review. ${clause}`,
+          "flag",
+        );
+        continue;
+      }
+      // A requirement can refer to obtaining the credential, or offer it
+      // as a direct alternative. A conjunction elsewhere cannot connect them.
+      const end = clearance.index + clearance[0].length;
+      const obtainableAlternative = eligibility.some(
+        (obtain) =>
+          (obtain.index < end &&
+            clearance.index < obtain.index + obtain[0].length) ||
+          /^\s*,?\s*or\s+(?:(?:be|the)\s+)?$/iu.test(
+            clearanceText.slice(end, obtain.index),
+          ),
+      );
       const requirement = clearanceRules.level.exec(clearance[0])?.[0];
       if (
         !obtainableAlternative &&
@@ -890,9 +970,15 @@ export function screenJob(
           (entry) => !requirement || hasClearance(entry, requirement),
         )
       ) {
-        // "Ideally you hold an active clearance" prefers one; it is
-        // reviewed rather than parked.
-        if (extended && /\b(?:ideally|preferably)\b/iu.test(clearanceText))
+        const piece =
+          clausePieces(clearanceText).find((part) =>
+            part.includes(clearance[0]),
+          ) ?? clearanceText;
+        if (
+          !mandatory.test(piece) &&
+          (softOptional.test(piece) ||
+            /^(?:ideally|preferably),/iu.test(clearanceText))
+        )
           add("clearance", clause, "flag");
         else block("clearance", clause);
       }

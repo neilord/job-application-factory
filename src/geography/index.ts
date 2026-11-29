@@ -142,6 +142,24 @@ function exactCountries(scope: string, aliases: ResolvedAliases) {
   return city ? [city] : undefined;
 }
 
+const georgiaState = /^(?:Georgia|GA)$/iu;
+
+function georgiaCountries(parts: string[]) {
+  const mentionsUS = parts.some((part) => countryCode(part) === "US");
+  return parts.map((part, index) => {
+    if (georgiaState.test(part)) {
+      const city = cityCountries.get(placeKey(parts[index - 1] ?? ""));
+      if (city === "GE") return "GE";
+      if (city === "US" || mentionsUS) return "US";
+    } else {
+      const match = /^(.*?)\s+(?:Georgia|GA)$/iu.exec(part);
+      const city = match && cityCountries.get(placeKey(match[1] ?? ""));
+      if (city === "GE" || city === "US") return city;
+    }
+    return undefined;
+  });
+}
+
 function countriesInScope(scope: string, aliases: ResolvedAliases): string[] {
   const exact = exactCountries(scope, aliases);
   if (exact) return [...exact];
@@ -150,7 +168,12 @@ function countriesInScope(scope: string, aliases: ResolvedAliases): string[] {
   const parts = scopeParts(scope);
   const alias = qualifiedAlias(parts, aliases);
   if (alias) return [...alias];
-  const explicit = parts.map((part) => countryOrAlias(part, aliases));
+  const georgia = georgiaCountries(parts);
+  const explicit = parts.map((part, index) => {
+    const code = georgia[index];
+    return code ? [code] : countryOrAlias(part, aliases);
+  });
+  if (georgia.some(Boolean)) return explicit.flatMap((codes) => codes ?? []);
   if (explicit.every((codes) => codes !== undefined)) return explicit.flat();
 
   const tail = parts.at(-1) ?? "";
