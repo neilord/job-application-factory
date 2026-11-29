@@ -71,30 +71,31 @@ export async function verifyAndRegisterBoard(
   http: PublicHttp,
   spec: BoardSpec,
   actor: string,
+  { inferCompany = false } = {},
 ) {
+  let company = spec.company;
   const { jobs, companyNames } = await fetchBoard(spec, http);
   if (actor === "scout") {
     if (!companyNames.length) {
       const name = await providerCompanyName(spec, http);
       if (name) companyNames.push(name);
     }
+    if (inferCompany) company = companyNames[0] ?? "";
     if (
       !companyNames.length ||
-      companyNames.some(
-        (name) => employerKey(name) !== employerKey(spec.company),
-      )
+      companyNames.some((name) => employerKey(name) !== employerKey(company))
     ) {
       throw new JafError(
         "DISCOVERY",
         "Scout could not corroborate the proposed employer using ATS metadata.",
-        { company: spec.company, provider_names: companyNames },
+        { company, provider_names: companyNames },
       );
     }
   }
   const board = store.registerBoard({
     ats: spec.ats,
     slug: spec.slug,
-    company: spec.company,
+    company,
     url: boardUrl(spec),
     added_by: actor,
   });

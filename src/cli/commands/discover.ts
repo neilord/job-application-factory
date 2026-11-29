@@ -1,3 +1,4 @@
+import { loadPreferences } from "../../config/index.js";
 import { fetchBoard, limiterKey } from "../../discovery/adapters.js";
 import { PublicHttp } from "../../discovery/http.js";
 import { feedConcurrency } from "../../discovery/limiter.js";
@@ -9,6 +10,7 @@ import {
   registeredSpec,
 } from "../../registry/schema.js";
 import { summarizeFailures } from "../../scout/index.js";
+import { refreshPostings } from "../../scout/postings.js";
 import { validate } from "../../validation.js";
 import { type CommandDefinition, parseOptions } from "../command.js";
 
@@ -16,11 +18,13 @@ import { type CommandDefinition, parseOptions } from "../command.js";
 const progressIntervalMs = 5000;
 
 export const command: CommandDefinition = {
-  summary: "Refresh public ATS feeds into the SQLite job store.",
-  usage: "jaf discover [--ats <ats> [--slug <slug>]] [--limit <boards>]",
+  summary: "Refresh public ATS feeds or individually scouted postings.",
+  usage:
+    "jaf discover [--ats <ats> [--slug <slug>]] [--limit <boards>] | jaf discover --postings [--limit <postings>]",
   run(args, context) {
     const { values } = parseOptions(args, {
       ats: { type: "string" },
+      postings: { type: "boolean" },
       slug: { type: "string" },
       limit: { type: "string" },
     });
@@ -37,12 +41,37 @@ export const command: CommandDefinition = {
       (!/^[1-9]\d*$/u.test(values.limit) || !Number.isSafeInteger(limit))
     )
       throw new JafError("USAGE", "--limit must be a positive integer.");
+    if (values.postings) {
+      if (ats || slug)
+        throw new JafError(
+          "USAGE",
+          "--postings cannot be combined with --ats or --slug.",
+        );
+      const preferences = loadPreferences(context.workspace);
+      return context.withStore(async (store) => {
+        const result = await refreshPostings(
+          store,
+          PublicHttp.forWorkspace(context.workspace),
+          preferences,
+          limit ?? 100,
+        );
+        if (result.failed && result.failed === result.refreshed)
+          throw new JafError(
+            "DISCOVERY",
+            "No scouted postings could be refreshed.",
+            result,
+          );
+        return result;
+      });
+    }
     return context.withStore(async (store) => {
       const http = PublicHttp.forWorkspace(context.workspace);
       const candidates = store
         .listBoards(ats)
         .filter(
-          (board) => board.ats !== "manual" && (!slug || board.slug === slug),
+          (board) =>
+            !["manual", "posting-scout"].includes(board.ats) &&
+            (!slug || board.slug === slug),
         );
       const boards = candidates.filter((board) => board.status === "active");
       if (slug && !boards.length) {

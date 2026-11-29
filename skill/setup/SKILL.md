@@ -387,8 +387,18 @@ limit). Discovery still succeeds when at least one board refreshes; read
 `totals` and `failure_summary`, and tell the user only about patterns, not
 every failed board.
 
-For employer sites and boards jaf cannot discover, add only postings that
-match the user's preferences. Use `jaf jobs add --json <file>` or pass
+If registered boards leave gaps in the user's roles or locations, run
+`jaf scout --postings --limit 40 --json` for individual openings on
+official employer sites and hosted systems such as Workday,
+SmartRecruiters, and JOIN. Read `imported`, `duplicates`, and
+`rejections`. Run `jaf discover` for any new `registered_boards`.
+Jaf verifies public pages and some will be blocked or lack readable
+posting text. On subsequent refreshes run `jaf discover --postings`
+before screening and ranking. It rechecks open scouted jobs and closes
+confirmed expired or removed postings.
+
+For a specific posting that already matches the user's preferences, use
+`jaf jobs add --json <file>` or pass
 `--company`, `--title`, `--url`, and `--description-file` to `jaf jobs add`.
 Capture the posting text and include the application URL, location, and
 work mode when the posting gives them. Without a work mode, screening infers
@@ -554,7 +564,9 @@ want to resume. Run `jaf resume` only when they explicitly ask, then check
 
 ## Day-to-day operation
 
-- **Refresh.** Run `jaf discover`, `jaf screen --summary --json`, `jaf rank`.
+- **Refresh.** Run `jaf discover` for registered boards and
+  `jaf discover --postings` if you use posting scout. Then run
+  `jaf screen --summary --json` and `jaf rank`.
   Offer new relevant `near_misses` titles as synonyms; those sharing words
   with a family (`relevance`) are listed first. Run `jaf scout`
   again when the user wants new employers.

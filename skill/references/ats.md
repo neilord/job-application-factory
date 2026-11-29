@@ -16,3 +16,10 @@ Use the canonical posting or application URL from the claim. Review the live pos
 - **Recruitee.** Recheck the form after completing initial fields. Verify any conditional questions and required consent controls in the browser.
 - **Teamtailor.** Open the posting linked by the feed and follow its Apply link. Use the generic form helpers and fall back to the browser UI for unsupported controls.
 - **Workable.** Follow the posting's own application link. Stop when the site rate-limits access or requires account, challenge, or verification steps.
+- **Other ATSs and employer forms.** For Workday, SmartRecruiters, JOIN, or an
+  unfamiliar site, start with the claim's verified posting or application URL.
+  Confirm the employer, title, and location before following a visible Apply
+  control. Use `jaf form inspect`, `fill`, and `check` on supported forms.
+  If account creation, login, a challenge, an unverified destination, or a
+  URL the application guards cannot match prevents completion, record
+  `MANUAL` with the specific blocker. Never bypass a site or CLI guard.

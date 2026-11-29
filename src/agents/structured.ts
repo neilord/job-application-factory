@@ -12,7 +12,7 @@ export async function runStructuredAgent({
   prompt,
   schema,
 }: {
-  task: "scout" | "screen";
+  task: "scout" | "scout-postings" | "extract-postings" | "screen";
   workers: PreferencesConfig["workers"];
   prompt: string;
   schema: z.ZodType;
@@ -24,7 +24,8 @@ export async function runStructuredAgent({
     );
     const schemaPath = join(cwd, "schema.json");
     const outputPath = join(cwd, "output.json");
-    const research = task === "scout";
+    const research = task === "scout" || task === "scout-postings";
+    const webTools = task === "scout" ? "WebSearch,WebFetch" : "WebSearch";
     const codex = workers.agent === "codex";
     const extraArgs = codex
       ? [
@@ -50,8 +51,8 @@ export async function runStructuredAgent({
           "--json-schema",
           jsonSchema,
           "--tools",
-          research ? "WebSearch,WebFetch" : "",
-          ...(research ? ["--allowedTools", "WebSearch,WebFetch"] : []),
+          research ? webTools : "",
+          ...(research ? ["--allowedTools", webTools] : []),
           "--setting-sources",
           "",
           "--strict-mcp-config",

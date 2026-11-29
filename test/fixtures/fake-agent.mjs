@@ -85,6 +85,10 @@ if (process.env.JAF_TEST_AGENT_MODE === "limit") {
             .find((posting) => posting.job_id === job_id)
             ?.title?.includes(drop),
       );
+  } else if (schema.properties.candidates) {
+    proposal = JSON.parse(process.env.JAF_TEST_POSTING_SEARCH ?? "{}");
+  } else if (schema.properties.pages) {
+    proposal = JSON.parse(process.env.JAF_TEST_POSTING_EXTRACTION ?? "{}");
   } else if (schema.properties.boards) {
     proposal = {
       boards: [

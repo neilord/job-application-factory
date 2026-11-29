@@ -89,8 +89,13 @@ the shipped template. If you stopped the workspace, setup reports
    registered boards. `jaf discover --limit <n>` limits how many boards are
    fetched. Discovery fetches up to 12 boards at once, at most 4 per provider
    host (all of Recruitee counts as one), and prints JSON progress lines on stderr. Individual board failures
-   are listed in the result without failing the run. Use `jaf jobs add` for matching postings from employer sites or
-   job boards jaf cannot discover. Include the description. Run `jaf screen`
+   are listed in the result without failing the run. For individual postings
+   on employer career sites, Workday, SmartRecruiters, or JOIN, run
+   `jaf scout --postings --limit 40`. Use it when registered feeds leave
+   gaps in the roles or locations you want. Review `results` and
+   `rejections` with `--json`, and run `jaf discover` for any newly
+   registered boards. Use `jaf jobs add` with the description for a specific
+   posting you already have. Run `jaf screen`
    to apply eligibility and preference gates, then `jaf rank` to score the
    screened jobs. By default (`screening.fit_review: agent`) screening also
    has the configured agent review every posting that passes the rules for
@@ -149,8 +154,11 @@ the shipped template. If you stopped the workspace, setup reports
 
 ## Day to day
 
-- **Refresh.** Run `jaf discover`, `jaf screen`, and `jaf rank`. Run
-  `jaf scout` again to add employers.
+- **Refresh.** Run `jaf discover` for boards and `jaf discover --postings`
+  for individually scouted postings. Then run `jaf screen` and `jaf rank`.
+  Run `jaf scout` to add employers or `jaf scout --postings` for more
+  individual openings. Posting searches use agent time. Pages that
+  require JavaScript or block public reads can remain unverified.
 - **Review what needs you.** The `needs_user_review` count from `jaf stats`
   includes `NEEDS_USER`, `SUBMIT_UNCERTAIN`, and `MANUAL`. For
   `SUBMIT_UNCERTAIN`, check your email or the ATS and prevent automatic

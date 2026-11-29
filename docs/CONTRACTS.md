@@ -216,8 +216,8 @@ Interactive setup decisions are handled by the caller.
 | `answers`           | Standing answers are valid and differ from the parsed template.                       |
 | `cv`                | The template example is replaced and every required variant is current and usable.    |
 | `preferences`       | Valid preferences reference defined CV variants and include a customized role family. |
-| `boards`            | A public ATS board is registered or a posting was added manually.                     |
-| `postings`          | At least one posting has been discovered or added manually.                           |
+| `boards`            | A public ATS board is registered or an individual posting was imported.               |
+| `postings`          | At least one posting has been discovered or imported.                                 |
 | `queue`             | At least one job has been ranked or claimed, or the first application is done.        |
 | `browser`           | The dedicated browser profile directory exists.                                       |
 | `first_application` | A live attempt reached `SUBMITTED`, `SUBMIT_UNCERTAIN`, or `ALREADY`.                 |
@@ -832,7 +832,9 @@ jaf boards import registry [--countries <ISO,...>] [--remote]
 jaf boards disable <ats> <slug>
 jaf boards enable <ats> <slug>
 jaf scout [--count <1–100>]
-jaf discover [--ats <ats> [--slug <slug>]]
+jaf scout --postings [--limit <1–100>]
+jaf discover [--ats <ats> [--slug <slug>]] [--limit <boards>]
+jaf discover --postings [--limit <postings>]
 ```
 
 A board pack has `version: 1` and a `boards` array of objects with `ats`,
@@ -1011,6 +1013,56 @@ overlaps slow downloads rather than raising the request rate. While running,
 "command": "discover", done, total, failed, fetched, elapsed_ms }}`, at most
 every five seconds and once when the last board settles. Stdout carries only
 the final result.
+
+### Individual posting scout
+
+`scout --postings` uses the configured agent CLI to web-search for official
+employer postings. Search plans use role families and synonyms, geography
+preferences and aliases, remote eligibility, seniority, and the profile's
+language names and configured CV languages. Search targets employer pages
+and ATSs outside the supported feeds. It receives those preferences
+without the candidate's identity or CV. `--limit` caps the candidates considered,
+defaults to 40, and cannot be combined with board scout's `--count`.
+
+Jaf reads public HTTPS pages under robots.txt and Retry-After, with up to 12
+requests across hosts and two per host. Aggregators are rejected before any
+request, including at redirects. URLs on supported ATS hosts are routed to
+normal verified board registration when the board can be identified. Run
+`jaf discover` to import those boards' jobs. On other hosts, jaf prefers
+schema.org JobPosting JSON-LD and uses bounded, tool-free agent extraction
+from visible text as a fallback. A date-only deadline includes that date in UTC.
+Imported jobs start in `new` through the same intake used by `jobs add`, with
+the canonical URL and a `posting-scout` source. Intake checks normalized
+canonical URLs, known ATS and employer posting IDs, and an open job's
+normalized company, title, and location. A location fingerprint compares
+multiple locations independent of order. The jobs then go through the usual
+screening and ranking.
+
+The JSON result includes `requested`, `searched` (distinct query plans the
+agent reports searching), `candidates` (bounded proposals considered),
+`fetched` (complete HTTP 200 posting pages read), `imported`, `json_ld`
+(imports extracted from structured data), `duplicates`, and `rejections`
+(counts keyed by reason). `results` lists imports as
+`{ job_id, title, company, url, location, extraction }`, where `extraction`
+is `json_ld` or `agent`. `failed` lists rejected URLs as
+`{ url, reason, message? }`, including `feed_host` redirects or proposals.
+`registered_boards` lists verified board registrations as
+`{ board, postings }`. Candidate outcomes satisfy
+`candidates = imported + duplicates + sum(rejections)`. An empty completed
+search succeeds. Agent or search-output errors return `DISCOVERY`.
+
+`discover --postings` checks open scouted jobs in active sources, oldest
+check first, with a default limit of 100. It accepts a positive
+`--limit` and is exclusive with `--ats` and `--slug`. It closes jobs
+on confirmed expiry, explicit closure text, or HTTP 404/410 at the
+posting. A blocked, partial, failed, or inconclusive read leaves the job
+open. Changed descriptions create a snapshot and material changes send
+previously screened jobs through screening again, with the same claim and
+attempt protections as board discovery. The result includes
+`{ refreshed, updated, closed, unchanged, failed, failures }`, with each
+failure as `{ job_id, url, reason }`. If every attempted check fails, the
+result is in `DISCOVERY` error details. Regular `jaf discover` continues
+to refresh boards.
 
 ## M3 prescreen and rank
 
