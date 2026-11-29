@@ -120,6 +120,11 @@ const byLabel = (choices, label) => {
 
 try {
   await run(["init"]);
+  const preferences = await readFile(paths.preferences, "utf8");
+  await writeFile(
+    paths.preferences,
+    preferences.replace("fit_review: agent", "fit_review: off"),
+  );
   const profile = await readFile(paths.profile, "utf8");
   await writeFile(
     paths.profile,
