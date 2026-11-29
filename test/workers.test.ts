@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
@@ -47,6 +47,7 @@ it("applies a rate-limit hold only to the affected ATS and expires it from the o
     claim(),
     {
       status: "BLOCKED",
+      reason: "The application page returned HTTP 429.",
       evidence: "HTTP 429",
       answers: [],
     },
@@ -57,6 +58,7 @@ it("applies a rate-limit hold only to the affected ATS and expires it from the o
     claim(),
     {
       status: "BLOCKED",
+      reason: "The application requires an account.",
       evidence: "Application requires an account",
       answers: [],
     },
@@ -132,6 +134,7 @@ it("re-queues only eligible pre-click code attempts and preserves the old outcom
     retry,
     {
       status: "MANUAL",
+      reason: "The application requires a candidate attestation.",
       evidence: "Manual review needed",
       answers: [],
     },
@@ -197,15 +200,24 @@ it("restores the worker count and drains workers before restarting an overloaded
     );
     expect(prompt).toContain("`jaf browser start` your first Bash call");
     expect(prompt).toContain("Use the file tools");
+    const firstScratch = join(temp.workspace.root, "workers", "w1", "tmp");
+    const secondScratch = join(temp.workspace.root, "workers", "w2", "tmp");
+    expect(prompt).toContain(JSON.stringify(firstScratch));
     expect(launch.mock.calls[0]?.[0]).toMatchObject({
+      cwd: temp.workspace.root,
       permission: workersSchema.parse({}).permission,
       env: {
         JAF_WORKER: "w1",
         JAF_HOME: temp.workspace.root,
+        JAF_WORKER_TMP: firstScratch,
         JAF_CDP_URL: firstEndpoint,
       },
     });
     expect(launch.mock.calls[1]?.[0].env?.JAF_WORKER).toBe("w2");
+    expect(launch.mock.calls[1]?.[0].env?.JAF_WORKER_TMP).toBe(secondScratch);
+    const answers = join(firstScratch, "answers-1.json");
+    writeFileSync(answers, "[]");
+    writeFileSync(join(secondScratch, "edits-2.json"), "[]");
     // The packaged skill sits outside the workspace cwd.
     expect(launch.mock.calls[0]?.[0].readDirs).toEqual([dirname(skill)]);
     // Workers run `jaf` from PATH even when only a source build exists.
@@ -217,9 +229,12 @@ it("restores the worker count and drains workers before restarting an overloaded
     await vi.waitFor(() => expect(launch).toHaveBeenCalledTimes(4));
     expect(browser.restart).toHaveBeenCalledOnce();
     expect(launch.mock.calls[2]?.[0].env?.JAF_CDP_URL).toBe(secondEndpoint);
+    expect(existsSync(answers)).toBe(false);
     store.setStopped(true);
     await done;
     expect(children).toBe(0);
+    expect(existsSync(firstScratch)).toBe(false);
+    expect(existsSync(secondScratch)).toBe(false);
     expect(report).toHaveBeenLastCalledWith([]);
   } finally {
     abort.abort();
@@ -335,7 +350,12 @@ it("limits pre-click verification retries and records NEEDS_USER", async () => {
       expect(store.getAttempt(attempt)?.status).toBe("AWAITING_CODE");
     } else {
       expect(result.needs_user).toEqual([attempt]);
-      expect(store.getAttempt(attempt)?.status).toBe("NEEDS_USER");
+      expect(store.getAttempt(attempt)).toMatchObject({
+        status: "NEEDS_USER",
+        reason: expect.stringContaining(
+          "Verification still needs the candidate",
+        ),
+      });
       expect(store.getJob(job.id)?.status).toBe("done");
       expect(store.previewQueue(caps, 1).jobs).toEqual([]);
     }
@@ -352,6 +372,10 @@ it.each(["held", "daily", "company", "stopped"] as const)(
         claim(),
         {
           status: condition === "held" ? "BLOCKED" : "SUBMITTED",
+          reason:
+            condition === "held"
+              ? "Application page returned HTTP 429."
+              : undefined,
           evidence: condition === "held" ? "HTTP 429" : "Received",
           answers: [],
         },

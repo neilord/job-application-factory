@@ -159,15 +159,29 @@ export const answerSchema = z.strictObject({
   field_type: text,
 });
 
-export const recordSchema = z.strictObject({
-  status: z.enum(recordStatuses),
-  answers: z.array(answerSchema),
-  evidence: text,
-  cv_variant: text.optional(),
-  cv_path: text.optional(),
-  screenshot_path: text.optional(),
-  confirmation_url: httpUrl.optional(),
-});
+export function requiresRecordReason(status: string): boolean {
+  return status === "MANUAL" || status === "NEEDS_USER" || status === "BLOCKED";
+}
+
+export const recordSchema = z
+  .strictObject({
+    status: z.enum(recordStatuses),
+    answers: z.array(answerSchema),
+    evidence: text,
+    reason: text.optional(),
+    cv_variant: text.optional(),
+    cv_path: text.optional(),
+    screenshot_path: text.optional(),
+    confirmation_url: httpUrl.optional(),
+  })
+  .refine(
+    ({ status, reason }) =>
+      !requiresRecordReason(status) || reason !== undefined,
+    {
+      path: ["reason"],
+      message: "A reason is required for MANUAL, NEEDS_USER, and BLOCKED.",
+    },
+  );
 
 export const skipSchema = z.strictObject({
   reason: z.enum(skipReasons),
@@ -229,7 +243,7 @@ export interface Attempt {
   claimed_at: string;
   released_at: string | null;
   status: OutcomeStatus | null;
-  reason: SkipReason | null;
+  reason: string | null;
   snapshot_id: number | null;
   cv_variant: string | null;
   cv_path: string | null;
@@ -334,7 +348,7 @@ export interface ApplicationHistoryRow {
   url: string;
   location: string | null;
   status: OutcomeStatus | "claimed" | "reclaimed";
-  reason: SkipReason | null;
+  reason: string | null;
   submitted_at: string | null;
   confirmation_text: string | null;
   confirmation_url: string | null;

@@ -693,7 +693,7 @@ it("drops legacy application aliases while retaining the saved posting URL and e
   const company = "Orbit Systems";
   const employerId = "identifier:orbit systems:orb-1234";
   const originalKey = "url:jobs.orbit.example/opening/original";
-  seedLegacyDatabase(temp.workspace.db, 13, (db) => {
+  seedLegacyDatabase(temp.workspace.db, 14, (db) => {
     db.exec(`
       INSERT INTO boards (id, ats, slug, company, url, added_by)
       VALUES (1, 'posting-scout', 'orbit systems', 'Orbit Systems',

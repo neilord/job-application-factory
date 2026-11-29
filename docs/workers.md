@@ -97,6 +97,11 @@ verification codes and links are redacted, and transcripts may still contain
 secrets or private application data. Agent CLIs can also keep their own
 session records. Keep the workspace private.
 
+Each worker writes temporary edit and answer JSON in
+`<workspace>/workers/<name>/tmp/`. The supervisor creates the directory,
+exports it as `JAF_WORKER_TMP`, and removes it when the worker exits.
+The directory is disposable if the supervisor is killed before cleanup.
+
 ## Permissions
 
 Set the mode in `preferences.yaml` under `workers.permission`. When the
@@ -111,8 +116,9 @@ run `jaf workers start` from a normal terminal.
   its filesystem and network policy. [Codex configuration reference](https://developers.openai.com/codex/config-reference)
 - For **Claude in `scoped` mode**, `dontAsk` denies actions that would prompt.
   The worker pre-approves `jaf` Bash commands and workspace file writes so the
-  built-in browser and form commands can run and the agent can save answer
-  JSON. Existing user and managed rules can affect access.
+  built-in browser and form commands can run and the agent can save edit and
+  answer JSON in its scratch directory under the workspace. Existing user
+  and managed rules can affect access.
   [Claude Code permissions](https://code.claude.com/docs/en/permissions)
 - **`safe`** uses the agent CLI's configured permissions. Run interactively
   or configure approvals in the selected agent before relying on it in the

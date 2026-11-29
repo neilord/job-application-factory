@@ -5,6 +5,7 @@ import {
   lstatSync,
   mkdirSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
@@ -240,6 +241,8 @@ export async function supervise({
   function launchWorker(name: string, endpoint: string) {
     const start = performance.now();
     const launchedAt = new Date().toISOString();
+    const scratch = join(workspace.root, "workers", name, "tmp");
+    mkdirSync(scratch, { recursive: true, mode: 0o700 });
     const run = launch({
       agent: settings.agent,
       ...(settings.model ? { model: settings.model } : {}),
@@ -258,14 +261,15 @@ export async function supervise({
       prompt: [
         `Read and follow the packaged application skill at ${JSON.stringify(skill)}.`,
         `Use JAF_WORKER (${name}) for claims. JAF_HOME is ${JSON.stringify(workspace.root)}. Use the workspace browser at JAF_CDP_URL.`,
+        `Save all temporary edit and answer JSON in JAF_WORKER_TMP (${JSON.stringify(scratch)}). Pass absolute paths to jaf.`,
         ...(settings.agent === "claude" && settings.permission === "scoped"
           ? [
               "Scoped Claude Code permits standalone jaf Bash calls. After reading the skill, make `jaf browser start` your first Bash call. Use the worker name and paths given above as literal arguments. Use the file tools to read workspace files and write edit and answer JSON. Skip shell preflight commands and pipelines.",
             ]
           : []),
         "Use jaf from PATH for shell commands. Keep the claim token returned by next and pass --claim-token to guarded commands.",
-        "Follow the skill's authorization and submit safeguards. If the site rate-limits a claim, stop on that site and record BLOCKED with the observed rate-limit evidence. Exit when the queue is empty or the workspace is stopped.",
-        "Each claim reports rehearsal. When it is true, follow the skill's rehearsal rules: fill and review the whole form but never submit, send, or click a final submit control, then run jaf form check and record DRAFTED with a screenshot and evidence only when its required_unanswered list is empty (otherwise answer them, or record NEEDS_USER naming them). jaf refuses mark-click and form submit with REHEARSAL; never work around it.",
+        "Follow the skill's authorization and submit safeguards. For MANUAL, NEEDS_USER, and BLOCKED, pass --reason naming the field or step and what blocked it. If the site rate-limits a claim, stop on that site and record BLOCKED with the observed rate-limit evidence. Exit when the queue is empty or the workspace is stopped.",
+        "Each claim reports rehearsal. When it is true, follow the skill's rehearsal rules: fill and review the whole form but never submit, send, or click a final submit control, then run jaf form check and record DRAFTED with a screenshot and evidence only when its required_unanswered list is empty (otherwise answer them, or record NEEDS_USER with --reason naming them). jaf refuses mark-click and form submit with REHEARSAL; never work around it.",
       ].join("\n"),
       cwd: workspace.root,
       ...(settings.log_transcripts
@@ -278,6 +282,7 @@ export async function supervise({
           .join(delimiter),
         JAF_WORKER: name,
         JAF_HOME: workspace.root,
+        JAF_WORKER_TMP: scratch,
         JAF_CDP_URL: endpoint,
         JAF_CLAIM_TOKEN: "",
         ...(session ? { JAF_WORKER_SESSION: session } : {}),
@@ -323,6 +328,13 @@ export async function supervise({
           lifecycle(name, `${name} failed. ${describeError(error)}`),
       )
       .finally(() => {
+        try {
+          rmSync(scratch, { recursive: true, force: true, maxRetries: 3 });
+        } catch (error) {
+          log(
+            `Could not remove ${name}'s scratch directory. ${describeError(error)}`,
+          );
+        }
         const worker = workers.get(name);
         if (worker) worker.exited = true;
         reclaimExited();

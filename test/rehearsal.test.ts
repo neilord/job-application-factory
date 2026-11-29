@@ -201,6 +201,7 @@ describe("rehearsal mode", () => {
       second.attempt_id,
       {
         status: "NEEDS_USER",
+        reason: "The candidate needs to confirm their earliest start date.",
         evidence: "Required question needs the candidate: When can you start?",
         answers,
       },
@@ -372,7 +373,12 @@ describe("rehearsal mode", () => {
     vi.setSystemTime(new Date("2026-03-01T10:31:00.000Z"));
     await store.record(
       three.attempt_id,
-      { ...drafted, status: "NEEDS_USER", evidence: "Account required." },
+      {
+        ...drafted,
+        status: "NEEDS_USER",
+        reason: "The application requires the candidate to sign in.",
+        evidence: "Account required.",
+      },
       { worker },
     );
 

@@ -91,8 +91,10 @@ export * from "./timing.js";
 export * from "./types.js";
 
 type JobRow = Omit<Job, "score_breakdown"> & { score_breakdown: string };
-type AttemptState = Omit<Attempt, "rehearsal"> & {
+type AttemptState = Omit<Attempt, "rehearsal" | "reason"> & {
   rehearsal: number;
+  reason: SkipReason | null;
+  record_reason: string | null;
   needs_rescreen: number;
   cv_attachment_pending: number;
   worker_session: string | null;
@@ -113,7 +115,8 @@ interface CvAttachment {
 
 interface Completion {
   status: OutcomeStatus;
-  reason?: SkipReason;
+  skip_reason?: SkipReason;
+  record_reason?: string | undefined;
   evidence: string;
   answers?: AnswerInput[];
   cv_variant?: string | undefined;
@@ -133,10 +136,16 @@ function publicAttempt({
   required_unanswered: _unanswered,
   form_checked_at: _checked,
   cv_attachment_scope: _scope,
+  reason,
+  record_reason,
   rehearsal,
   ...attempt
 }: AttemptState): Attempt {
-  return { ...attempt, rehearsal: Boolean(rehearsal) };
+  return {
+    ...attempt,
+    reason: record_reason ?? reason,
+    rehearsal: Boolean(rehearsal),
+  };
 }
 
 // The saved lists are keyed by the form URL each came from, so a check of
@@ -1259,7 +1268,8 @@ export class Store {
       SELECT a.id AS attempt_id, j.id AS job_id, b.company, j.company_norm,
         j.title, j.url, j.location,
         COALESCE(a.status, CASE WHEN a.released_at IS NULL THEN 'claimed' ELSE 'reclaimed' END) AS status,
-        a.reason, a.submitted_at, a.confirmation_text, a.confirmation_url,
+        COALESCE(a.record_reason, a.reason) AS reason,
+        a.submitted_at, a.confirmation_text, a.confirmation_url,
         a.cv_variant, a.cv_path, a.cv_attachment_path, a.cv_sha256,
         s.description, s.fetched_at AS snapshot_fetched_at,
         (SELECT json_group_array(json_object(
@@ -1553,14 +1563,17 @@ export class Store {
     return transaction(
       this.db,
       () => {
-        // setup status reads databases read-only, possibly before migration 008.
-        const liveAttempt = this.db
-          .prepare(
-            "SELECT 1 FROM pragma_table_info('attempts') WHERE name = 'rehearsal'",
-          )
-          .get()
+        // setup status can read databases with pending migrations.
+        const columns = this.db
+          .prepare("SELECT name FROM pragma_table_info('attempts')")
+          .all()
+          .map(({ name }) => name);
+        const liveAttempt = columns.includes("rehearsal")
           ? "rehearsal = 0"
           : "1";
+        const reason = columns.includes("record_reason")
+          ? "COALESCE(record_reason, reason)"
+          : "reason";
         const history = this.db
           .prepare(`
         SELECT (EXISTS (SELECT 1 FROM board_postings) OR EXISTS (
@@ -1592,7 +1605,7 @@ export class Store {
           this.dailyUsage(now) >= caps.daily;
         const lastSupervised = this.db
           .prepare(`
-          SELECT COALESCE(status, 'reclaimed') AS status, reason
+          SELECT COALESCE(status, 'reclaimed') AS status, ${reason} AS reason
           FROM attempts WHERE released_at IS NOT NULL AND worker_session IS NULL
           ORDER BY id DESC LIMIT 1
         `)
@@ -1954,7 +1967,11 @@ export class Store {
     owner?: ClaimOwner,
     holdMinutes = 30,
   ): Promise<Attempt & { warnings?: string[] }> {
-    const data = validate(recordSchema, input, "application record");
+    const { reason, ...data } = validate(
+      recordSchema,
+      input,
+      "application record",
+    );
     const current = this.requireActiveAttempt(attemptId);
     this.requireOwner(current, owner);
     this.requireRecordable(current, data.status);
@@ -1977,6 +1994,7 @@ export class Store {
       data.cv_path === undefined ? undefined : resolve(data.cv_path);
     const completion: Completion = {
       ...data,
+      record_reason: reason,
       cv_path: cvPath,
       screenshot_path:
         data.screenshot_path === undefined
@@ -2021,7 +2039,7 @@ export class Store {
       attemptId,
       {
         status: "SKIPPED",
-        reason,
+        skip_reason: reason,
         evidence: note,
       },
       owner,
@@ -2233,7 +2251,7 @@ export class Store {
         WHERE id = ?
       `);
       const exhausted = this.db.prepare(
-        "UPDATE attempts SET status = 'NEEDS_USER' WHERE id = ?",
+        "UPDATE attempts SET status = 'NEEDS_USER', record_reason = ? WHERE id = ?",
       );
       for (const {
         id,
@@ -2243,7 +2261,10 @@ export class Store {
         prior_attempts,
       } of attempts) {
         if (prior_attempts >= maxRetries) {
-          exhausted.run(id);
+          exhausted.run(
+            "Verification still needs the candidate after automatic retries were exhausted.",
+            id,
+          );
           this.event(at, "supervisor", "attempt.code_retry_exhausted", id, {
             job_id,
           });
@@ -2362,7 +2383,7 @@ export class Store {
       status: "COALESCE(a.status, 'claimed')",
       ats: "j.ats",
       day: "substr(COALESCE(a.submitted_at, a.released_at, a.claimed_at), 1, 10)",
-      reason: "a.reason",
+      reason: "COALESCE(a.record_reason, a.reason)",
       company: "j.company_norm",
     } as const;
     const key = by === undefined ? "NULL" : groups[by];
@@ -2428,11 +2449,17 @@ export class Store {
       const submitted = data.status === "SUBMITTED";
       const rehearsal = this.rehearsalAttempt(attempt);
       const rateLimited =
-        data.status === "BLOCKED" && rateLimitReason.test(data.evidence);
+        data.status === "BLOCKED" &&
+        (rateLimitReason.test(data.evidence) ||
+          rateLimitReason.test(data.record_reason ?? ""));
+      const recordReason =
+        data.record_reason === undefined
+          ? null
+          : confirmationEvidence(data.record_reason);
       const updated = this.db
         .prepare(`
         UPDATE attempts
-        SET released_at = ?, status = ?, reason = ?, cv_variant = ?, cv_path = ?, cv_sha256 = ?,
+        SET released_at = ?, status = ?, reason = ?, record_reason = ?, cv_variant = ?, cv_path = ?, cv_sha256 = ?,
           confirmation_text = ?, confirmation_url = ?, screenshot_path = ?, submitted_at = ?, ats_rate_limited = ?,
           rehearsal = ?
         WHERE id = ?
@@ -2441,7 +2468,8 @@ export class Store {
         .get(
           at,
           data.status,
-          data.reason ?? null,
+          data.skip_reason ?? null,
+          recordReason,
           data.cv_variant ?? null,
           data.cv_path ?? attempt.cv_path,
           data.cv_sha256 ?? attempt.cv_sha256,
@@ -2492,7 +2520,7 @@ export class Store {
       this.event(at, attempt.worker, "attempt.recorded", attemptId, {
         job_id: attempt.job_id,
         status: data.status,
-        reason: data.reason ?? null,
+        reason: recordReason ?? data.skip_reason ?? null,
         ...(rehearsal && { rehearsal }),
       });
       // Rehearsal ended while this attempt was in flight.
