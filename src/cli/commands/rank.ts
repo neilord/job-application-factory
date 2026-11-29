@@ -35,8 +35,8 @@ export const command: CommandDefinition = {
     preferences.favorites = preferences.favorites.map(normalizeCompany);
     const residence = candidate(workspace);
     return withStore((store) =>
-      store.rankJobs((job, description, now) =>
-        rankJob(job, description, preferences, now, residence),
+      store.rankJobs((job, description, now, findings) =>
+        rankJob(job, description, preferences, now, residence, findings),
       ),
     );
   },

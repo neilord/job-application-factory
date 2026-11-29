@@ -108,6 +108,13 @@ or profile links they want used. Read it and draft `profile.yaml`:
 - `education[]` and `experience_claims[]`. Each claim needs `evidence`; point
   to the CV line or document it comes from.
 - `languages[]` from the CV, if listed.
+- `skills[]`: the core technologies, domains, and credentials the CV
+  evidences, one short entry each, such as `TypeScript`, `REST API
+  integrations`, or `Hospital pharmacy`. Screening's agent fit review
+  compares each posting's mandatory requirements against them, so list only
+  skills the CV or the user can back up, and keep qualifiers such as
+  "basic". Without skills the fit review judges from the other facts alone,
+  and `jaf doctor` and `setup status` warn.
 - `canonical_cv_source: cv.yaml`.
 
 Then show the user the drafted facts and ask them to confirm or correct each
@@ -289,6 +296,24 @@ non-English postings that pass the local rules and uses the configured agent's
 usage allowance. `queue` flags these jobs for the worker to check on the live
 posting, and `park` keeps them out of the queue.
 
+Explain `screening.fit_review`. The default `agent` has the configured agent
+review every posting that passes the local rules before it can be ranked,
+judging like a recruiter whether the candidate should spend an application
+on it. Each posting gets one verdict: `apply` ranks normally, `borderline`
+stays eligible with a `fit` flag and ranks below every `apply` posting of the
+same role family, and `no` (a different job family, a level clearly outside
+the seniority range, a decisive must-have skill or domain the profile gives
+no evidence for, or an unmet eligibility condition) parks it under `fit`.
+The agent may also add eligibility findings the local rules missed. It costs one
+agent call per `screening.agent_batch_size` postings, at most
+`screening.agent_limit` postings per run, and reviews are cached, so later
+runs only review new or changed postings. Until a posting is reviewed it
+stays out of the queue. `agent` also turns on extra local rule coverage
+(CEFR language levels, "right to work in <place> is required", years without
+the word "experience", "Distinguished" titles). `off` ranks rule-passing
+postings directly and screens with the local rules exactly as before. Make sure
+`skills` in `profile.yaml` is filled before the first screen.
+
 Before writing `preferences.yaml`, show the user the exact field names and
 values you plan to set. Mark each value as **from you** or **my suggestion**.
 Write only values the user supplied and suggestions they explicitly approve.
@@ -374,7 +399,9 @@ screening and ranking flow. See the [manual posting commands](../../docs/CONTRAC
 ## queue
 
 Run `jaf screen --summary --json`. Its `gate_summary` counts parked postings
-by failing gate, and `near_misses` lists the titles parked only because no
+by failing gate (`fit` comes from the agent fit review's `no` verdicts; if
+`agent_remaining` is above zero, run it again to review the rest), and
+`near_misses` lists the titles parked only because no
 role family matched. Each entry's `relevance` lists the words it shares
 with a role family title or synonym, ignoring function and seniority words.
 Entries sort by the number of shared words, then by count, so a title

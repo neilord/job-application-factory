@@ -13,7 +13,7 @@ import {
   titleQualifiers,
 } from "../src/matching.js";
 import { screenJob } from "../src/prescreen/index.js";
-import { rankJob } from "../src/rank/index.js";
+import { fitFlagPenalty, rankJob } from "../src/rank/index.js";
 import { atsSchema } from "../src/registry/schema.js";
 import type { Job } from "../src/store/types.js";
 
@@ -54,11 +54,34 @@ const job: Job = {
   status: "new",
 };
 
+it("defaults and validates the optional profile skills", () => {
+  const { skills: _skills, ...withoutSkills } = profiles;
+  expect(profileSchema.parse(withoutSkills).skills).toEqual([]);
+  expect(
+    profileSchema.parse({
+      ...profiles,
+      skills: [" TypeScript ", "Library catalog search"],
+    }).skills,
+  ).toEqual(["TypeScript", "Library catalog search"]);
+  for (const skills of [
+    [""],
+    ["  "],
+    ["TypeScript", "typescript"],
+    "TypeScript",
+    [42],
+    ["x".repeat(121)],
+  ])
+    expect(profileSchema.safeParse({ ...profiles, skills }).success).toBe(
+      false,
+    );
+});
+
 it("defaults and validates the optional screening preferences", () => {
   expect(
     preferencesSchema.parse({ ...preferences, screening: undefined }).screening,
   ).toEqual({
     non_english: "agent",
+    fit_review: "agent",
     unknown_sponsorship: "queue",
     agent_batch_size: 10,
     agent_limit: 50,
@@ -67,6 +90,8 @@ it("defaults and validates the optional screening preferences", () => {
   });
   for (const screening of [
     { non_english: "unknown" },
+    { fit_review: "queue" },
+    { fit_review: null },
     { unknown_sponsorship: "agent" },
     { agent_batch_size: 0 },
     { agent_batch_size: 26 },
@@ -572,6 +597,70 @@ describe("prescreen gates", () => {
     },
   );
 
+  it("ranks every borderline fit verdict below every apply of the same role family", () => {
+    const now = new Date("2026-01-02T00:00:00Z");
+    const plain = rankJob(job, "", preferences, now, undefined, [
+      { gate: "eligibility", result: "pass" },
+      { gate: "authorization", result: "flag" },
+      // Legacy v1 fit gates no longer carry a penalty.
+      { gate: "skills", result: "flag" },
+    ]);
+    expect(plain.score_breakdown).not.toHaveProperty("fit_flag");
+    const penalty = fitFlagPenalty(preferences);
+    // Example weights: geography 2 + freshness 1, plus one.
+    expect(penalty).toBe(4);
+    const flagged = rankJob(job, "", preferences, now, undefined, [
+      { gate: "fit", result: "flag" },
+      { gate: "years", result: "flag" },
+    ]);
+    expect(flagged.score).toBe(plain.score - penalty);
+    expect(flagged.score_breakdown).toMatchObject({ fit_flag: -penalty });
+
+    // The extreme case, with a negative weight: a borderline posting with
+    // every other signal at its best still ranks below an apply posting of
+    // the same family with every other signal at its worst.
+    const weighted = {
+      ...preferences,
+      ranking_weights: {
+        role_family: 3,
+        geography: 2,
+        work_mode: -1.5,
+        stack: 1,
+        domain: 0.5,
+        favorite: 2,
+        freshness: 1,
+      },
+      ranking_terms: { stack: ["TypeScript"], domain: ["catalog"] },
+      favorites: ["example company"],
+      work_modes: ["remote" as const],
+    };
+    expect(fitFlagPenalty(weighted)).toBe(9);
+    const best = rankJob(
+      { ...job, work_mode: "onsite", location: "New York, United States" },
+      "TypeScript catalog",
+      weighted,
+      now,
+      undefined,
+      [{ gate: "fit", result: "flag" }],
+    );
+    const worst = rankJob(
+      {
+        ...job,
+        company_norm: "other company",
+        work_mode: "remote",
+        location: "Tokyo, Japan",
+        first_seen_at: "2025-01-01T00:00:00.000Z",
+      },
+      "",
+      weighted,
+      now,
+    );
+    expect(best.score_breakdown.matched_role_family).toBe(
+      worst.score_breakdown.matched_role_family,
+    );
+    expect(best.score).toBeLessThan(worst.score);
+  });
+
   it("uses explainable weighted signals and UTC-day freshness", () => {
     const result = rankJob(
       job,
@@ -910,6 +999,209 @@ describe("adversarial eligibility calibration", () => {
     expect(
       screenJob({ ...job, location: "Remote" }, "No visa sponsorship.", config),
     ).toMatchObject([{ gate: "sponsorship", result: "flag" }]);
+  });
+
+  describe("requirement wording from reviewed postings", () => {
+    const gates = (description: string, posting: Partial<Job> = {}) =>
+      screenJob({ ...job, ...posting }, description, config).map(
+        ({ gate, result }) => `${gate}:${result}`,
+      );
+
+    it.each([
+      "Requirements:\n- You are fluent in German (C1+) and English",
+      "You are fluent in both German and English.",
+      "Requirements:\n- German C2",
+      "C1 German is a must.",
+      "Fluency in German is required.",
+    ])("fails a required language level the candidate lacks: %s", (text) => {
+      expect(gates(text)).toEqual(["language:fail"]);
+    });
+
+    it.each([
+      "Nice to have:\n- Fluent in German (C1)",
+      "German (C1) is a plus.",
+      "Our team is fluent in German and English.",
+      "We are a B2B German market leader.",
+      "You are fluent in English (C1).",
+    ])("passes language wording that requires nothing missing: %s", (text) => {
+      expect(gates(text)).toEqual(["eligibility:pass"]);
+    });
+
+    it("fails a required right to work in the country of application", () => {
+      const text =
+        "Full right to work in the country of application is required.";
+      expect(gates(text, { location: "Toronto, Canada" })).toEqual([
+        "authorization:fail",
+      ]);
+      expect(gates(text)).toEqual(["eligibility:pass"]);
+      expect(gates("Right to work in Canada is required.")).toEqual([
+        "authorization:fail",
+      ]);
+      expect(
+        gates(
+          "You value the right to work in a team where ownership is essential.",
+          { location: "Toronto, Canada" },
+        ),
+      ).toEqual(
+        gates("Maintain the catalog.", { location: "Toronto, Canada" }),
+      );
+    });
+
+    it.each([
+      "Requirements:\n- 8+ years in solutions architecture, consulting or engineering",
+      "Ideally 8 to 11 years of related experience",
+      "A minimum of 8 years in software engineering.",
+      "At least 6 years building distributed systems.",
+      "You have 6 years as a backend engineer.",
+    ])("fails years beyond max_years_required: %s", (text) => {
+      expect(gates(text)).toEqual(["years:fail"]);
+    });
+
+    it.each([
+      "Nice to have:\n- 8+ years in fintech",
+      "8+ years in fintech is a plus.",
+      "With 15 years in the market, Example Co builds catalog tools.",
+      "With 20+ years in business, our company leads the field.",
+      "We have been building catalogs for 20 years.",
+      "Founded 20 years ago, we have 10 years in the market.",
+      "Requirements:\n- 5+ years in software engineering",
+      "8 years in a row we were named a great workplace.",
+    ])(
+      "passes years wording that requires nothing beyond the limit: %s",
+      (text) => {
+        expect(gates(text)).toEqual(["eligibility:pass"]);
+      },
+    );
+
+    it("flags rather than parks a clearance the posting only prefers", () => {
+      expect(gates("Ideally you hold an active SC clearance.")).toEqual([
+        "clearance:flag",
+      ]);
+      expect(gates("Active DV clearance is highly preferred.")).toEqual([
+        "eligibility:pass",
+      ]);
+      expect(gates("You must hold an active SC clearance.")).toEqual([
+        "clearance:fail",
+      ]);
+    });
+
+    it.each([
+      "Staff Software Engineer",
+      "Principal Software Engineer",
+      "Distinguished Software Engineer",
+    ])("parks %s above a senior maximum", (title) => {
+      expect(gates("Maintain the catalog.", { title })).toEqual([
+        "seniority:fail",
+      ]);
+    });
+
+    it.each([
+      "Requirements:\n- Fluent in English; German C1 is an advantage",
+      "Requirements:\n- German C1 would be beneficial",
+      "Ideally fluent in German.",
+      "Requirements:\n- Ideally German (C1)",
+      "The team is fluent in German and English.",
+      "You will work with clients who are fluent in German.",
+      "We support you to reach German B2 within your first year.",
+      "Bonus points:\n- Fluent in German (C1)",
+      "German (B2+) would be a plus",
+    ])(
+      "passes optional, offered or third-party language wording: %s",
+      (text) => {
+        expect(gates(text)).toEqual(["eligibility:pass"]);
+      },
+    );
+
+    it("keeps a required language next to an optional one", () => {
+      expect(gates("Fluent in German (C1), English is an advantage.")).toEqual([
+        "language:fail",
+      ]);
+      expect(gates("Fluent German required, French is an advantage")).toEqual([
+        "language:fail",
+      ]);
+    });
+
+    it.each([
+      "Join a team with 30+ years in healthcare.",
+      "The role reports to a leader with 12+ years in product.",
+      "You will join engineers who have 10+ years in distributed systems.",
+      "Requirements:\n- 4+ years in software engineering\n- Experience at a company with 10+ years in SaaS",
+      "Requirements:\n- 8+ years in software engineering is an advantage",
+      "Experience:\n- 10+ years in tech would be great",
+      "Requirements:\n- Ideally 6+ years in solutions architecture; we welcome candidates with less",
+      "Preferably 8+ years in solutions architecture",
+      "8+ years in backend engineering, or equivalent practical experience",
+    ])("passes years that describe others or are optional: %s", (text) => {
+      expect(gates(text)).toEqual(["eligibility:pass"]);
+    });
+
+    it("fails years the candidate is the subject of", () => {
+      expect(gates("Candidates with 8+ years in backend engineering.")).toEqual(
+        ["years:fail"],
+      );
+      expect(
+        gates("Requirements:\n- Proven 8+ years in backend engineering"),
+      ).toEqual(["years:fail"]);
+    });
+
+    it("needs the requirement word to end the right-to-work clause", () => {
+      const london = { location: "London, United Kingdom" };
+      expect(gates("Right to work in the UK is required.", london)).toEqual([
+        "authorization:fail",
+      ]);
+      expect(
+        gates(
+          "Candidates with the right to work in the UK are required to bring ID on day one.",
+          london,
+        ),
+      ).toEqual(gates("Maintain the catalog.", london));
+      expect(
+        gates(
+          "The right to work in the EU is essential to our mission of free movement.",
+          { location: "Berlin, Germany" },
+        ),
+      ).toEqual(
+        gates("Maintain the catalog.", { location: "Berlin, Germany" }),
+      );
+    });
+
+    it("screens exactly as before the fit review when it is off", () => {
+      const off = {
+        ...config,
+        preferences: {
+          ...config.preferences,
+          screening: { ...config.preferences.screening, fit_review: "off" },
+        },
+      } as typeof config;
+      const offGates = (description: string, posting: Partial<Job> = {}) =>
+        screenJob({ ...job, ...posting }, description, off).map(
+          ({ gate, result }) => `${gate}:${result}`,
+        );
+      expect(
+        offGates("Right to work in the UK is required.", {
+          location: "London, United Kingdom",
+        }),
+      ).toEqual(["screening/unknown_sponsorship:flag"]);
+      expect(offGates("Ideally you hold an active SC clearance.")).toEqual([
+        "clearance:fail",
+      ]);
+      for (const text of [
+        "Requirements:\n- You are fluent in German (C1+) and English",
+        "Requirements:\n- German C2",
+        "Requirements:\n- 8+ years in solutions architecture, consulting or engineering",
+        "A minimum of 8 years in software engineering.",
+      ])
+        expect(offGates(text)).toEqual(["eligibility:pass"]);
+      expect(
+        offGates("Maintain the catalog.", {
+          title: "Distinguished Software Engineer",
+        }),
+      ).toEqual(["eligibility:pass"]);
+      // Rules that predate the fit review still apply.
+      expect(offGates("Ideally 8 to 11 years of related experience")).toEqual([
+        "years:fail",
+      ]);
+    });
   });
 
   it("matches San Francisco, CA to the United States in screening and ranking", () => {

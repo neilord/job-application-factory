@@ -25,6 +25,7 @@ import {
   checkPrerequisites,
   cvVariantReferences,
   describeIssue,
+  fitReviewWarning,
   inspect,
   readConfiguredAgent,
   sponsorshipWarning,
@@ -236,6 +237,10 @@ export async function setupStatus(workspace: WorkspacePaths) {
     candidate && configured
       ? sponsorshipWarning(candidate, configured)
       : undefined;
+  const fitReview =
+    candidate && configured
+      ? fitReviewWarning(candidate, configured)
+      : undefined;
   const agent = hasDatabase
     ? (configured?.workers.agent ?? readConfiguredAgent(workspace))
     : undefined;
@@ -336,12 +341,15 @@ export async function setupStatus(workspace: WorkspacePaths) {
           "Edit profile.yaml with your information.",
       ),
       warnings: candidate
-        ? templateWarnings(
-            "profile",
-            candidate,
-            loadYamlConfig(templatePath("profile"), profileSchema),
-            profileFactKeys,
-          )
+        ? [
+            ...templateWarnings(
+              "profile",
+              candidate,
+              loadYamlConfig(templatePath("profile"), profileSchema),
+              profileFactKeys,
+            ),
+            ...(fitReview ? [fitReview] : []),
+          ]
         : [],
     },
     step(

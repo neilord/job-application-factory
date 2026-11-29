@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { command as discover } from "../src/cli/commands/discover.js";
@@ -139,6 +139,13 @@ describe("discovery review probes", () => {
 
   it("persists a sponsorship review flag without parking the job", async () => {
     prepareWorkspace(temp.workspace);
+    writeFileSync(
+      temp.workspace.preferences,
+      readFileSync(temp.workspace.preferences, "utf8").replace(
+        "fit_review: agent",
+        "fit_review: off",
+      ),
+    );
     const board = register({
       ats: "ashby",
       slug: "example",

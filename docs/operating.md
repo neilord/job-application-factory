@@ -90,7 +90,18 @@ the shipped template. If you stopped the workspace, setup reports
    are listed in the result without failing the run. Use `jaf jobs add` for matching postings from employer sites or
    job boards jaf cannot discover. Include the description. Run `jaf screen`
    to apply eligibility and preference gates, then `jaf rank` to score the
-   screened jobs. See the [manual posting commands](CONTRACTS.md#manual-postings-and-queue-review).
+   screened jobs. By default (`screening.fit_review: agent`) screening also
+   has the configured agent review every posting that passes the rules for
+   an apply, borderline, or no fit verdict, one call per `agent_batch_size` postings and
+   at most `agent_limit` per run, with each review cached. Postings awaiting
+   that review stay out of the queue, including after `jaf screen --no-agent`
+   or when the agent is unavailable; run `jaf screen` again until
+   `agent_remaining` is 0. The first `jaf screen` after upgrading to the fit
+   review, or after editing skills, role families, seniority, `about_me`,
+   education, experience claims or the CV headline, sends every
+   rule-passing posting back for review, so the queue empties and refills
+   over several runs. Fill `skills` in `profile.yaml` so the review has
+   something to compare against. See the [manual posting commands](CONTRACTS.md#manual-postings-and-queue-review).
 8. **Inspect the queue.** Run `jaf queue` to preview jobs eligible for a
    claim and review them with the candidate. Dismiss individual jobs with
    `jaf jobs dismiss <job_id> --reason <text>`. Review them with

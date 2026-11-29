@@ -86,7 +86,7 @@ function previousFindings(id: number) {
 it.each(["queue", "park"] as const)(
   "applies the %s mode after the existing rules",
   async (mode) => {
-    configure({ non_english: mode });
+    configure({ non_english: mode, fit_review: "off" });
     const foreign = add(postings.de, "german");
     const mixed = add(
       `${postings.de}\nApplicants must have 8 years of experience.`,
@@ -295,6 +295,9 @@ it("prioritizes multilingual requirements after the opening and caches partial c
   const opening = postings.de;
   const filler = `\n${`${postings.de}\n`.repeat(28)}`;
   const description = [opening, ...requirements].join(`${filler}\n\n`);
+  // The eligibility-only review's excerpt; fit-review excerpts are in
+  // fit-review.test.ts.
+  configure({ fit_review: "off" });
   const id = add(description, "long-with-requirements");
   const quote = requirements.at(-1);
   vi.stubEnv(
@@ -336,7 +339,7 @@ it("prioritizes multilingual requirements after the opening and caches partial c
 });
 
 it("batches reviews, limits each run, caps posting length, and caches an empty result", async () => {
-  configure({ agent_batch_size: 2, agent_limit: 3 });
+  configure({ agent_batch_size: 2, agent_limit: 3, fit_review: "off" });
   const ids = [
     add(`${postings.es}\n`.repeat(40), "long"),
     add(postings.fr, "french"),
@@ -388,13 +391,13 @@ it("batches reviews, limits each run, caps posting length, and caches an empty r
 });
 
 it("withdraws a previously ready posting while --no-agent leaves review pending", async () => {
-  configure({ non_english: "queue" });
+  configure({ non_english: "queue", fit_review: "off" });
   const id = add(postings.de, "ready");
   await run();
   store.rankJobs(() => ({ score: 3, score_breakdown: {} }));
   expect(store.getJob(id)?.status).toBe("ready");
 
-  configure({ non_english: "agent" });
+  configure({ non_english: "agent", fit_review: "off" });
   expect(await run("--no-agent")).toMatchObject({
     screened: 0,
     agent_screened: 0,
@@ -463,7 +466,7 @@ it.each([
 ])(
   "keeps jobs unscreened if the fake agent reports %s",
   async (mode, reason) => {
-    configure({ agent_batch_size: 1 });
+    configure({ agent_batch_size: 1, fit_review: "off" });
     if (mode === "missing") vi.stubEnv("PATH", temp.workspace.root);
     else vi.stubEnv("JAF_TEST_AGENT_MODE", mode);
     const german = add(postings.de, "german");
@@ -474,7 +477,8 @@ it.each([
       screened: 1,
       agent_screened: 0,
       agent_remaining: 2,
-      agent_failed: 1,
+      // Unusable output is retried per posting until two fail in a row.
+      agent_failed: mode === "screen-incomplete" ? 2 : 1,
       warnings: [expect.stringContaining(reason)],
       unscreened: [german, french].map((job_id) => ({
         job_id,
@@ -492,7 +496,9 @@ it.each([
     );
     expect(store.getJob(german)?.status).toBe("new");
     expect(store.getJob(french)?.status).toBe("new");
-    expect(invocations()).toHaveLength(mode === "missing" ? 0 : 1);
+    expect(invocations()).toHaveLength(
+      mode === "missing" ? 0 : mode === "screen-incomplete" ? 2 : 1,
+    );
   },
 );
 

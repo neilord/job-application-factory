@@ -109,6 +109,15 @@ describe("compiled jaf CLI", () => {
     );
   }
 
+  // These tests exercise rule screening. The agent fit review has its own
+  // tests with fake agents, so screening here never reaches an agent on PATH.
+  function disableFitReview() {
+    const path = temp.workspace.preferences;
+    const source = readFileSync(path, "utf8");
+    expect(source).toContain("fit_review: agent");
+    writeFileSync(path, source.replace("fit_review: agent", "fit_review: off"));
+  }
+
   function prerequisiteEnv() {
     const fake = fakeAgents(temp.workspace.root);
     const chrome = process.platform === "win32" ? "chrome.exe" : "chromium";
@@ -621,6 +630,7 @@ describe("compiled jaf CLI", () => {
 
   it("validates manual flags and a whole JSON batch before adding postings", () => {
     run(["init"]);
+    disableFitReview();
     const path = join(temp.workspace.root, "posting.txt");
     writeFileSync(path, "  \n");
     const add = [
@@ -695,6 +705,7 @@ describe("compiled jaf CLI", () => {
 
   it("deduplicates manual jobs against discovery and shares company caps across sources", () => {
     run(["init"]);
+    disableFitReview();
     configureCandidate();
     const preferences = temp.workspace.preferences;
     writeFileSync(
@@ -815,6 +826,7 @@ describe("compiled jaf CLI", () => {
 
   it("summarizes parked gates and near misses, and trims output with --summary", () => {
     run(["init"]);
+    disableFitReview();
     configureCandidate();
     const ids: Record<string, number> = {};
     const file = join(temp.workspace.root, "seed.json");
@@ -1065,6 +1077,7 @@ describe("compiled jaf CLI", () => {
 
   it("dismisses across feed refreshes, preserves setup progress, and restores for screening", () => {
     run(["init"]);
+    disableFitReview();
     configureCandidate();
     const spec = {
       ats: "ashby",
@@ -1267,6 +1280,7 @@ describe("compiled jaf CLI", () => {
       variant,
     }) => {
       run(["init"]);
+      disableFitReview();
       configureCandidate();
       const { profile, preferences, root } = temp.workspace;
       const original = readFileSync(profile, "utf8");
@@ -1352,6 +1366,7 @@ describe("compiled jaf CLI", () => {
       copied: ["answers.yaml", "cv.yaml", "preferences.yaml", "profile.yaml"],
     });
     expect(run(["init"])).toMatchObject({ ok: true, copied: [] });
+    disableFitReview();
     configureCandidate();
     expect(run(["doctor"], 5, { ...temp.env, PATH: "" })).toMatchObject({
       error: {
@@ -1987,6 +2002,7 @@ describe("compiled jaf CLI", () => {
 
   it("screens, ranks, and claims a discovered posting, then invalidates changed inputs", async () => {
     run(["init"]);
+    disableFitReview();
     configureCandidate();
     const { profile } = temp.workspace;
     writeFileSync(
@@ -2122,6 +2138,7 @@ describe("compiled jaf CLI", () => {
 
   it("preserves configured company exclusions and favorites after alias normalization", () => {
     run(["init"]);
+    disableFitReview();
     const preferences = readFileSync(temp.workspace.preferences, "utf8")
       .replace("companies: []", 'companies: ["Example Labs, Inc."]')
       .replace("favorites: []", 'favorites: ["Other Example Ltd."]')

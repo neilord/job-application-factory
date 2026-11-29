@@ -53,6 +53,25 @@ export const profileSchema = z.strictObject({
     }),
   ),
   experience_claims: z.array(z.strictObject({ claim: text, evidence: text })),
+  // Core technologies, domains and credentials the CV evidences. The agent
+  // fit review compares mandatory posting requirements against them.
+  skills: z
+    .array(text.max(120))
+    .max(200)
+    .default([])
+    .superRefine((skills, context) => {
+      const seen = new Set<string>();
+      for (const [index, skill] of skills.entries()) {
+        const key = skill.toLowerCase();
+        if (seen.has(key))
+          context.addIssue({
+            code: "custom",
+            path: [index],
+            message: "Skills must be unique (case-insensitive).",
+          });
+        seen.add(key);
+      }
+    }),
   salary: z.strictObject({
     expectations: z.record(
       text,
@@ -135,6 +154,7 @@ export const workersSchema = z.strictObject({
 
 const screeningSchema = z.strictObject({
   non_english: z.enum(["agent", "queue", "park"]).default("agent"),
+  fit_review: z.enum(["agent", "off"]).default("agent"),
   unknown_sponsorship: z.enum(["queue", "park"]).default("queue"),
   agent_batch_size: z.int().min(1).max(25).default(10),
   agent_limit: z.int().nonnegative().nullable().default(50),

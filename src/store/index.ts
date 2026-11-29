@@ -1048,7 +1048,14 @@ export class Store {
     return { job_id: job.id, status, findings, at };
   }
 
-  rankJobs(evaluate: (job: Job, description: string, now: Date) => JobRanking) {
+  rankJobs(
+    evaluate: (
+      job: Job,
+      description: string,
+      now: Date,
+      findings: ScreenFinding[],
+    ) => JobRanking,
+  ) {
     return transaction(this.db, () => {
       const now = new Date();
       const rows = this.db
@@ -1064,11 +1071,18 @@ export class Store {
         UPDATE jobs SET status = 'ready', score = ?, score_breakdown = ?
         WHERE id = ? AND (status <> 'ready' OR score <> ? OR score_breakdown <> ?)
       `);
+      // The latest screen's findings, so ranking can weigh its flags.
+      const latestFindings = this.db.prepare(`
+        SELECT gate, result, evidence, source FROM screens
+        WHERE job_id = ? AND at = (SELECT MAX(at) FROM screens WHERE job_id = ?)
+        ORDER BY gate
+      `);
       for (const row of rows) {
         const { score, score_breakdown } = evaluate(
           unwrapJob(row),
           this.getLatestSnapshot(row.id)?.description ?? "",
           now,
+          latestFindings.all(row.id, row.id) as unknown as ScreenFinding[],
         );
         const breakdown = JSON.stringify(score_breakdown);
         update.run(score, breakdown, row.id, score, breakdown);
