@@ -731,6 +731,47 @@ describe.each(["agent", "off"] as const)(
       ).toMatchObject([{ gate: "seniority", result: "fail" }]);
     });
 
+    it("parks a multi-level title when the posting hires at Principal only", () => {
+      expect(
+        screenJob(
+          { ...job, title: "Senior/Staff/Principal Software Engineer" },
+          "We are filling this opening at Principal level only.",
+          config,
+        ),
+      ).toMatchObject([{ gate: "seniority", result: "fail" }]);
+    });
+
+    it.each(["Tbilisi", "Batumi"])(
+      "keeps both countries when %s identifies Georgia",
+      (city) => {
+        const location = `United States, ${city}, Georgia`;
+        expect(locationCountries(location)).toEqual(["US", "GE"]);
+        expect(
+          screenJob({ ...job, location }, "Operate build infrastructure.", {
+            ...config,
+            preferences: {
+              ...config.preferences,
+              geography_mode: "require",
+              geographies: ["Georgia"],
+            },
+          }),
+        ).toMatchObject([{ gate: "eligibility", result: "pass" }]);
+      },
+    );
+
+    it.each([". ", "; ", " — ", " - "])(
+      "keeps required German after an optional clause separated by %j",
+      (separator) => {
+        expect(
+          screenJob(
+            job,
+            `German is nice-to-have for internal meetings${separator}fluent German is required for customer calls`,
+            config,
+          ),
+        ).toMatchObject([{ gate: "language", result: "fail" }]);
+      },
+    );
+
     it("preserves Canada when Georgia resolves to the US", () => {
       const location = "US, Canada, Georgia";
       expect(locationCountries(location)).toEqual(["US", "CA"]);
@@ -765,6 +806,33 @@ describe.each(["agent", "off"] as const)(
     });
 
     it.each([
+      [
+        "Eligibility for transfer of active SC clearance is required",
+        "clearance",
+        "fail",
+      ],
+      [
+        "Active SC clearance is required (eligibility for DV clearance preferred)",
+        "clearance",
+        "fail",
+      ],
+      [
+        "Minimum experience: Our team hires engineers with 8+ years of relevant experience",
+        "years",
+        "fail",
+      ],
+      ["Our team hires engineers with 8+ years.", "years", "fail"],
+      [
+        "Our team combines 20 years of experience (8+ years of experience required for this position).",
+        "years",
+        "fail",
+      ],
+      ["Our team brings 20 years of experience.", "eligibility", "pass"],
+      [
+        "Engineers with 20+ years of combined experience.",
+        "eligibility",
+        "pass",
+      ],
       [
         "Minimum experience: Our team only interviews candidates with 10+ years of experience.",
         "years",

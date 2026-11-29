@@ -306,8 +306,10 @@ unless `allow_unmatched_roles` is enabled. It uses the highest recognizable
 seniority in the title to check the configured band. Explicit alternatives
 such as "Senior / Staff", "Senior or Staff", or "Mid/Senior" pass if any
 offered level is within the band. "(All levels)" passes the seniority gate
-when attached to the role or level. "Intermediate", as in "Intermediate
-Backend Engineer", counts as `mid`, like "Mid" and "Mid-Level".
+when attached to the role or level. An explicit hiring clause such as
+"filling this opening at Principal level only" must also meet the band.
+"Intermediate", as in "Intermediate Backend Engineer", counts as `mid`,
+like "Mid" and "Mid-Level".
 Numbered levels such as "Engineer II" or "Engineer III" carry no seniority,
 because the same number means different levels at different employers; add
 them under `screening.seniority_terms` if your target employers use one
@@ -457,7 +459,8 @@ Country information from the feed takes precedence over city inference unless
 a configured alias supplies the countries. A US state or DC abbreviation after
 a city resolves to the US unless the table recognizes the city in the country
 with that same code. `Atlanta, Georgia` and `Georgia, US` resolve to the US.
-`Tbilisi, Georgia` and bare `Georgia` resolve to GE. Canadian province
+`Tbilisi, Georgia`, `Batumi, Georgia`, and bare `Georgia` resolve to GE.
+`United States, Tbilisi, Georgia` includes both the US and GE. Canadian province
 abbreviations, such as `Toronto, ON`, still resolve to Canada. For bare places,
 the [city table](../src/geography/cities.ts) lists national capitals and large
 metro areas, with selected local spellings. Alternate names
@@ -581,12 +584,13 @@ wording from parking a posting.
 
 In both fit-review modes, the experience limit applies to the candidate's
 requirements, such as "10+ years required". Team experience in a company
-introduction does not count. Optional language wording applies to the language
-it qualifies, as in "English is required, German is an advantage". A
-requirement to be eligible to obtain a clearance is flagged for review.
+introduction does not count. Exemptions apply within individual clauses,
+including clauses separated by punctuation, spaced dashes, or parentheses.
+A requirement in another clause still counts. Eligibility to obtain a
+clearance is flagged for review.
 Eligibility may depend on nationality or residency.
-An explicit requirement to already hold a clearance parks the posting if the
-profile has no matching clearance.
+An explicit requirement to already hold or transfer an active clearance parks
+the posting if the profile has no matching clearance.
 
 **After upgrading (including to fit review version 2), or after editing any fit fact**, expect the queue to
 shrink before it refills. No posting has a cached fit review yet (or the

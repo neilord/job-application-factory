@@ -114,38 +114,24 @@ const escapeRegex = (value: string) =>
 // clearance, or the years wording recognized with the fit review on.
 const softOptional =
   /\b(?:ideally|preferably|advantage(?:ous)?|beneficial|an asset|would be (?:great|nice|good|ideal)|is a bonus)\b/iu;
-const otherLanguages =
-  /^(?:additional|other)(?:\s+[\p{L}-]+){0,3}\s+languages?\b/iu;
 
-// Keep a language qualification in its own clause when it names its own
-// subject. Leave qualifiers such as "German (C1)" attached to the language.
-function separateLanguageAsides(sentence: string, languages: string[]) {
-  const asides: string[] = [];
-  const hasLanguage = (text: string) =>
-    otherLanguages.test(text) ||
-    languages.some((language) => hasPhrase(text, language));
-  const main = sentence.replace(/\(([^()]*)\)/gu, (full, content: string) => {
-    if (
-      (optional.test(content) ||
-        softOptional.test(content) ||
-        mandatory.test(content)) &&
-      hasLanguage(content.trimStart())
-    ) {
-      asides.push(content);
-      return " ";
-    }
-    return full;
-  });
-  const pieces = main.split(/(\s+(?:-|–|—)\s+)/u);
-  const clauses = [pieces[0] ?? ""];
-  for (let index = 2; index < pieces.length; index += 2) {
-    const part = pieces[index] ?? "";
-    if ((optional.test(part) || softOptional.test(part)) && hasLanguage(part))
-      clauses.push(part);
-    else clauses[clauses.length - 1] += (pieces[index - 1] ?? "") + part;
+// An exemption applies only to its own clause. An independent requirement
+// in any other clause still counts.
+function splitClauses(text: string): string[] {
+  const boundaries =
+    /(\(\s*(?:[ABC][12]\+?|DV|SC|TS\/SCI)\s*\))|[;()]|\s+[-–—]\s+|(?<!\b[UA]\.[SK]\.)(?<=[.!?])\s+/giu;
+  const clauses = [];
+  let start = 0;
+  for (const boundary of text.matchAll(boundaries)) {
+    // Keep inline proficiency and clearance abbreviations with their nouns.
+    if (boundary[1]) continue;
+    clauses.push(text.slice(start, boundary.index));
+    start = boundary.index + boundary[0].length;
   }
-  return [...clauses, ...asides];
+  clauses.push(text.slice(start));
+  return clauses;
 }
+
 // Wording that offers a language rather than requiring it ("we support you to
 // reach German B2").
 const languageOffer =
@@ -268,7 +254,11 @@ function isBenefitHeading(heading: string): boolean {
 const organizationSubject =
   /^(?:(?:(?:join|meet|work with) )?(?:our|the) (?:[\p{L}-]+ ){0,3}(?:team|company|organization|business|client|founders?)\b|we (?:have|bring|boast|offer)\b)/iu;
 const colleagueExperience =
-  /^\s*(?:(?:(?:you(?:['’]ll| will) )?(?:join|work (?:with|alongside)) (?:our |the |an? )?|(?:our|the) )(?:[\p{L}-]+ ){0,3}(?:team|company|organization|business|engineers|developers|colleagues|mentors)(?: (?:includes?|has) (?!.*\b(?:candidates?|applicants?|you)\b)[\p{L}-]+(?: [\p{L}-]+){0,6} with| (?:with|(?:who |that )?(?:has|have|brings?)))|we (?:have|bring|boast))\s+(?:(?:a combined|over|more than)\s+)?$/iu;
+  /^\s*(?:(?:(?:you(?:['’]ll| will) )?(?:join|work (?:with|alongside)) (?:our |the |an? )?|(?:our|the) )(?:(?:experienced|senior|expert|technical|engineering|leadership|dedicated|global) ){0,3}(?:team|company|organization|business|engineers|developers|colleagues|mentors)(?: (?:includes?|has) (?!.*\b(?:candidates?|applicants?|you|requir\w*|hir\w*)\b)[\p{L}-]+(?: [\p{L}-]+){0,6} with| (?:with|(?:who |that )?(?:has|have|brings?|combines?)))|we (?:have|bring|boast))\s+(?:(?:a combined|over|more than)\s+)?$/iu;
+const combinedEngineerExperience =
+  /^\s*(?:(?:our|the) )?(?:engineers|developers|colleagues|mentors) with\s*$/iu;
+const exclusiveHiringLevel =
+  /\b(?:hir(?:e|ing)|recruit(?:ing)?|fill(?:ing)?|(?:role|position|opening) (?:is|will be))\b.*?\b(?:(?:only at) ([\p{L}\p{M}\s-]+?) level|at ([\p{L}\p{M}\s-]+?) level only)\b/iu;
 const newQualification =
   /^(?:an? |the )?(?:ability to obtain|eligibility (?:to obtain|for)|(?:must|you (?:must|need|have|bring|possess)|we require)\b)/iu;
 
@@ -282,7 +272,7 @@ const requirementHeadingStart = new RegExp(
   "iu",
 );
 
-function postingClauses(description: string, languages: string[]) {
+function postingClauses(description: string) {
   let section = "";
   const clauses: {
     text: string;
@@ -321,10 +311,7 @@ function postingClauses(description: string, languages: string[]) {
       if (colon < 0 || colon === value.length - 1) continue;
     }
     const content = recognized && colon >= 0 ? value.slice(colon + 1) : value;
-    const sentences = content
-      .split(/(?<!\b[UA]\.[SK]\.)(?<=[.!?])\s+(?=[\p{Lu}\d])|;\s*/u)
-      .flatMap((sentence) => separateLanguageAsides(sentence, languages));
-    for (const sentence of sentences) {
+    for (const sentence of splitClauses(content)) {
       const parts = sentence.split(/(,?\s+\b(?:and|but)\s+|,\s+)/iu);
       let clause = parts[0] ?? "";
       const push = () => {
@@ -371,6 +358,8 @@ function yearsRequired(clause: string, extended: boolean): number {
     /(?:\b(minimum|at least)\s+(?:of\s+)?)?\b(\d{1,2})(?:\s*(?:[-–—]|to)\s*\d{1,2})?\s*(\+\s*)?years?\s+(?:of\s+)?(?:in|as|on|across|building|developing|designing|leading|working|managing|hands-on)\b/giu;
   const explicitYearsPattern =
     /\b(\d{1,2})(?:\s*(?:[-–—]|to)\s*\d{1,2})?\s*\+?\s*years?\s+(?:(?:is|are) )?(?:required|mandatory)\b/giu;
+  const hiringYearsPattern =
+    /\b(?:hir(?:e|es|ing)|interview(?:s|ing)|recruit(?:s|ing)) (?:[\p{L}-]+ ){0,4}(?:engineers|developers|candidates|applicants) with (\d{1,2})\s*\+\s*years?\b/giu;
   const equivalent =
     /\b(?:equivalent|comparable|degree|diploma|certification|bachelor(?:['’]s)?|master(?:['’]s)?|ph\.?d\.?)\b/iu;
   // Without the word "experience" ("8+ years in solutions architecture", "a
@@ -392,14 +381,20 @@ function yearsRequired(clause: string, extended: boolean): number {
   };
   const bareCounts = extended && !softOptional.test(clause);
   const alternatives = clause.split(/\bor\b/iu).map((part) => {
-    const years = [];
-    for (const match of part.matchAll(yearsPattern))
+    const years = [...part.matchAll(hiringYearsPattern)].map((match) =>
+      Number(match[1]),
+    );
+    for (const match of part.matchAll(yearsPattern)) {
+      const subject = part.slice(0, match.index).split(":").at(-1) ?? "";
       if (
-        !colleagueExperience.test(
-          part.slice(0, match.index).split(":").at(-1) ?? "",
+        !colleagueExperience.test(subject) &&
+        !(
+          combinedEngineerExperience.test(subject) &&
+          /\bcombined experience\b/iu.test(match[0])
         )
       )
         years.push(Number(match[1]));
+    }
     for (const match of part.matchAll(explicitYearsPattern))
       if (leadsCandidate(part.slice(0, match.index)))
         years.push(Number(match[1]));
@@ -646,31 +641,26 @@ export function screenJob(
   // Additional requirement wording is recognized when fit review is on.
   const extended = preferences.screening.fit_review !== "off";
   const seniorityTerms = preferences.screening.seniority_terms;
-  const levels = titleSeniorities(
-    job.title,
-    extended
-      ? {
-          ...seniorityTerms,
-          principal: [...(seniorityTerms.principal ?? []), "distinguished"],
-        }
-      : seniorityTerms,
-  );
+  const terms = extended
+    ? {
+        ...seniorityTerms,
+        principal: [...(seniorityTerms.principal ?? []), "distinguished"],
+      }
+    : seniorityTerms;
+  const levels = titleSeniorities(job.title, terms);
   const { min, max } = preferences.seniority;
-  if (
-    levels.length &&
-    levels.every((level) => {
-      const index = seniorityLevels.indexOf(level);
-      return (
-        (min !== null && index < seniorityLevels.indexOf(min)) ||
-        (max !== null && index > seniorityLevels.indexOf(max))
-      );
-    })
-  ) {
+  const outsideSeniorityBand = (level: (typeof seniorityLevels)[number]) => {
+    const index = seniorityLevels.indexOf(level);
+    return (
+      (min !== null && index < seniorityLevels.indexOf(min)) ||
+      (max !== null && index > seniorityLevels.indexOf(max))
+    );
+  };
+  if (levels.length && levels.every(outsideSeniorityBand))
     block(
       "seniority",
       `Title indicates ${levels.join(" or ")} seniority: ${job.title}`,
     );
-  }
 
   if (
     !preferences.allow_unmatched_roles &&
@@ -793,10 +783,19 @@ export function screenJob(
     optional,
     applicationSection,
     benefitItem,
-  } of postingClauses(description, languages)) {
+  } of postingClauses(description)) {
     if (hasApplicationAiPolicy(clause, applicationSection))
       block("ai_policy", clause);
     if (optional) continue;
+    const exclusiveLevel = exclusiveHiringLevel.exec(clause);
+    if (exclusiveLevel) {
+      const hiringLevels = titleSeniorities(
+        exclusiveLevel[1] ?? exclusiveLevel[2] ?? "",
+        terms,
+      );
+      if (hiringLevels.length && hiringLevels.every(outsideSeniorityBand))
+        block("seniority", clause);
+    }
     if (
       !benefitItem &&
       languageRequirement(clause, profile, languages, extended)
@@ -915,7 +914,10 @@ export function screenJob(
     }
 
     const clearanceText = clause.normalize("NFC");
-    const eligibility = [...clearanceText.matchAll(clearanceRules.eligibility)];
+    // Eligibility to transfer a clearance presupposes holding it.
+    const eligibility = [
+      ...clearanceText.matchAll(clearanceRules.eligibility),
+    ].filter((match) => !/\btransfer of\b/iu.test(match[0]));
     if (eligibility.length)
       add(
         "clearance",

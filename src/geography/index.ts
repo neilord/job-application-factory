@@ -144,17 +144,20 @@ function exactCountries(scope: string, aliases: ResolvedAliases) {
 
 const georgiaState = /^(?:Georgia|GA)$/iu;
 
-function isUSGeorgia(parts: string[]): boolean {
-  if (parts.some((part) => countryCode(part) === "US"))
-    return parts.some((part) => georgiaState.test(part));
-
-  // A known US city disambiguates the state even without a country suffix.
-  // Keep bare Georgia and locations such as Tbilisi, Georgia in the country.
-  const cityAndState = /^(.*?)[,\s]+(?:Georgia|GA)$/iu.exec(parts.join(", "));
-  return (
-    cityAndState !== null &&
-    cityCountries.get(placeKey(cityAndState[1] ?? "")) === "US"
-  );
+function georgiaCountries(parts: string[]) {
+  const mentionsUS = parts.some((part) => countryCode(part) === "US");
+  return parts.map((part, index) => {
+    if (georgiaState.test(part)) {
+      const city = cityCountries.get(placeKey(parts[index - 1] ?? ""));
+      if (city === "GE") return "GE";
+      if (city === "US" || mentionsUS) return "US";
+    } else {
+      const match = /^(.*?)\s+(?:Georgia|GA)$/iu.exec(part);
+      const city = match && cityCountries.get(placeKey(match[1] ?? ""));
+      if (city === "GE" || city === "US") return city;
+    }
+    return undefined;
+  });
 }
 
 function countriesInScope(scope: string, aliases: ResolvedAliases): string[] {
@@ -165,14 +168,12 @@ function countriesInScope(scope: string, aliases: ResolvedAliases): string[] {
   const parts = scopeParts(scope);
   const alias = qualifiedAlias(parts, aliases);
   if (alias) return [...alias];
-  const usGeorgia = isUSGeorgia(parts);
-  const explicit = parts.map((part) =>
-    usGeorgia && georgiaState.test(part)
-      ? ["US"]
-      : countryOrAlias(part, aliases),
-  );
-  if (usGeorgia)
-    return [...new Set([...explicit.flatMap((codes) => codes ?? []), "US"])];
+  const georgia = georgiaCountries(parts);
+  const explicit = parts.map((part, index) => {
+    const code = georgia[index];
+    return code ? [code] : countryOrAlias(part, aliases);
+  });
+  if (georgia.some(Boolean)) return explicit.flatMap((codes) => codes ?? []);
   if (explicit.every((codes) => codes !== undefined)) return explicit.flat();
 
   const tail = parts.at(-1) ?? "";
