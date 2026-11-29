@@ -587,15 +587,17 @@ describe("setup status", () => {
     "does not count %s as the first application and retains queue progress from a claim",
     async (outcome) => {
       const { id, owner } = claim("fictional-librarian");
+      const reason =
+        outcome === "DRAFTED" ? undefined : "Application form was blocked.";
       await store.record(
         id,
-        { status: outcome, evidence: "Fictional outcome", answers: [] },
+        { status: outcome, reason, evidence: "Fictional outcome", answers: [] },
         owner,
       );
       expect(await checkStep("first_application")).toMatchObject({
         status: "todo",
         detail: expect.stringContaining(
-          `ended as ${outcome}. Claim another job.`,
+          `ended as ${outcome}${reason ? ` (${reason})` : ""}. Claim another job.`,
         ),
       });
       expect(await checkStep("queue")).toMatchObject({

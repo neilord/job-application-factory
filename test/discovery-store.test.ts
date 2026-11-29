@@ -377,6 +377,7 @@ it("migrates alias fingerprints, cap reservations and submissions from schema th
         2,
         {
           status: "BLOCKED",
+          reason: "Application closed.",
           evidence: "Application closed",
           answers: [],
         },

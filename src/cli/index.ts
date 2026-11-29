@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { readdirSync } from "node:fs";
-import { extname } from "node:path";
+import { dirname, extname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveWorkspace } from "../config/workspace.js";
 import { exitCodes, JafError } from "../errors.js";
@@ -139,7 +139,19 @@ async function main(raw: string[]): Promise<void> {
     if (!json && human !== undefined) console.log(human);
     else print({ ok: true, ...result }, json);
   } catch (error) {
-    const { code, message, details } = asJafError(error);
+    const failure = asJafError(error);
+    const { code, details } = failure;
+    let { message } = failure;
+    if (
+      error instanceof Error &&
+      (error as NodeJS.ErrnoException).code === "ERR_MODULE_NOT_FOUND" &&
+      error.message.startsWith("Cannot find package '")
+    ) {
+      const repo = dirname(
+        fileURLToPath(new URL("../../package.json", import.meta.url)),
+      );
+      message = `Dependencies changed; run \`pnpm install\` then \`pnpm build\` in ${repo}`;
+    }
     if (json) {
       print(
         {

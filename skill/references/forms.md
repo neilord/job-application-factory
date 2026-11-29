@@ -2,6 +2,10 @@
 
 Find your tab's `targetId` and exact current URL with `jaf browser tabs --json`. Set `JAF_WORKER` or pass `--worker <name>` to every form command. Quote URLs and CSS selectors when passing them to a shell.
 
+Save edit and answer JSON in the worker's scratch directory (`JAF_WORKER_TMP`
+when supervised, or `<workspace>/workers/<your-worker-name>/tmp/` when
+interactive). Use their absolute paths for `--fields` and `--answers`.
+
 ```sh
 jaf form inspect --tab '<target-id>' --url '<current-url>'
 jaf form fill --tab '<target-id>' --url '<current-url>' --fields '<edits.json>'
@@ -62,7 +66,8 @@ Jaf reports comboboxes as unanswered when it cannot verify a committed
 selection. A manual Ashby selection can stay on the list until the field
 loses focus. Use `jaf form fill` to answer the listed fields or re-select
 their choices, then check again. For a question only the candidate can
-answer, record `NEEDS_USER` and name it in the evidence. Read the whole form
+answer, record `NEEDS_USER` with a `--reason` naming the question and what
+the candidate needs to provide. Read the whole form
 for required questions that the site marks in ways jaf does not recognize.
 
 For a required native checkbox group, check at least one required option. Jaf
@@ -96,5 +101,5 @@ once and proceed only if it succeeds and the reviewed form is still present
 at the verified URL. Record the final posting URL and verification evidence
 with the outcome, omitting any private URL tokens.
 If the redirect or destination cannot be verified, stop before marking and
-record `MANUAL` with the discrepancy. If the helper already marked the attempt,
+record `MANUAL` with a `--reason` explaining the discrepancy. If the helper already marked the attempt,
 inspect for confirmation and record one of the [allowed post-click outcomes](safety.md).

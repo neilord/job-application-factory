@@ -376,6 +376,7 @@ interface RecordInput {
   status: RecordStatus;
   answers: AnswerInput[];
   evidence: string;
+  reason?: string;
   cv_variant?: string;
   cv_path?: string;
   confirmation_url?: string;
@@ -408,7 +409,8 @@ interface StatsSummary {
   operations finish. Writes use SQLite WAL, a five-second busy timeout, foreign
   keys, and `BEGIN IMMEDIATE`. `open` migrates older databases and defaults to
   requiring an existing file. `check` checks the current schema version and
-  SQLite integrity using a read-only connection. Add numbered migrations in
+  SQLite integrity using a read-only connection. If migrations are pending,
+  `jaf doctor` reports the need to run `jaf init`. Add numbered migrations in
   order and keep released migrations immutable.
 - IDs are positive integers. Timestamps in stored rows are UTC ISO strings.
   Snapshots are newest first by `fetched_at`, then by descending ID. A claim
@@ -515,8 +517,9 @@ interface StatsSummary {
   duplicate guard and is never requeued. An eligible pre-click
   `AWAITING_CODE` returns to `ready` or `new` after the same delay, at most
   `workers.awaiting_code_max_retries` times per job (default two). Once
-  retries are exhausted the latest attempt becomes `NEEDS_USER`. Previous
-  attempts and their answers remain in the audit history. A retry creates a
+  retries are exhausted the latest attempt becomes `NEEDS_USER` with an
+  explanation in its reason. Previous attempts and their answers remain in
+  the audit history. A retry creates a
   fresh attempt. The supervisor, `next --claim`, and `stats` with valid
   preferences process these transitions.
 - Events are appended in the same transaction as the change. `kind` includes
@@ -642,6 +645,11 @@ ranked job.
   `parked`. Queue review reports `dismissed` from the dismissal event.
 - Record accepts `SUBMITTED`, `SUBMIT_UNCERTAIN`, `ALREADY`,
   `AWAITING_CODE`, `DRAFTED`, `BLOCKED`, `MANUAL`, and `NEEDS_USER`.
+  `jaf record` requires a non-empty `--reason <text>` for `BLOCKED`,
+  `MANUAL`, and `NEEDS_USER`, and returns `USAGE` if it is missing or blank.
+  Name the blocked field or step and what prevented completion. The attempt's
+  `reason` contains this text with sensitive evidence redacted. Older records
+  may have a null reason.
   `DRAFTED` means an email draft was saved or, in rehearsal, the form was
   completed up to the final submit.
   Use `skip` for the `SKIPPED` outcome. Attempt status is null before
@@ -1630,7 +1638,9 @@ jaf workers stop
 Start uses the selected workspace and runs detached by default. The
 supervisor checks claimability before launching into free slots and logs
 when idle. It starts agents in the workspace with the absolute path to the
-installed skill and sets `JAF_WORKER`, `JAF_HOME`, and `JAF_CDP_URL`. The
+installed skill and sets `JAF_WORKER`, `JAF_HOME`, `JAF_CDP_URL`, and
+`JAF_WORKER_TMP`. The supervisor creates that scratch directory under
+`<workspace>/workers/<name>/tmp/` and removes it when the worker exits. The
 CDP URL is the HTTP origin of the dedicated workspace profile. The
 supervisor also tracks a private session ID for claims made by its agents.
 Codex uses the configured reasoning effort. Scout uses the same runner

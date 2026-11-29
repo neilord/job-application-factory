@@ -85,7 +85,7 @@ export function openDatabase(path: string, create: boolean): DatabaseSync {
         if (version > files.length) {
           throw new JafError(
             "DATABASE",
-            "Workspace schema is newer than this jaf build.",
+            "Workspace schema is newer than this jaf build. Update jaf and try again.",
           );
         }
         db.function("normalize_company", { deterministic: true }, (value) =>
@@ -118,10 +118,17 @@ export function checkDatabase(path: string): { schema_version: number } {
   const db = openReadOnlyDatabase(path);
   try {
     const version = schemaVersion(db);
-    if (version !== migrationFiles().length) {
+    const expected = migrationFiles().length;
+    if (version < expected) {
       throw new JafError(
         "DATABASE",
-        "Workspace schema does not match this jaf build. Run jaf init if upgrading.",
+        "Workspace database has pending migrations. Run `jaf init` to apply them.",
+      );
+    }
+    if (version > expected) {
+      throw new JafError(
+        "DATABASE",
+        "Workspace schema is newer than this jaf build. Update jaf and try again.",
       );
     }
     const integrity = db.prepare("PRAGMA quick_check").all();
