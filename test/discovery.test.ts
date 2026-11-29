@@ -122,6 +122,7 @@ describe("ATS adapters", () => {
         jobs: Record<string, unknown>[];
       };
       const { jobs } = await fetchBoard(spec("greenhouse"), {
+        xml: vi.fn(),
         json: async () => ({
           jobs: [{ ...payload.jobs[0], absolute_url: absolute }],
         }),
