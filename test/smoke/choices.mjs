@@ -238,7 +238,20 @@ try {
       input.dispatchEvent(new Event("input", { bubbles: true }));
     })()`,
   );
-  await setTimeout(200);
+  // Chrome can delay the fixture's debounce in a background tab.
+  const menuDeadline = performance.now() + 5_000;
+  while (
+    !(await inPage(
+      ashbyTab,
+      `document.querySelector("#location").getAttribute("aria-expanded") === "true"`,
+    ))
+  ) {
+    assert.ok(
+      performance.now() < menuDeadline,
+      "The Ashby fixture's location menu did not open.",
+    );
+    await setTimeout(50);
+  }
   const ashbyStray = await run(["form", "inspect", ...ashbyTarget]);
   const ashbyLocation = byLabel(
     ashbyStray.choices,

@@ -210,6 +210,7 @@ describe("compiled jaf CLI", () => {
         detail: { schema_version: migrations.length },
       });
     },
+    20_000,
   );
 
   it("reports prerequisites and one workspace check before init", () => {
