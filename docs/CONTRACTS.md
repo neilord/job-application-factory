@@ -984,9 +984,9 @@ Gates check closure, description availability, configured title, company
 and specialty exclusions, known work mode, and recognizable title seniority
 ("Intermediate" is `mid`, and numbered levels such as "II" carry none).
 Adjacent levels separated by "/" or "or" pass if one is within the configured
-band. "(All levels)" passes the seniority gate. A title that requires a move,
-such as "- Relocation to Cyprus", "(Relocate to
-Berlin)" or a bare "(Relocation)", fails the `residency` gate when
+band. "(All levels)" passes the seniority gate when attached to the role or
+level. A title that requires a move, such as "- Relocation to Cyprus",
+"(Relocate to Berlin)" or a bare "(Relocation)", fails the `residency` gate when
 `availability.willing_to_relocate` is false, unless the destination names
 the profile's own country or city. A title part that offers relocation
 ("Relocation Package", "Relocation support") or remote work as an alternative
@@ -1008,7 +1008,8 @@ Description checks look for explicit language, minimum experience,
 work-authorization, sponsorship, current security-clearance, country
 residency, and application AI-policy requirements. The checks recognize
 English-language wording and common language names. In either fit-review
-mode, optional language wording applies to the corresponding list item.
+mode, optional language wording applies to the language it qualifies,
+including in parentheticals and dash-separated clauses.
 The years gate checks candidate requirements such as "10+ years required"
 and skips company introductions describing team experience. The clearance
 gate flags eligibility to obtain a clearance and soft preferences for an

@@ -718,16 +718,70 @@ describe.each(["agent", "off"] as const)(
       ).toMatchObject([{ gate: "eligibility", result: "pass" }]);
     });
 
-    it.each(["Staff Engineer", "Senior Staff Engineer", "Mid/Staff Engineer"])(
-      "parks %s when senior is outside the offered levels",
-      (title) => {
-        expect(
-          screenJob({ ...job, title }, "Operate build infrastructure.", config),
-        ).toMatchObject([{ gate: "seniority", result: "fail" }]);
-      },
-    );
+    it.each([
+      "Staff Engineer",
+      "Senior Staff Engineer",
+      "Mid/Staff Engineer",
+      "Principal Software Engineer — mentors engineers (all levels)",
+      "Principal Software Engineer — mentors Senior or Staff engineers",
+      "Principal Software Engineer mentors engineers (all levels)",
+    ])("parks %s when senior is outside the offered levels", (title) => {
+      expect(
+        screenJob({ ...job, title }, "Operate build infrastructure.", config),
+      ).toMatchObject([{ gate: "seniority", result: "fail" }]);
+    });
+
+    it("preserves Canada when Georgia resolves to the US", () => {
+      const location = "US, Canada, Georgia";
+      expect(locationCountries(location)).toEqual(["US", "CA"]);
+      expect(
+        screenJob({ ...job, location }, "Operate build infrastructure.", {
+          profile: profiles,
+          preferences: {
+            ...config.preferences,
+            geography_mode: "require",
+            geographies: ["Canada"],
+          },
+        }),
+      ).toMatchObject([{ gate: "eligibility", result: "pass" }]);
+    });
+
+    it("checks sponsorship alongside an optional language", () => {
+      expect(
+        screenJob(
+          job,
+          "Visa sponsorship is not available (German is nice-to-have).",
+          {
+            ...config,
+            profile: {
+              ...profiles,
+              work_authorization: {
+                US: { authorized: true, requires_sponsorship: true },
+              },
+            },
+          },
+        ),
+      ).toMatchObject([{ gate: "sponsorship", result: "fail" }]);
+    });
 
     it.each([
+      [
+        "Minimum experience: Our team only interviews candidates with 10+ years of experience.",
+        "years",
+        "fail",
+      ],
+      ["Fluent German — Italian is an advantage.", "language", "fail"],
+      [
+        "English is required (other required languages: French and German).",
+        "language",
+        "fail",
+      ],
+      [
+        "Active SC clearance is required for London or Bristol (eligibility for DV clearance is also required).",
+        "clearance",
+        "fail",
+      ],
+      ["Must currently hold SC clearance", "clearance", "fail"],
       [
         "About our group: our team includes apprentices and designers with 20 years of experience.",
         "eligibility",

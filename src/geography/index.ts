@@ -142,9 +142,11 @@ function exactCountries(scope: string, aliases: ResolvedAliases) {
   return city ? [city] : undefined;
 }
 
+const georgiaState = /^(?:Georgia|GA)$/iu;
+
 function isUSGeorgia(parts: string[]): boolean {
   if (parts.some((part) => countryCode(part) === "US"))
-    return parts.some((part) => /^(?:Georgia|GA)$/iu.test(part));
+    return parts.some((part) => georgiaState.test(part));
 
   // A known US city disambiguates the state even without a country suffix.
   // Keep bare Georgia and locations such as Tbilisi, Georgia in the country.
@@ -163,8 +165,14 @@ function countriesInScope(scope: string, aliases: ResolvedAliases): string[] {
   const parts = scopeParts(scope);
   const alias = qualifiedAlias(parts, aliases);
   if (alias) return [...alias];
-  if (isUSGeorgia(parts)) return ["US"];
-  const explicit = parts.map((part) => countryOrAlias(part, aliases));
+  const usGeorgia = isUSGeorgia(parts);
+  const explicit = parts.map((part) =>
+    usGeorgia && georgiaState.test(part)
+      ? ["US"]
+      : countryOrAlias(part, aliases),
+  );
+  if (usGeorgia)
+    return [...new Set([...explicit.flatMap((codes) => codes ?? []), "US"])];
   if (explicit.every((codes) => codes !== undefined)) return explicit.flat();
 
   const tail = parts.at(-1) ?? "";

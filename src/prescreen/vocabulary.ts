@@ -55,13 +55,34 @@ const seniorityPatterns = new Map(
 );
 
 const levelSeparator = /\s*\/\s*|\s+or\s+/iu;
+const titleDescription = /\s+(?:[-–—|:]\s+|mentors?\s+)/iu;
+const roleNoun =
+  /\b(?:analyst|architect|associate|consultant|coordinator|designer|developer|director|engineer|lead|manager|officer|researcher|scientist|specialist|technician|writer)$/iu;
 
 export function titleSeniorities(
   title: string,
   additions: PreferencesConfig["screening"]["seniority_terms"],
 ): Seniority[] {
   const normalized = title.normalize("NFC");
-  if (/\(\s*all levels\s*\)/iu.test(normalized)) return [];
+  const role = normalized.split(titleDescription, 1)[0] ?? "";
+  const allLevels = /\(\s*all levels\s*\)/iu.exec(role);
+  const adjacentLevels = levelSeparator.test(role);
+  const levelTerm =
+    allLevels || adjacentLevels
+      ? bounded(
+          alternatives(
+            seniorityLevels.flatMap((key) => [
+              ...seniorityTerms[key],
+              ...(additions[key] ?? []),
+            ]),
+          ),
+        )
+      : "";
+  if (allLevels) {
+    const before = role.slice(0, allLevels.index).trimEnd();
+    if (roleNoun.test(before) || new RegExp(`${levelTerm}$`, "iu").test(before))
+      return [];
+  }
   const highest = (value: string) =>
     seniorityLevels.findLast((level) => {
       const extras = additions[level];
@@ -73,22 +94,14 @@ export function titleSeniorities(
 
   // Only separators between explicit level terms indicate alternatives.
   // A slash between roles or "Senior Staff" still uses the highest level.
-  if (levelSeparator.test(normalized)) {
-    const level = bounded(
-      alternatives(
-        seniorityLevels.flatMap((key) => [
-          ...seniorityTerms[key],
-          ...(additions[key] ?? []),
-        ]),
-      ),
-    );
+  if (adjacentLevels) {
     const levels = new RegExp(
-      `${level}(?:(?:${levelSeparator.source})${level})+`,
+      `${levelTerm}(?:(?:${levelSeparator.source})${levelTerm})+`,
       "iu",
-    ).exec(normalized);
+    ).exec(role);
     if (levels) {
-      const before = normalized.slice(0, levels.index);
-      const after = normalized.slice(levels.index + levels[0].length);
+      const before = role.slice(0, levels.index);
+      const after = role.slice(levels.index + levels[0].length);
       return [
         ...new Set(
           levels[0]
@@ -122,7 +135,7 @@ function buildClearancePatterns(additions: string[]) {
   const required = `(?:security |secret |top secret |dv |sc )clearance${additions.length ? `|${alternatives(additions)}` : ""}`;
   const current = new RegExp(
     bounded(
-      `(?:active|current|existing|valid) ${qualified}|(?:must (?:have|hold)|requires?) (?:an? )?${qualified}|(?:${required}) (?:is )?(?:required|mandatory)`,
+      `(?:active|current|existing|valid) ${qualified}|(?:must (?:currently |already )?(?:have|hold)|requires?) (?:an? )?${qualified}|(?:${required}) (?:is )?(?:required|mandatory)`,
     ),
     "giu",
   );
@@ -131,7 +144,7 @@ function buildClearancePatterns(additions: string[]) {
     bounded(
       `(?:eligib(?:le|ility) for|(?:(?:ability|able|eligib(?:le|ility)|willing) to|must) (?:obtain|acquire|pass|qualify for)) (?:(?:${eligibilityQualifier}+|\\(${words}+\\)) ){0,5}(?:${name}|${alternatives([...clearanceTerms, ...additions])})`,
     ),
-    "iu",
+    "giu",
   );
   return { current, eligibility, level };
 }

@@ -305,9 +305,9 @@ Screening parks titles without a role-family match under `FIT/no_role_family`
 unless `allow_unmatched_roles` is enabled. It uses the highest recognizable
 seniority in the title to check the configured band. Explicit alternatives
 such as "Senior / Staff", "Senior or Staff", or "Mid/Senior" pass if any
-offered level is within the band. A title marked "(all levels)" passes the
-seniority gate. "Intermediate", as in "Intermediate Backend Engineer",
-counts as `mid`, like "Mid" and "Mid-Level".
+offered level is within the band. "(All levels)" passes the seniority gate
+when attached to the role or level. "Intermediate", as in "Intermediate
+Backend Engineer", counts as `mid`, like "Mid" and "Mid-Level".
 Numbered levels such as "Engineer II" or "Engineer III" carry no seniority,
 because the same number means different levels at different employers; add
 them under `screening.seniority_terms` if your target employers use one
@@ -581,8 +581,8 @@ wording from parking a posting.
 
 In both fit-review modes, the experience limit applies to the candidate's
 requirements, such as "10+ years required". Team experience in a company
-introduction does not count. An optional language is skipped even alongside a
-required one, as in "English is required, German is an advantage". A
+introduction does not count. Optional language wording applies to the language
+it qualifies, as in "English is required, German is an advantage". A
 requirement to be eligible to obtain a clearance is flagged for review.
 Eligibility may depend on nationality or residency.
 An explicit requirement to already hold a clearance parks the posting if the
