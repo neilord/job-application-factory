@@ -1241,7 +1241,8 @@ input with a class containing `date`, inside an element whose class contains
 such as `MM/DD/YYYY`. Each entry has `kind` (`combobox`,
 `select`, `radio`, `checkbox`, `buttons`, or `date`),
 `label`, `selector`, `value` (option label, an array of
-labels for a checkbox group, or for a date field the ISO date it shows),
+labels for a checkbox group or multiple combobox selections, or for a date
+field the ISO date it shows),
 `required`, `disabled`, and `options` (visible
 option labels). `selector` is the control's unique id, otherwise a unique
 anchor attribute (`name`, `data-field-path`, `data-testid`, `data-qa`,
@@ -1258,11 +1259,15 @@ a class token `required` (such as Ashby's `_required_f7cvd_91`, but not
 `not-required`), or label text ending in `*` or `(required)`. A date field's
 `value` is ISO (`YYYY-MM-DD`) when its text reads as exactly one date under
 the format jaf last proved on it, the placeholder's format, or else
-`MM/dd/yyyy`, `dd/MM/yyyy`, and `yyyy-MM-dd`; otherwise it is the raw text. A combobox also has `editable` and `expanded`. Its `value` is
-the input text or displayed text; when the text box is empty, it is the text
-of a react-select style single-value element (class containing
-`single-value` or `singleValue`) in the combobox's own field, never its
-placeholder. Its `options` are the `role=option` items currently shown, so
+`MM/dd/yyyy`, `dd/MM/yyyy`, and `yyyy-MM-dd`; otherwise it is the raw text.
+A combobox also has `editable` and `expanded`. Its `value` comes from
+react-select's displayed selection, an `aria-selected` option in the
+control's own listbox, or an associated hidden input. For an Ashby
+autocomplete, jaf records the option it clicked after the widget closes
+and confirms the label. Further input invalidates that confirmation.
+The combobox value is empty when the page shows only a placeholder or
+typed search text. A corresponding entry in `fields` reports the same
+value. Its `options` are the `role=option` items currently shown, so
 they stay empty for lists that mount only when opened. A combobox text box
 made transparent while it shows a chosen value is still listed when its
 wrapper is visible.
@@ -1316,7 +1321,9 @@ clicks nothing. Pages that animate a scroll after a menu opens (react-select's
 `menuShouldScrollIntoView`) thus finish moving before the click. It passes
 only when, after leaving the field, the value equals the clicked option label
 (ignoring case and spacing) and the list is closed (3 seconds); otherwise the
-whole combobox edit is retried once from opening the list. Verification (`form
+whole combobox edit is retried once from opening the list. On failure, jaf
+uses Escape to close an open menu and clears the uncommitted search.
+Verification (`form
 fill`, `form check`, and `form submit --fields`) requires a combobox's
 committed value to equal `choose` ignoring case and spacing. A substring is
 not a match, so pass the full option label. The one exception is a phone
@@ -1325,10 +1332,9 @@ it matches an option label ending in that code, such as `Belgium +32`.
 Countries can share a code (`United States +1`, `Canada +1`), so within the
 command that chose the option the code matches only the label chosen, and
 verification in a later command (`form check`, `form submit --fields`)
-cannot tell countries with the same code apart. A combobox that already shows
-a matching value is left unchanged unless it is focused with text typed into
-it; a bare dialing code never counts as already matching, so a phone country
-picker is always opened and its option chosen again.
+cannot tell countries with the same code apart. A closed combobox with a
+matching committed value is left unchanged. A phone country picker that
+shows only a dialing code is reopened and its option chosen again.
 Radio and checkbox
 options are clicked, or their visible label when the input is hidden, until
 the checked set matches. A button group option is clicked once unless it is

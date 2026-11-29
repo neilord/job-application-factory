@@ -39,7 +39,8 @@
     data-options="Yes|No"></div>
   <div class="field" data-select="previous" data-label="Have you previously worked for Example Co?" data-required
     data-options="Yes|No"></div>
-  <div class="field" data-select="country" data-label="Country of residence"
+  <div class="field" data-select="country" data-label="Country of residence" data-required
+    data-stray-search="United Exampleland"
     data-options="Exampleland|Fictionland|Nowhereland|Placeholderia|Sampleton|Testovia|Mockistan|Demoland|Specimenia|Notaria|Imaginaria|Pretendia"></div>
   <div class="field" data-select="location" data-label="Location (City)" data-async
     data-options="Springfield, Exampleland|Springfield Heights, Fictionland|Shelbyville, Exampleland|Ogdenville, Exampleland"></div>
@@ -198,10 +199,21 @@
       else render(matching(input.value));
     });
     input.addEventListener("blur", () => {
-      input.value = "";
+      if (!field.hasAttribute("data-stray-search")) input.value = "";
       close();
       paint();
     });
+    input.addEventListener("keydown", (event) => {
+      if (!event.isTrusted || event.key !== "Escape" || !menu) return;
+      field.dataset.escaped = "true";
+      close();
+      paint();
+    });
+    if (field.dataset.straySearch && new URLSearchParams(location.search).has("stray")) {
+      input.focus();
+      input.value = field.dataset.straySearch;
+      open();
+    }
   }
   document.querySelectorAll("[data-select]").forEach(reactSelect);
 </script>

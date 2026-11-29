@@ -51,6 +51,21 @@ export function matchOption(labels: string[], wanted: string): OptionMatch {
   return { error: "none", candidates: [] };
 }
 
+/** Read the first available source of selection evidence, in display order. */
+export function committedComboboxValue(
+  sources: readonly (readonly string[])[],
+  multiple: boolean,
+): string | string[] {
+  for (const source of sources) {
+    const labels = source
+      .map((text) => text.replace(/\s+/g, " ").trim())
+      .filter(Boolean);
+    if (labels.length)
+      return multiple || labels.length > 1 ? labels : (labels[0] ?? "");
+  }
+  return "";
+}
+
 /** What the page shows about one button of a button group. */
 export interface ButtonState {
   classes: string[];
@@ -333,6 +348,7 @@ export type ChoiceStep =
   | { phase: "start" }
   | { phase: "options" }
   | { phase: "search" }
+  | { phase: "cancel"; action: "focus" | "clear" }
   | { phase: "commit"; option: string }
   | { phase: "date"; action: "type" | "read" | "commit"; format: number }
   | { phase: "verify" };
@@ -343,6 +359,7 @@ export function choiceKit(
   satisfiedCheckbox: (field: Element) => boolean,
   requiredMark: typeof requiredMarker,
   dates: typeof dateKit,
+  comboboxValue: typeof committedComboboxValue,
 ) {
   const calendar = dates();
   interface ChoiceOption {
@@ -427,7 +444,7 @@ export function choiceKit(
     "label, legend, h1, h2, h3, h4, h5, h6, [role=heading], [class*=label i], [class*=question i], [class*=title i]";
 
   const inputs =
-    "input:not([type=hidden]), select, textarea, [role=combobox], [role=radio], [role=checkbox], [role=textbox]";
+    "input:not([type=hidden]), select, textarea, [role=combobox], button[aria-haspopup=listbox], [role=radio], [role=checkbox], [role=textbox]";
 
   // Finds the question text near a control when nothing references it. It
   // searches the control's own field container and stops at an ancestor that
@@ -858,10 +875,14 @@ export function choiceKit(
     );
   }
 
-  function listOptions(choice: Choice): ChoiceOption[] {
-    const linked = [choice.element, choice.container, choice.input].flatMap(
-      (element) => (element ? controlsOf(element) : []),
+  function linkedLists(choice: Choice): Element[] {
+    return [choice.element, choice.container].flatMap((element) =>
+      element ? controlsOf(element) : [],
     );
+  }
+
+  function listOptions(choice: Choice): ChoiceOption[] {
+    const linked = linkedLists(choice);
     const roots = linked.length
       ? linked
       : Array.from(document.querySelectorAll("[role=listbox]")).filter(visible);
@@ -937,6 +958,7 @@ export function choiceKit(
       if (
         !parent ||
         parent === document.body ||
+        parent.matches("form") ||
         !Array.from(parent.querySelectorAll(inputs)).every(own)
       )
         break;
@@ -945,16 +967,102 @@ export function choiceKit(
     return current;
   }
 
-  // React-select empties its text input once an option is chosen and shows
-  // the choice in a sibling "single value" element instead. The placeholder
-  // ("Select...") is never a value.
-  function displayed(choice: Choice): string {
-    const value = shell(choice).querySelector(
-      "[class*=single-value i], [class*=singlevalue i]",
+  const ashbyAutocomplete = ".ashby-application-form-input-autocomplete";
+  const selectionAttribute = "data-jaf-combobox-selection";
+  let ashbyClick:
+    | { option: ChoiceOption; listener: AbortController; clicked: boolean }
+    | undefined;
+  let ashbyBefore: { input: HTMLElement; value: string } | undefined;
+
+  function rememberAshbySelection(
+    input: HTMLInputElement | HTMLTextAreaElement,
+    label: string,
+  ) {
+    if (input.getAttribute(selectionAttribute) === label) return;
+    input.setAttribute(selectionAttribute, label);
+    input.addEventListener(
+      "input",
+      () => input.removeAttribute(selectionAttribute),
+      { once: true },
     );
-    return value && !value.contains(choice.element) && visible(value)
-      ? clean(value.textContent)
-      : "";
+  }
+
+  function watchAshbyOption(option: ChoiceOption) {
+    if (ashbyClick?.option.element === option.element) return;
+    ashbyClick?.listener.abort();
+    const watched = { option, listener: new AbortController(), clicked: false };
+    ashbyClick = watched;
+    option.element.addEventListener(
+      "click",
+      (event) => {
+        watched.clicked = event.isTrusted;
+      },
+      { capture: true, signal: watched.listener.signal },
+    );
+  }
+
+  function committedBox(choice: Choice): string | string[] {
+    const wrapper = shell(choice);
+    const texts = (selector: string) =>
+      Array.from(wrapper.querySelectorAll(selector))
+        .filter((node) => !node.contains(choice.element) && visible(node))
+        .map((node) => clean(node.textContent));
+    const chipLabels = texts(
+      "[class*=multi-value__label i], [class*=multiValueLabel i]",
+    );
+    const chips = chipLabels.length
+      ? chipLabels
+      : texts("[class$=-multiValue i], [class$=__multi-value i]");
+    const single = texts("[class*=single-value i], [class*=singlevalue i]");
+    const lists = [
+      ...linkedLists(choice),
+      ...wrapper.querySelectorAll("[role=listbox]"),
+    ];
+    const ashby = choice.input?.matches(ashbyAutocomplete);
+    // Ashby marks the highlighted search result aria-selected while typing.
+    // Its actual selection is rendered only in the input after committing.
+    const selected = ashby
+      ? []
+      : [
+          ...new Set(
+            lists.flatMap((list) => [
+              ...list.querySelectorAll("[role=option][aria-selected=true]"),
+            ]),
+          ),
+        ].map(optionLabel);
+    const hidden = Array.from(
+      wrapper.querySelectorAll<HTMLInputElement>("input[type=hidden][name]"),
+    ).filter(enabled);
+    const named = hidden.filter(
+      (input) =>
+        input.name === choice.input?.name || input.name === choice.element.id,
+    );
+    // Multiple unrelated hidden fields in a wrapper do not identify a choice.
+    const values = (
+      named.length ? named : hidden.length === 1 ? hidden : []
+    ).map((input) => input.value);
+    const recorded = choice.input?.getAttribute(selectionAttribute);
+    return comboboxValue(
+      [
+        chips,
+        single,
+        selected,
+        values,
+        ashby && !expanded(choice) && recorded === clean(choice.input?.value)
+          ? [recorded]
+          : [],
+      ],
+      chips.length > 0 ||
+        lists.some(
+          (list) => list.getAttribute("aria-multiselectable") === "true",
+        ) ||
+        values.length > 1,
+    );
+  }
+
+  function singleSelection(value: string | string[]): string {
+    if (typeof value === "string") return value;
+    return value.length === 1 ? (value[0] ?? "") : "";
   }
 
   // The display format jaf typed into a text date picker and saw the picker
@@ -987,13 +1095,7 @@ export function choiceKit(
   function committed(choice: Choice): ChoiceValue {
     if (choice.kind === "date")
       return dateValue(choice.element as HTMLInputElement);
-    if (choice.kind === "combobox")
-      return choice.input
-        ? clean(choice.input.value) || displayed(choice)
-        : clean(
-            choice.element.getAttribute("aria-valuetext") ??
-              choice.element.textContent,
-          );
+    if (choice.kind === "combobox") return committedBox(choice);
     if (
       choice.kind === "select" ||
       choice.kind === "radio" ||
@@ -1268,7 +1370,7 @@ export function choiceKit(
     if (choice.kind === "date")
       return committed(choice) === want.labels[0] && !datePopup(choice);
     if (choice.kind === "combobox") {
-      const current = committed(choice) as string;
+      const current = singleSelection(committedBox(choice));
       const label = want.labels[0] ?? "";
       return !expanded(choice) && same(current, label, choice, codes);
     }
@@ -1433,7 +1535,6 @@ export function choiceKit(
   }
 
   function clearText(input: HTMLInputElement | HTMLTextAreaElement) {
-    input.focus();
     if (input.value === "") return;
     Object.getOwnPropertyDescriptor(
       Object.getPrototypeOf(input),
@@ -1546,6 +1647,7 @@ export function choiceKit(
     if (!pattern || !parts) return { error: "No date format is left to try." };
     const text = calendar.format(parts, pattern);
     if (request.action === "type") {
+      input.focus();
       clearText(input);
       return { type: text };
     }
@@ -1649,17 +1751,51 @@ export function choiceKit(
         Boolean(choice.container?.contains(active)));
     const search = () => {
       if (!editable(choice) || !choice.input) return {};
-      clearText(choice.input);
-      return { type: edit.search ?? want.labels[0] ?? "" };
+      const text = edit.search ?? want.labels[0] ?? "";
+      choice.input.focus();
+      if (text) choice.input.select();
+      else clearText(choice.input);
+      return { type: text };
     };
+    if (request.phase === "cancel") {
+      if (request.action === "focus") {
+        ashbyClick?.listener.abort();
+        ashbyClick = undefined;
+        if (expanded(choice) && !focused) choice.element.focus();
+        return { expanded: expanded(choice) };
+      }
+      // Let the widget restore its display on blur before clearing text.
+      if (focused) active.blur();
+      const input = choice.input;
+      if (input?.matches(ashbyAutocomplete)) {
+        // Ashby restores the previous selection on blur. An empty input
+        // event would clear that selection in the application's draft.
+        if (
+          ashbyBefore?.input === input &&
+          ashbyBefore.value === clean(input.value) &&
+          !expanded(choice)
+        )
+          rememberAshbySelection(input, ashbyBefore.value);
+      } else if (input && editable(choice)) {
+        const committed = committedBox(choice);
+        if (
+          expanded(choice) ||
+          ![committed].flat().includes(clean(input.value))
+        )
+          clearText(input);
+      }
+      return {};
+    }
     if (request.phase === "start") {
-      // Leave a committed answer alone, as value edits do. Focus matters
-      // only while the text box holds typed text that may not be committed.
-      if (
-        (!focused || !choice.input?.value) &&
-        matches(choice, edit.choose, "reject")
-      )
-        return { done: true };
+      const input = choice.input;
+      const recorded = input?.getAttribute(selectionAttribute);
+      ashbyBefore =
+        input?.matches(ashbyAutocomplete) &&
+        recorded &&
+        recorded === clean(input.value)
+          ? { input, value: recorded }
+          : undefined;
+      if (matches(choice, edit.choose, "reject")) return { done: true };
       if (expanded(choice)) return {};
       // Open the list first: react-select style widgets mount their options
       // only after a pointer press on the control and ignore typing while
@@ -1709,16 +1845,30 @@ export function choiceKit(
         if ("error" in centered) return { ...centered, options: names };
         return { ...state, moving: true };
       }
+      if (choice.input?.matches(ashbyAutocomplete)) watchAshbyOption(option);
       return { ...state, click: at, option: option.label };
     }
     const chosen = request.phase === "commit" ? request.option : "";
     if (!chosen) return {};
     // Commit: leave the field so widgets that revert uncommitted text do so.
     if (focused) active.blur();
-    const current = committed(choice) as string;
-    const kept = !expanded(choice) && same(current, chosen);
-    if (kept)
-      chosenCodes.set(choice.element, { label: chosen, value: current });
+    ashbyClick?.listener.abort();
+    const input = choice.input;
+    if (
+      input?.matches(ashbyAutocomplete) &&
+      ashbyClick?.clicked &&
+      ashbyClick.option.label === chosen &&
+      !expanded(choice) &&
+      clean(input.value) === chosen
+    )
+      rememberAshbySelection(input, chosen);
+    const current = committedBox(choice);
+    const label = singleSelection(current);
+    const kept = !expanded(choice) && same(label, chosen);
+    if (kept) {
+      chosenCodes.set(choice.element, { label: chosen, value: label });
+      ashbyClick = undefined;
+    }
     return { value: current, expanded: expanded(choice), committed: kept };
   }
 
@@ -1756,8 +1906,15 @@ export function choiceKit(
       ])
         if (element) owned.add(element);
     const described = all.map(describe);
+    const comboboxValues = new Map<HTMLElement, ChoiceValue>();
+    for (const [index, choice] of all.entries()) {
+      const value = described[index]?.value;
+      if (choice.kind === "combobox" && choice.input && value !== undefined)
+        comboboxValues.set(choice.input, value);
+    }
     return {
       choices: described,
+      comboboxValues,
       owned,
       unanswered: described
         .filter(

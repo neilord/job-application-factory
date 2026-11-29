@@ -28,9 +28,9 @@
   <!-- Autocomplete combobox. The listbox renders in a portal after a debounce. -->
   <div class="_fieldEntry">
     <label class="_label" for="location">Where are you currently located?<span>*</span></label>
-    <input id="location" role="combobox" aria-autocomplete="list" aria-expanded="false"
+    <input id="location" class="ashby-application-form-input-autocomplete"
+      role="combobox" aria-autocomplete="list" aria-expanded="false"
       aria-controls="location-listbox" autocomplete="off" aria-required="true">
-    <input type="hidden" id="location-value" name="location">
   </div>
 
   <!-- Autocomplete combobox without aria-controls or aria-owns. -->
@@ -91,7 +91,7 @@
 
   // Mimics a React autocomplete: debounced search, portal listbox, commit only on
   // a trusted pointer selection, revert uncommitted text on blur.
-  function autocomplete(input, hidden, items, { link, delay }) {
+  function autocomplete(input, items, { hidden, link, delay }) {
     let committed = "";
     let timer;
     let portal;
@@ -111,16 +111,18 @@
       portal.style.left = `${rect.left + window.scrollX}px`;
       portal.style.top = `${rect.bottom + window.scrollY}px`;
       const matching = items.filter((item) => item.toLowerCase().includes(query.toLowerCase()));
-      for (const item of matching) {
+      for (const [index, item] of matching.entries()) {
         const option = document.createElement("div");
         option.setAttribute("role", "option");
+        // Ashby marks the highlighted suggestion even before it is chosen.
+        option.setAttribute("aria-selected", String(index === 0));
         option.innerHTML = `<span>${item}</span>`;
-        option.addEventListener("mousedown", (event) => {
-          event.preventDefault();
+        option.addEventListener("mousedown", (event) => event.preventDefault());
+        option.addEventListener("click", (event) => {
           if (!event.isTrusted) return;
           committed = item;
           input.value = item;
-          hidden.value = item;
+          if (hidden) hidden.value = item;
           close();
         });
         portal.append(option);
@@ -129,8 +131,8 @@
       input.setAttribute("aria-expanded", "true");
     }
     input.addEventListener("input", () => {
-      hidden.value = "";
-      committed = "";
+      if (hidden) hidden.value = "";
+      if (hidden || !input.value) committed = "";
       clearTimeout(timer);
       close();
       timer = setTimeout(() => render(input.value), delay);
@@ -140,12 +142,16 @@
       close();
       if (input.value !== committed) input.value = committed;
     });
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") close();
+    });
   }
-  autocomplete(document.querySelector("#location"), document.querySelector("#location-value"), cities, {
+  autocomplete(document.querySelector("#location"), cities, {
     link: "location-listbox",
     delay: 150,
   });
-  autocomplete(document.querySelector("#school"), document.querySelector("#school-value"), schools, {
+  autocomplete(document.querySelector("#school"), schools, {
+    hidden: document.querySelector("#school-value"),
     delay: 200,
   });
 

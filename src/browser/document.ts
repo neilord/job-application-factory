@@ -572,7 +572,10 @@ export function formAction(
               : control.textContent.trim()),
           disabled: !enabled(control),
         })),
-      fields: fields.map(({ element: _element, ...field }) => field),
+      fields: fields.map(({ element, ...field }) => ({
+        ...field,
+        value: survey.comboboxValues.get(element) ?? field.value,
+      })),
     };
   }
 

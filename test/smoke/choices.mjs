@@ -187,7 +187,7 @@ try {
   const office = byLabel(choices, "Which location are you applying for?");
   assert.equal(office.kind, "combobox");
   assert.equal(office.editable, false);
-  assert.equal(office.value, "Select...");
+  assert.equal(office.value, "");
   assert.deepEqual(byLabel(choices, "Are you legally allowed to work"), {
     kind: "radio",
     label: "Are you legally allowed to work in Exampleland?",
@@ -224,6 +224,29 @@ try {
   assert.ok(
     unknown.error.details.candidates.includes("Which languages do you speak?"),
   );
+  await inPage(
+    ashbyTab,
+    `(() => {
+      const input = document.querySelector("#location");
+      input.focus();
+      input.value = "Spr";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`,
+  );
+  await setTimeout(200);
+  const ashbyStray = await run(["form", "inspect", ...ashbyTarget]);
+  const ashbyLocation = byLabel(
+    ashbyStray.choices,
+    "Where are you currently located?",
+  );
+  assert.equal(ashbyLocation.expanded, true);
+  assert.equal(ashbyLocation.options[0], "Springfield, Exampleland");
+  assert.equal(ashbyLocation.value, "");
+  assert.ok(
+    ashbyStray.required_unanswered.some(
+      ({ selector }) => selector === "#location",
+    ),
+  );
   const noMatch = await run(
     [
       "form",
@@ -246,6 +269,14 @@ try {
     "Springfield Heights, Fictionland",
   ]);
   assert.equal(noMatch.error.details.index, 0);
+  assert.deepEqual(
+    await inPage(
+      ashbyTab,
+      `[document.querySelector("#location").value,
+      document.querySelector("#location").getAttribute("aria-expanded")]`,
+    ),
+    ["", "false"],
+  );
   const ambiguous = await run(
     [
       "form",
@@ -260,7 +291,7 @@ try {
   );
   assert.match(ambiguous.error.message, /More than one option/);
   assert.equal(
-    await inPage(ashbyTab, "document.querySelector('#location-value').value"),
+    await inPage(ashbyTab, "document.querySelector('#location').value"),
     "",
   );
 
@@ -306,7 +337,7 @@ try {
     await inPage(
       ashbyTab,
       `[
-        document.querySelector('#location-value').value,
+        document.querySelector('#location').value,
         document.querySelector('#school-value').value,
         document.querySelector('#office-value').value,
         document.querySelector('#work [role=radio]').getAttribute('aria-checked'),
@@ -366,7 +397,7 @@ try {
   assert.equal(await inPage(ashbyTab, "window.retyped ?? false"), false);
   await inPage(
     ashbyTab,
-    "document.querySelector('#office').textContent = 'North Office'",
+    "document.querySelector('#office-value').value = 'North Office'",
   );
   const stale = await run([
     "form",
@@ -415,6 +446,13 @@ try {
     7,
   );
   assert.match(partialFill.error.message, /More than one option/);
+  assert.equal(
+    byLabel(
+      (await run(["form", "inspect", ...ashbyTarget])).choices,
+      "Where are you currently located?",
+    ).value,
+    "Springfield Heights, Fictionland",
+  );
 
   // Buttons that would submit their form are never clicked by choice edits.
   const { targetId: buttonsTab } = await run(["browser", "open", buttons]);
@@ -1275,13 +1313,79 @@ try {
         "",
         [],
       ],
-      ["combobox", "Country of residence", "#country", "", []],
+      ["combobox", "Country of residence*", "#country", "", []],
       ["combobox", "Location (City)", "#location", "", []],
       ["combobox", "Country", "#phone-country", "", []],
     ],
     JSON.stringify(rsInspect.choices),
   );
   assert.equal(byLabel(rsInspect.choices, "Will you now").required, true);
+
+  // A focused react-select with an open menu and an uncommitted search.
+  const strayUrl = `${reactSelect}?stray`;
+  const { targetId: strayTab } = await run2(["browser", "open", strayUrl]);
+  await waitForTitle(strayTab, "React-select application", second);
+  const strayTarget = ["--tab", strayTab, "--url", strayUrl];
+  const strayEdit = await editsFile("react-select-stray", [
+    { selector: "#country", choose: "United Exampleland" },
+  ]);
+  const strayInspect = await run2(["form", "inspect", ...strayTarget]);
+  const strayCountry = byLabel(strayInspect.choices, "Country of residence");
+  assert.equal(strayCountry.expanded, true);
+  assert.equal(strayCountry.value, "");
+  assert.equal(
+    strayInspect.fields.find(({ id }) => id === "country").value,
+    "",
+  );
+  assert.deepEqual(
+    await inPage(
+      strayTab,
+      `[document.activeElement.id, document.activeElement.value,
+      document.querySelector('input[name=country]').value]`,
+    ),
+    ["country", "United Exampleland", ""],
+  );
+  const strayCheck = await run2([
+    "form",
+    "check",
+    ...strayTarget,
+    "--fields",
+    strayEdit,
+  ]);
+  const unansweredCountry = {
+    kind: "combobox",
+    label: "Country of residence*",
+    selector: "#country",
+  };
+  assert.ok(
+    strayInspect.required_unanswered.some(
+      ({ selector }) => selector === "#country",
+    ),
+  );
+  assert.deepEqual(
+    strayCheck.required_unanswered.find(
+      ({ selector }) => selector === "#country",
+    ),
+    unansweredCountry,
+  );
+  assert.equal(strayCheck.verified, false);
+  assert.equal(strayCheck.fields[0].value, "");
+  const strayFailure = await run2(
+    ["form", "fill", ...strayTarget, "--fields", strayEdit],
+    7,
+  );
+  assert.match(strayFailure.error.message, /No options appeared/);
+  assert.deepEqual(
+    await inPage(
+      strayTab,
+      `(() => {
+      const input = document.querySelector("#country");
+      return [input.value, input.getAttribute("aria-expanded"),
+        input.closest("[data-select]").dataset.escaped];
+    })()`,
+    ),
+    ["", "false", "true"],
+  );
 
   // An option the list lacks reports the options that opening showed.
   const rsMissing = await run2(

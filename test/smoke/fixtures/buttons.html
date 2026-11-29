@@ -56,36 +56,40 @@
 <script>
   const offices = ["North Office", "South Office"];
   function listbox(trigger) {
-    let list;
+    const list = document.createElement("div");
+    list.className = "_portal";
+    list.id = `${trigger.id}-listbox`;
+    list.setAttribute("role", "listbox");
+    trigger.setAttribute("aria-controls", list.id);
+    function show(open) {
+      list.hidden = !open;
+      trigger.setAttribute("aria-expanded", String(open));
+    }
+    for (const item of offices) {
+      const option = document.createElement("div");
+      option.setAttribute("role", "option");
+      option.setAttribute("aria-selected", "false");
+      option.textContent = item;
+      option.addEventListener("click", (event) => {
+        if (!event.isTrusted) return;
+        for (const other of list.children)
+          other.setAttribute("aria-selected", String(other === option));
+        trigger.textContent = item;
+        show(false);
+      });
+      list.append(option);
+    }
+    show(false);
+    document.body.append(list);
     trigger.addEventListener("click", (event) => {
       if (!event.isTrusted) return;
-      if (list) {
-        list.remove();
-        list = undefined;
-        trigger.setAttribute("aria-expanded", "false");
-        return;
-      }
-      list = document.createElement("div");
-      list.className = "_portal";
-      list.setAttribute("role", "listbox");
       const rect = trigger.getBoundingClientRect();
       list.style.left = `${rect.left + window.scrollX}px`;
       list.style.top = `${rect.bottom + window.scrollY}px`;
-      for (const item of offices) {
-        const option = document.createElement("div");
-        option.setAttribute("role", "option");
-        option.textContent = item;
-        option.addEventListener("click", (clicked) => {
-          if (!clicked.isTrusted) return;
-          trigger.textContent = item;
-          list.remove();
-          list = undefined;
-          trigger.setAttribute("aria-expanded", "false");
-        });
-        list.append(option);
-      }
-      document.body.append(list);
-      trigger.setAttribute("aria-expanded", "true");
+      show(list.hidden);
+    });
+    trigger.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") show(false);
     });
   }
   listbox(document.querySelector("#trap-office"));

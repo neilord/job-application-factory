@@ -1,11 +1,30 @@
 import { describe, expect, it } from "vitest";
 import {
+  committedComboboxValue,
   dateKit,
   matchOption,
   requiredMarker,
   selectedButtons,
 } from "../src/browser/choices.js";
 import { parseEdits } from "../src/cli/commands/form.js";
+
+describe("committedComboboxValue", () => {
+  it("uses the highest-priority evidence with a nonempty label", () => {
+    expect(
+      committedComboboxValue([[""], ["  Example   City "], ["city-1"]], false),
+    ).toBe("Example City");
+    expect(committedComboboxValue([[], ["  "], [""]], false)).toBe("");
+  });
+
+  it("keeps multiple committed labels and a single chip as arrays", () => {
+    expect(
+      committedComboboxValue([["East Office", "West Office"]], true),
+    ).toEqual(["East Office", "West Office"]);
+    expect(
+      committedComboboxValue([["West Office"], ["west-id"]], true),
+    ).toEqual(["West Office"]);
+  });
+});
 
 describe("matchOption", () => {
   const cities = [

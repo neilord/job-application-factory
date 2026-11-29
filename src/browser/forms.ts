@@ -14,6 +14,7 @@ import {
   type ChoiceEdit,
   type ChoiceKind,
   choiceKit,
+  committedComboboxValue,
   dateKit,
   matchOption,
   type Point,
@@ -36,6 +37,9 @@ interface Evaluated {
   exceptionDetails?: unknown;
 }
 type Evaluate = (request: FormRequest) => Promise<Evaluated["result"]>;
+type ChoiceStep = Extract<FormRequest, { kind: "choice" }>["step"];
+type Step = (phase: ChoiceStep) => Promise<StepResult>;
+type ChoiceFailure = (message: string, details?: object) => JafError;
 // Trusted pointer and keyboard input for widgets that ignore scripted events.
 interface PageInput {
   focus: () => Promise<void>;
@@ -85,7 +89,7 @@ async function withForm<T>(
       expression: `((satisfiedCheckbox) => (${formAction.toString()}).bind(
         { document, root: document.documentElement },
         ${JSON.stringify(url)},
-        (${choiceKit.toString()})(${matchOption.toString()}, ${selectedButtons.toString()}, satisfiedCheckbox, ${requiredMarker.toString()}, ${dateKit.toString()}),
+        (${choiceKit.toString()})(${matchOption.toString()}, ${selectedButtons.toString()}, satisfiedCheckbox, ${requiredMarker.toString()}, ${dateKit.toString()}, ${committedComboboxValue.toString()}),
         satisfiedCheckbox,
       ))(${satisfiedCheckbox.toString()})`,
       contextId: executionContextId,
@@ -232,12 +236,10 @@ function editKey(edit: FormEdit) {
 // text reads back as that date alone), close the calendar with Escape, and
 // leave the field. The kit records the accepted format on the input.
 async function chooseDate(
-  step: (
-    phase: Extract<FormRequest, { kind: "choice" }>["step"],
-  ) => Promise<StepResult>,
+  step: Step,
   input: PageInput,
   start: StepResult,
-  failure: (message: string, details?: object) => JafError,
+  failure: ChoiceFailure,
 ) {
   if (!start.click) throw failure("The date picker could not be clicked.");
   await input.click(start.click);
@@ -290,9 +292,7 @@ async function choose(
   edit: ChoiceEdit,
   attempt = 1,
 ): Promise<void> {
-  const step = async (
-    phase: Extract<FormRequest, { kind: "choice" }>["step"],
-  ) =>
+  const step: Step = async (phase) =>
     (await evaluate({ kind: "choice", edit, step: phase })).value as StepResult;
   const failure = (message: string, details: object = {}) =>
     new JafError("BROWSER", message, { ...editKey(edit), ...details });
@@ -332,6 +332,35 @@ async function choose(
     return;
   }
 
+  const cancel = async () => {
+    const state = await step({ phase: "cancel", action: "focus" });
+    if (state.expanded) await input.escape();
+    await step({ phase: "cancel", action: "clear" });
+  };
+  try {
+    const state = await chooseCombobox(step, input, edit, result, failure);
+    if (!state) return;
+    if (attempt === 1) {
+      // A missed click can leave a search open. Reopen from a clean field.
+      await cancel();
+    } else {
+      throw failure("The combobox did not keep the chosen option.", state);
+    }
+  } catch (error) {
+    // The tab might have changed or stopped. Keep the original failure.
+    await cancel().catch(() => {});
+    throw error;
+  }
+  await choose(evaluate, input, edit, attempt + 1);
+}
+
+async function chooseCombobox(
+  step: Step,
+  input: PageInput,
+  edit: ChoiceEdit,
+  result: StepResult,
+  failure: ChoiceFailure,
+) {
   // The start step opens the list with a click, or types a search when the
   // control cannot be clicked. An editable combobox gets a search typed once
   // the open list shows no match (or right away when the edit names one).
@@ -413,16 +442,12 @@ async function choose(
   for (;;) {
     const state = await step({ phase: "commit", option });
     if (state.committed) return;
-    if (performance.now() > committed) {
-      // A click that still missed (the page moved after the last poll) is
-      // retried once from the start, which reopens the list.
-      if (attempt < 2) return choose(evaluate, input, edit, attempt + 1);
-      throw failure("The combobox did not keep the chosen option.", {
+    if (performance.now() > committed)
+      return {
         option,
         value: state.value,
         expanded: state.expanded,
-      });
-    }
+      };
     await sleep(pollInterval);
   }
 }
