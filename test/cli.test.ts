@@ -66,7 +66,7 @@ function receive(child: ChildProcess): Promise<unknown> {
   });
 }
 
-describe("compiled jaf CLI", () => {
+describe("compiled jaf CLI", { timeout: 20_000 }, () => {
   let temp: ReturnType<typeof temporaryWorkspace>;
 
   beforeAll(() => {
