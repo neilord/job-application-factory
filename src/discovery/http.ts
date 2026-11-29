@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { WorkspacePaths } from "../config/workspace.js";
 import { JafError } from "../errors.js";
+import { publicWebRequest } from "./public-web.js";
 import { readRetryAfter, saveRetryAfter } from "./retry-cache.js";
 import { robotsPolicy } from "./robots.js";
 
@@ -67,6 +68,20 @@ async function readBody(response: Response, maxBytes: number): Promise<string> {
   }
 }
 
+export class PublicPageError extends JafError {
+  constructor(
+    readonly status: number,
+    readonly url: URL,
+  ) {
+    super("DISCOVERY", `Posting page returned HTTP ${status}.`);
+  }
+}
+
+type PostingRequest = {
+  check(url: URL): void;
+  run<T>(host: string, task: () => Promise<T>): Promise<T>;
+};
+
 export class PublicHttp {
   private readonly robots = new Map<string, Promise<string>>();
   private readonly lastRequest = new Map<string, number>();
@@ -76,10 +91,11 @@ export class PublicHttp {
     private readonly request: typeof fetch = fetch,
     private readonly intervalMs = 1000,
     private readonly cacheDir?: string,
+    private readonly postingRequest: typeof fetch = request,
   ) {}
 
   static forWorkspace({ root }: Pick<WorkspacePaths, "root">): PublicHttp {
-    return new PublicHttp(fetch, 1000, join(root, "cache"));
+    return new PublicHttp(fetch, 1000, join(root, "cache"), publicWebRequest);
   }
 
   async json(value: URL | string): Promise<unknown> {
@@ -93,6 +109,51 @@ export class PublicHttp {
 
   html(value: URL | string): Promise<string> {
     return this.read(value, "text/html", 2 * 1024 * 1024);
+  }
+
+  async postingHtml(value: URL, policy: PostingRequest) {
+    let url = value;
+    for (let redirects = 0; redirects <= 3; redirects++) {
+      policy.check(url);
+      const current = url;
+      const page = await policy.run(url.hostname, async () => {
+        const response = await this.allowedGet(
+          current,
+          "text/html",
+          redirects,
+          true,
+        );
+        const location = response.headers.get("location");
+        if (redirectStatuses.has(response.status) && location) {
+          await response.body?.cancel();
+          const target = URL.parse(location, current);
+          if (
+            target?.protocol !== "https:" ||
+            target.username ||
+            target.password ||
+            target.port
+          )
+            throw new JafError(
+              "DISCOVERY",
+              "Expected a public HTTPS posting redirect.",
+            );
+          return { target };
+        }
+        if (response.status !== 200 || response.headers.has("content-range")) {
+          await response.body?.cancel();
+          if (!response.headers.has("content-range"))
+            throw new PublicPageError(response.status, current);
+          throw new JafError(
+            "DISCOVERY",
+            "Posting returned a partial response.",
+          );
+        }
+        return { html: await readBody(response, 2 * 1024 * 1024) };
+      });
+      if (page.html !== undefined) return { url: current, html: page.html };
+      url = page.target;
+    }
+    throw new JafError("DISCOVERY", "Posting exceeded the redirect limit.");
   }
 
   xml(value: URL | string): Promise<string> {
@@ -112,15 +173,7 @@ export class PublicHttp {
     for (let redirects = 0; redirects <= 3; redirects++) {
       if (url.protocol !== "https:" || url.username || url.password || url.port)
         throw new JafError("DISCOVERY", "Expected a public HTTPS feed.");
-      const policy = robotsPolicy(await this.policy(url.origin), url, product);
-      if (!policy.allowed) {
-        throw new JafError(
-          "DISCOVERY",
-          `robots.txt disallows ${redirects > 0 ? "redirect target " : ""}${url.pathname}.`,
-        );
-      }
-
-      const response = await this.get(url, accept, policy.delay);
+      const response = await this.allowedGet(url, accept, redirects);
       const location = response.headers.get("location");
       if (redirectStatuses.has(response.status) && location) {
         await response.body?.cancel();
@@ -150,21 +203,42 @@ export class PublicHttp {
     throw new JafError("DISCOVERY", "Public feed exceeded the redirect limit.");
   }
 
-  private policy(origin: string): Promise<string> {
-    const cached = this.robots.get(origin);
+  private async allowedGet(
+    url: URL,
+    accept: string,
+    redirects: number,
+    posting = false,
+  ) {
+    const policy = robotsPolicy(
+      await this.policy(url.origin, posting),
+      url,
+      product,
+    );
+    if (!policy.allowed) {
+      throw new JafError(
+        "DISCOVERY",
+        `robots.txt disallows ${redirects > 0 ? "redirect target " : ""}${url.pathname}.`,
+      );
+    }
+    return this.get(url, accept, policy.delay, posting);
+  }
+
+  private policy(origin: string, posting: boolean): Promise<string> {
+    const key = posting ? `posting:${origin}` : origin;
+    const cached = this.robots.get(key);
     if (cached) return cached;
-    const pending = this.fetchPolicy(origin).catch((error) => {
-      this.robots.delete(origin);
+    const pending = this.fetchPolicy(origin, posting).catch((error) => {
+      this.robots.delete(key);
       throw error;
     });
-    this.robots.set(origin, pending);
+    this.robots.set(key, pending);
     return pending;
   }
 
-  private async fetchPolicy(origin: string): Promise<string> {
+  private async fetchPolicy(origin: string, posting: boolean): Promise<string> {
     let url = new URL("/robots.txt", origin);
     for (let redirects = 0; redirects <= 5; redirects++) {
-      const response = await this.get(url, "text/plain");
+      const response = await this.get(url, "text/plain", 0, posting);
       const { status } = response;
       if (status === 200 && !response.headers.has("content-range"))
         return readBody(response, 512 * 1024);
@@ -201,6 +275,7 @@ export class PublicHttp {
     url: URL,
     accept: string,
     crawlDelay = 0,
+    posting = false,
   ): Promise<Response> {
     if (url.protocol !== "https:" || url.username || url.password)
       throw new JafError("DISCOVERY", "Expected a credential-free HTTPS feed.");
@@ -230,7 +305,8 @@ export class PublicHttp {
       this.lastRequest.set(url.origin, Date.now());
       let response: Response;
       try {
-        response = await this.request(url, {
+        const request = posting ? this.postingRequest : this.request;
+        response = await request(url, {
           headers: {
             accept,
             "user-agent": `${product}/0.1`,

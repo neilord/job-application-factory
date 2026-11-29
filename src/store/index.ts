@@ -12,6 +12,12 @@ import {
 import { join, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { WorkspacePaths } from "../config/workspace.js";
+import {
+  canonicalJobUrl,
+  conflictingPostingIds,
+  postingIdKeys,
+  postingUrlKey,
+} from "../discovery/posting-url.js";
 import { JafError } from "../errors.js";
 import {
   confirmationEvidence,
@@ -19,6 +25,7 @@ import {
   scrubText,
 } from "../export/privacy.js";
 import {
+  atsSchema,
   boardFromRow,
   type RegistryBoard,
   registeredSpec,
@@ -63,10 +70,13 @@ import {
   type ManualJob,
   type ManualJobResult,
   type OutcomeStatus,
+  type PostingCheck,
   type ReclaimResult,
   type RecordInput,
   type RequiredQuestion,
   recordSchema,
+  type ScoutedPosting,
+  type ScoutedPostingRef,
   type ScreenDecision,
   type ScreenedPosting,
   type ScreenFinding,
@@ -177,6 +187,24 @@ function unwrapJob(row: JobRow): Job {
   return { ...row, score_breakdown: JSON.parse(row.score_breakdown) };
 }
 
+function standaloneKeys({ url }: Pick<ManualJob, "url">): string[] {
+  const canonical = canonicalJobUrl(url);
+  return canonical
+    ? [`url:${postingUrlKey(canonical)}`, ...postingIdKeys(canonical)]
+    : [];
+}
+
+function postingMatchKeys(keys: string[]): string[] {
+  // Board IDs and older scout data use the unqualified employer ID prefix.
+  return [
+    ...new Set(
+      keys
+        .filter((key) => !/^(?:json-ld-title|agent-identifier):/u.test(key))
+        .map((key) => key.replace(/^json-ld-identifier:/u, "identifier:")),
+    ),
+  ];
+}
+
 function withoutFragment(value: string | null): string | undefined {
   const url = value === null ? null : URL.parse(value);
   if (!url) return undefined;
@@ -195,6 +223,7 @@ function workerCutoff(now: Date, minutes: number): string {
   return cutoff.toISOString();
 }
 
+const registeredAts = new Set<string>(atsSchema.options);
 const managed = "EXISTS (SELECT 1 FROM screens WHERE job_id = jobs.id)";
 // Use the fingerprint recorded at decision time. Older events only stored the job ID.
 const dismissedFingerprints = `
@@ -261,6 +290,7 @@ const readyJobs = `SELECT j.* ${readyJobFilter} ORDER BY ${queueOrder} LIMIT ?`;
 const boardColumns =
   "id, ats, slug, company, url, added_by, last_fetched_at, status";
 const emptyRefreshThreshold = 3;
+const goneConfirmationInterval = 24 * 60 * 60 * 1000;
 
 export class Store {
   private constructor(
@@ -339,30 +369,417 @@ export class Store {
           return { job_id: id, duplicate: false };
         }
 
-        const inserted = this.insertJob(
-          {
-            board: {
-              ats: "manual",
-              slug: companyKey,
-              company,
-              url: new URL(job.url).origin,
-              added_by: "jobs add",
-            },
-            job: {
-              ...job,
-              ats_job_id: atsJobId,
-              status: "new",
-              score: 0,
-              score_breakdown: {},
-            },
-            snapshot: { source: "manual", description },
-          },
+        const inserted = this.insertStandaloneJob(
+          { company, description, ...job },
+          "manual",
+          atsJobId,
           now,
         );
         return { job_id: inserted.job.id, duplicate: false };
       });
       return { jobs };
     });
+  }
+
+  private insertStandaloneJob(
+    { company, description, ...job }: ManualJob,
+    source: "manual" | "posting-scout",
+    id: string,
+    now: string,
+  ) {
+    return this.insertJob(
+      {
+        board: {
+          ats: source,
+          slug: normalizeCompany(company),
+          company,
+          url: new URL(job.url).origin,
+          added_by: source === "manual" ? "jobs add" : source,
+        },
+        job: {
+          ...job,
+          ats_job_id: id,
+          status: "new",
+          score: 0,
+          score_breakdown: {},
+        },
+        snapshot: { source, description },
+      },
+      now,
+    );
+  }
+
+  addScoutedPostings(postings: ScoutedPosting[]): { jobs: ManualJobResult[] } {
+    if (!postings.length) return { jobs: [] };
+    return transaction(this.db, () => ({
+      jobs: this.saveScoutedPostings(postings, new Date().toISOString()),
+    }));
+  }
+
+  private saveScoutedPostings(
+    postings: ScoutedPosting[],
+    now: string,
+    allowFingerprint = true,
+  ) {
+    type IndexedPosting = {
+      id: number;
+      ats: string;
+      closed_at: string | null;
+      company_norm: string;
+      title_norm: string;
+      primary: string | undefined;
+      ids: string[];
+    };
+    const strong = new Map<string, IndexedPosting[]>();
+    const fingerprints = new Map<string, IndexedPosting[]>();
+    const applyKeys = new Set<string>();
+    const aliasOwners = new Map<string, string>();
+    const sharedAliases = new Set<string>();
+    const index = (
+      entries: Map<string, IndexedPosting[]>,
+      key: string,
+      posting: IndexedPosting,
+    ) => {
+      const matches = entries.get(key);
+      if (matches) matches.push(posting);
+      else entries.set(key, [posting]);
+    };
+    const addApplyKey = (value: string | null | undefined) => {
+      const url = value && canonicalJobUrl(value);
+      if (url) applyKeys.add(`url:${postingUrlKey(url)}`);
+    };
+    const recordAliases = (primary: string | undefined, keys: string[]) => {
+      if (!primary) return;
+      for (const key of keys) {
+        if (key === primary || !key.startsWith("url:")) continue;
+        const owner = aliasOwners.get(key);
+        if (owner && owner !== primary) sharedAliases.add(key);
+        else aliasOwners.set(key, primary);
+      }
+    };
+    for (const posting of postings) {
+      addApplyKey(posting.apply_url);
+      recordAliases(standaloneKeys(posting)[0], posting.identity_keys);
+    }
+    const locationKey = (
+      fingerprint: string,
+      location: string | null | undefined,
+    ) =>
+      JSON.stringify([
+        fingerprint,
+        [
+          ...new Set(
+            (location ?? "")
+              .split(";")
+              .map((part) => normalizeIdentity(part))
+              .filter(Boolean),
+          ),
+        ].sort(),
+      ]);
+    const existing = this.db
+      .prepare(`
+      SELECT j.id, j.ats, j.ats_job_id, j.company_norm, j.title_norm, j.fingerprint, j.location, j.url, j.apply_url,
+        j.closed_at, s.identity_keys FROM jobs j LEFT JOIN scouted_postings s ON s.job_id = j.id
+      WHERE s.replaced IS NOT 1
+      ORDER BY j.closed_at IS NULL DESC, j.id
+    `)
+      .iterate() as unknown as Iterable<{
+      id: number;
+      ats: string;
+      ats_job_id: string;
+      company_norm: string;
+      title_norm: string;
+      fingerprint: string;
+      location: string | null;
+      url: string;
+      apply_url: string | null;
+      closed_at: string | null;
+      identity_keys: string | null;
+    }>;
+    for (const row of existing) {
+      addApplyKey(row.apply_url);
+      const keys = standaloneKeys(row);
+      const primary = keys[0];
+      if (row.identity_keys)
+        keys.push(...(JSON.parse(row.identity_keys) as string[]));
+      recordAliases(primary, keys);
+      if (["greenhouse", "lever", "ashby", "workable"].includes(row.ats))
+        keys.push(`${row.ats}:${row.ats_job_id.toLowerCase()}`);
+      const matchKeys = postingMatchKeys(keys);
+      const ids = matchKeys.filter((key) => !key.startsWith("url:"));
+      if (registeredAts.has(row.ats))
+        matchKeys.push(
+          `identifier:${row.company_norm}:${normalizeIdentity(row.ats_job_id)}`,
+        );
+      const entry = {
+        ...row,
+        primary,
+        ids,
+      };
+      for (const key of matchKeys) index(strong, key, entry);
+      if (!row.closed_at && row.ats !== "posting-scout")
+        index(fingerprints, locationKey(row.fingerprint, row.location), entry);
+    }
+    const track = this.db.prepare(`
+      INSERT INTO scouted_postings (job_id, identity_keys, valid_through, checked_at)
+      VALUES (?, ?, ?, ?)
+    `);
+    const hasAtsId = this.db.prepare(
+      "SELECT 1 FROM jobs WHERE ats = 'posting-scout' AND ats_job_id = ?",
+    );
+    return postings.map(({ identity_keys, valid_through, ...job }) => {
+      const company = normalizeCompany(job.company);
+      const title = normalizeIdentity(job.title);
+      const fingerprint = locationKey(
+        jobFingerprint(company, title),
+        job.location,
+      );
+      const keys = [...new Set([...standaloneKeys(job), ...identity_keys])];
+      const primary = standaloneKeys(job)[0];
+      const matchKeys = postingMatchKeys(keys);
+      const ids = matchKeys.filter((key) => !key.startsWith("url:"));
+      const compatible = (row: IndexedPosting) =>
+        !conflictingPostingIds(ids, row.ids);
+      const idMatches = ids.flatMap((key) =>
+        (strong.get(key) ?? []).filter(compatible),
+      );
+      const matches = idMatches.length
+        ? idMatches
+        : matchKeys
+            .filter((key) => key.startsWith("url:"))
+            .flatMap((key) =>
+              (strong.get(key) ?? []).filter((row) => {
+                if (!compatible(row)) return false;
+                if (key === primary && key === row.primary) return true;
+                return (
+                  !applyKeys.has(key) &&
+                  !sharedAliases.has(key) &&
+                  (key === primary || key === row.primary)
+                );
+              }),
+            );
+      const active =
+        matches.find((row) => !row.closed_at)?.id ??
+        (allowFingerprint && !idMatches.length
+          ? fingerprints.get(fingerprint)?.find(compatible)?.id
+          : undefined);
+      if (active !== undefined) return { job_id: active, duplicate: true };
+
+      const match = matches.find(
+        (row) =>
+          row.ats !== "posting-scout" ||
+          (row.company_norm === company && row.title_norm === title),
+      );
+      if (match && match.ats !== "posting-scout")
+        return { job_id: match.id, duplicate: true };
+      // A reused page URL may already be the internal ID of a closed job.
+      const atsId = hasAtsId.get(job.url) ? randomUUID() : job.url;
+      const id = match
+        ? match.id
+        : this.insertStandaloneJob(job, "posting-scout", atsId, now).job.id;
+      if (match) {
+        this.updateScoutedPosting(
+          id,
+          { ...job, identity_keys: keys, valid_through },
+          now,
+        );
+        this.event(now, "posting-scout", "job.reopened", id, {
+          ats: "posting-scout",
+        });
+      } else {
+        track.run(id, JSON.stringify(keys), valid_through, now);
+      }
+      const entry = {
+        id,
+        ats: "posting-scout",
+        closed_at: null,
+        company_norm: company,
+        title_norm: title,
+        primary,
+        ids,
+      };
+      for (const key of matchKeys) index(strong, key, entry);
+      return { job_id: id, duplicate: false };
+    });
+  }
+
+  scoutedPostingsToCheck(limit: number): ScoutedPostingRef[] {
+    const rows = this.db
+      .prepare(`
+      SELECT j.id AS job_id, j.url, j.title, b.company, s.identity_keys, s.checked_at,
+        s.first_gone_at, s.first_http_gone_at, EXISTS (
+          SELECT 1 FROM jobs other JOIN scouted_postings known ON known.job_id = other.id
+          WHERE other.fingerprint = j.fingerprint AND other.url = j.url AND other.id <> j.id
+        ) AS shared_url
+      FROM scouted_postings s JOIN jobs j ON j.id = s.job_id
+        JOIN boards b ON b.id = j.board_id
+      WHERE j.closed_at IS NULL AND b.status = 'active'
+      ORDER BY s.checked_at, s.job_id LIMIT ?
+    `)
+      .all(limit) as unknown as (Omit<
+      ScoutedPostingRef,
+      "identity_keys" | "shared_url"
+    > & {
+      identity_keys: string;
+      shared_url: number;
+    })[];
+    return rows.map(({ identity_keys, shared_url, ...row }) => ({
+      ...row,
+      shared_url: Boolean(shared_url),
+      identity_keys: [
+        ...new Set([...standaloneKeys(row), ...JSON.parse(identity_keys)]),
+      ],
+    }));
+  }
+
+  checkScoutedPosting(ref: ScoutedPostingRef, check: PostingCheck) {
+    return transaction(this.db, () => {
+      const observedAt = Date.now();
+      const now = new Date(
+        Math.max(observedAt, Date.parse(ref.checked_at) + 1),
+      ).toISOString();
+      const claimed = this.db
+        .prepare(`
+        UPDATE scouted_postings SET checked_at = ? WHERE job_id = ? AND checked_at = ?
+          AND EXISTS (SELECT 1 FROM jobs j JOIN boards b ON b.id = j.board_id
+            WHERE j.id = scouted_postings.job_id AND j.closed_at IS NULL AND b.status = 'active')
+      `)
+        .run(now, ref.job_id, ref.checked_at);
+      if (!claimed.changes)
+        throw new JafError("CONFLICT", "Posting changed during refresh.");
+      if (check.state === "failed") return "unchanged";
+      if (check.state === "inconclusive") {
+        this.event(now, "discover", "job.refresh_inconclusive", ref.job_id, {
+          reason: check.reason,
+        });
+        return "unchanged";
+      }
+      if (check.state === "distinct") {
+        const [job] = this.saveScoutedPostings([check.posting], now, false);
+        return job?.duplicate === false ? "imported" : "unchanged";
+      }
+      if (check.state === "open")
+        return this.updateScoutedPosting(ref.job_id, check.posting, now)
+          ? "updated"
+          : "unchanged";
+      if (check.state === "gone") {
+        const http = check.evidence === "http";
+        const firstHttp = ref.first_http_gone_at;
+        if (
+          !http ||
+          !firstHttp ||
+          observedAt - Date.parse(firstHttp) < goneConfirmationInterval
+        ) {
+          const seenAt = new Date(observedAt).toISOString();
+          this.db
+            .prepare(`
+            UPDATE scouted_postings
+            SET first_gone_at = COALESCE(first_gone_at, ?),
+              first_http_gone_at = COALESCE(first_http_gone_at, ?)
+            WHERE job_id = ?
+          `)
+            .run(seenAt, http ? seenAt : null, ref.job_id);
+          return "unchanged";
+        }
+      }
+      this.db
+        .prepare("UPDATE jobs SET closed_at = ? WHERE id = ?")
+        .run(now, ref.job_id);
+      if (check.state === "replaced") {
+        this.db
+          .prepare("UPDATE scouted_postings SET replaced = 1 WHERE job_id = ?")
+          .run(ref.job_id);
+        this.saveScoutedPostings([check.posting], now);
+      }
+      this.event(now, "discover", "job.closed", ref.job_id, {
+        ats: "posting-scout",
+        reason: check.state,
+      });
+      return "closed";
+    });
+  }
+
+  private updateScoutedPosting(
+    id: number,
+    posting: ScoutedPosting,
+    now: string,
+  ): boolean {
+    const previous = this.getJob(id);
+    if (
+      !previous ||
+      previous.company_norm !== normalizeCompany(posting.company)
+    )
+      throw new JafError(
+        "CONFLICT",
+        "Refreshed posting belongs to a different employer.",
+      );
+    const title = normalizeIdentity(posting.title);
+    this.db
+      .prepare(`
+      UPDATE jobs SET title = ?, title_norm = ?, fingerprint = ?,
+        url = ?, apply_url = ?, location = ?, work_mode = ?, posted_at = ?, closed_at = NULL
+      WHERE id = ?
+    `)
+      .run(
+        posting.title,
+        title,
+        jobFingerprint(previous.company_norm, title),
+        posting.url,
+        posting.apply_url ?? null,
+        posting.location ?? null,
+        posting.work_mode ?? null,
+        posting.posted_at ?? null,
+        id,
+      );
+    const tracked = this.db
+      .prepare(
+        "SELECT identity_keys, valid_through, checked_at FROM scouted_postings WHERE job_id = ?",
+      )
+      .get(id) as {
+      identity_keys: string;
+      valid_through: string | null;
+      checked_at: string;
+    };
+    const identityKeys = new Set<string>(JSON.parse(tracked.identity_keys));
+    for (const key of [...standaloneKeys(posting), ...posting.identity_keys])
+      identityKeys.add(key);
+    const checkedAt = new Date(
+      Math.max(Date.parse(now), Date.parse(tracked.checked_at) + 1),
+    ).toISOString();
+    this.db
+      .prepare(`
+      UPDATE scouted_postings
+      SET identity_keys = ?, valid_through = ?, checked_at = ?,
+        first_gone_at = NULL, first_http_gone_at = NULL
+      WHERE job_id = ?
+    `)
+      .run(
+        JSON.stringify([...identityKeys]),
+        posting.valid_through,
+        checkedAt,
+        id,
+      );
+    const descriptionChanged = this.saveSnapshot(
+      id,
+      posting.description,
+      "posting-scout",
+      checkedAt,
+    );
+    const changed =
+      descriptionChanged ||
+      previous.title !== posting.title ||
+      previous.location !== (posting.location ?? null) ||
+      previous.work_mode !== (posting.work_mode ?? null) ||
+      previous.posted_at !== (posting.posted_at ?? null) ||
+      previous.closed_at !== null;
+    if (changed) this.prepareDiscoveryInvalidation()(id);
+    return (
+      changed ||
+      previous.url !== posting.url ||
+      previous.apply_url !== (posting.apply_url ?? null) ||
+      tracked.valid_through !== posting.valid_through ||
+      identityKeys.size !== JSON.parse(tracked.identity_keys).length
+    );
   }
 
   private insertJob(
@@ -664,16 +1081,7 @@ export class Store {
           url = ?, apply_url = ?, location = ?, work_mode = ?, posted_at = ?, closed_at = NULL
         WHERE id = ?
       `);
-      const invalidate = this.db.prepare(`
-        UPDATE jobs SET status = 'new', score = 0, score_breakdown = '{}'
-        WHERE id = ? AND status IN ('screened', 'ready', 'parked') AND ${managed}
-      `);
-      const invalidateDeferred = this.db.prepare(`
-        UPDATE attempts SET needs_rescreen = 1
-        WHERE id = (SELECT MAX(id) FROM attempts WHERE job_id = ?)
-          AND (released_at IS NULL OR (status = 'AWAITING_CODE' AND click_marker_at IS NULL))
-          AND EXISTS (SELECT 1 FROM screens WHERE job_id = attempts.job_id)
-      `);
+      const invalidate = this.prepareDiscoveryInvalidation();
       const track = this.db.prepare(
         "INSERT OR IGNORE INTO board_postings (board_id, job_id) VALUES (?, ?)",
       );
@@ -735,8 +1143,7 @@ export class Store {
             existing.posted_at !== job.posted_at ||
             existing.closed_at !== null)
         ) {
-          invalidate.run(id);
-          invalidateDeferred.run(id);
+          invalidate(id);
         }
       }
 
@@ -770,6 +1177,23 @@ export class Store {
       this.event(now, "discover", "board.fetched", board.id, result);
       return result;
     });
+  }
+
+  private prepareDiscoveryInvalidation() {
+    const invalidate = this.db.prepare(`
+        UPDATE jobs SET status = 'new', score = 0, score_breakdown = '{}'
+        WHERE id = ? AND status IN ('screened', 'ready', 'parked') AND ${managed}
+      `);
+    const invalidateDeferred = this.db.prepare(`
+        UPDATE attempts SET needs_rescreen = 1
+        WHERE id = (SELECT MAX(id) FROM attempts WHERE job_id = ?)
+          AND (released_at IS NULL OR (status = 'AWAITING_CODE' AND click_marker_at IS NULL))
+          AND EXISTS (SELECT 1 FROM screens WHERE job_id = attempts.job_id)
+      `);
+    return (id: number) => {
+      invalidate.run(id);
+      invalidateDeferred.run(id);
+    };
   }
 
   private saveSnapshot(
@@ -1255,7 +1679,7 @@ export class Store {
           SELECT 1 FROM events WHERE kind = 'board.fetched'
             AND json_extract(payload, '$.fetched') > 0
         )) AS postings,
-        EXISTS (SELECT 1 FROM jobs WHERE ats = 'manual') AS manual_postings,
+        EXISTS (SELECT 1 FROM jobs WHERE ats IN ('manual', 'posting-scout')) AS individual_postings,
         (EXISTS (SELECT 1 FROM events WHERE kind = 'queue.ranked')
           OR EXISTS (SELECT 1 FROM jobs WHERE status = 'ready' AND ${managed})
           OR EXISTS (SELECT 1 FROM attempts)) AS queued,
@@ -1287,9 +1711,9 @@ export class Store {
           .get() as { status: string; reason: string | null } | undefined;
         return {
           boards:
-            Boolean(history?.manual_postings) ||
+            Boolean(history?.individual_postings) ||
             this.listBoards().some((board) => registeredSpec(board) !== null),
-          postings: Boolean(history?.postings || history?.manual_postings),
+          postings: Boolean(history?.postings || history?.individual_postings),
           first_application: Boolean(history?.first_application),
           queued: Boolean(history?.queued || history?.first_application),
           claimable: dailyCapBlocksClaims ? 0 : eligible,

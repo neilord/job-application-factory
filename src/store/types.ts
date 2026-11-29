@@ -130,6 +130,32 @@ export const manualJobsSchema = z
 export type ManualJob = z.output<typeof manualJobSchema>;
 export type ManualJobResult = { job_id: number; duplicate: boolean };
 
+export type ScoutedPosting = ManualJob & {
+  identity_keys: string[];
+  valid_through: string | null;
+};
+
+export type ScoutedPostingRef = {
+  job_id: number;
+  url: string;
+  company: string;
+  title: string;
+  identity_keys: string[];
+  checked_at: string;
+  shared_url: boolean;
+  first_gone_at: string | null;
+  first_http_gone_at: string | null;
+};
+
+export type PostingCheck =
+  | { state: "open"; posting: ScoutedPosting }
+  | { state: "replaced"; posting: ScoutedPosting }
+  | { state: "distinct"; posting: ScoutedPosting }
+  | { state: "inconclusive"; reason: string }
+  | { state: "expired" }
+  | { state: "gone"; evidence: "http" | "agent" }
+  | { state: "failed" };
+
 export const answerSchema = z.strictObject({
   question: z.string().min(1),
   answer: z.json(),

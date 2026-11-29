@@ -372,6 +372,7 @@ describe("Store", () => {
       "events",
       "job_snapshots",
       "jobs",
+      "scouted_postings",
       "screens",
     ]);
   });

@@ -1,4 +1,8 @@
-import { loadPreferences } from "../../config/index.js";
+import {
+  loadPreferences,
+  loadYamlConfig,
+  profileSchema,
+} from "../../config/index.js";
 import { PublicHttp } from "../../discovery/http.js";
 import { JafError } from "../../errors.js";
 import { registerBoards } from "../../registry/index.js";
@@ -9,6 +13,7 @@ import {
   scoutRounds,
   summarizeFailures,
 } from "../../scout/index.js";
+import { scoutPostings } from "../../scout/postings.js";
 import {
   type CommandDefinition,
   humanOutput,
@@ -16,11 +21,65 @@ import {
 } from "../command.js";
 
 export const command: CommandDefinition = {
-  summary:
-    "Research matching employers and register their verified public job boards.",
-  usage: "jaf scout [--count <1–100>]",
+  summary: "Research verified public job boards or individual job postings.",
+  usage: "jaf scout [--count <1–100>] | jaf scout --postings [--limit <1–100>]",
   run(args, context) {
-    const { values } = parseOptions(args, { count: { type: "string" } });
+    const { values } = parseOptions(args, {
+      count: { type: "string" },
+      postings: { type: "boolean" },
+      limit: { type: "string" },
+    });
+    if (values.postings) {
+      if (values.count !== undefined)
+        throw new JafError(
+          "USAGE",
+          "--count is for board scout. Use --limit with --postings.",
+        );
+      const raw = values.limit ?? "40";
+      const limit = Number(raw);
+      if (!/^[1-9][0-9]{0,2}$/u.test(raw) || limit > 100)
+        throw new JafError(
+          "USAGE",
+          "--limit must be an integer between 1 and 100.",
+        );
+      const preferences = loadPreferences(context.workspace);
+      const profile = loadYamlConfig(context.workspace.profile, profileSchema);
+      const languages = [
+        ...new Set([
+          ...profile.languages.map(({ language }) => language),
+          ...(profile.primary_language ? [profile.primary_language] : []),
+          ...Object.keys(preferences.cv_language_variants),
+        ]),
+      ];
+      return context.withStore(async (store) => {
+        const result = await scoutPostings({
+          store,
+          http: PublicHttp.forWorkspace(context.workspace),
+          preferences,
+          languages,
+          limit,
+        });
+        return {
+          ...result,
+          [humanOutput]: [
+            `Searched ${result.searched} query plans. Fetched ${result.fetched}/${result.candidates} candidates, imported ${result.imported}, and skipped ${result.duplicates} duplicates.`,
+            ...result.results.map(
+              ({ job_id, title, company, location }) =>
+                `  #${job_id} ${title} at ${company}${location ? ` (${location})` : ""}`,
+            ),
+            ...Object.entries(result.rejections).map(
+              ([reason, count]) => `  ${reason}: ${count}`,
+            ),
+            ...result.registered_boards.map(
+              ({ board, postings }) =>
+                `  Registered ${board.ats}:${board.slug} (${postings} postings).`,
+            ),
+          ].join("\n"),
+        };
+      });
+    }
+    if (values.limit !== undefined)
+      throw new JafError("USAGE", "--limit requires --postings for scout.");
     const raw = values.count ?? "100";
     const count = Number(raw);
     if (!/^[1-9][0-9]{0,2}$/u.test(raw) || count > 100) {
