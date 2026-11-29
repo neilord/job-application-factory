@@ -985,9 +985,9 @@ and specialty exclusions, known work mode, and recognizable title seniority
 ("Intermediate" is `mid`, and numbered levels such as "II" carry none).
 Adjacent levels separated by "/" or "or" pass if one is within the configured
 band. "(All levels)" passes the seniority gate when attached to the role or
-level. A clause specifying that an opening is being filled at a single
-level must also meet the seniority band. A title that requires a move, such
-as "- Relocation to Cyprus", "(Relocate to Berlin)" or a bare "(Relocation)",
+level. An explicit clause specifying a single level or title for the
+current opening must also meet the seniority band. A title that requires a
+move, such as "- Relocation to Cyprus", "(Relocate to Berlin)" or a bare "(Relocation)",
 fails the `residency` gate when
 `availability.willing_to_relocate` is false, unless the destination names
 the profile's own country or city. A title part that offers relocation
@@ -1013,11 +1013,11 @@ English-language wording and common language names. In either fit-review
 mode, exemptions apply within their own clause. Independent requirements in
 other sentences, semicolon- or dash-separated clauses, or parentheses still
 count.
-The years gate checks candidate requirements such as "10+ years required"
-and skips company introductions describing team experience. The clearance
-gate flags eligibility to obtain a clearance and soft preferences for an
-existing clearance. An unmet requirement to hold or transfer an active
-clearance parks the posting.
+The years gate checks candidate requirements such as "10+ years required".
+Team experience counts if its clause explicitly requires it for the role.
+The clearance gate flags eligibility to obtain a clearance and soft
+preferences for an existing clearance. An unmet requirement to hold or
+transfer an existing clearance parks the posting.
 
 With `screening.fit_review: agent` (the default) the rules also cover the
 wording below. A CEFR level next to a language name ("German (C1+)", "German

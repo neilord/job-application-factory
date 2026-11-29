@@ -307,7 +307,8 @@ seniority in the title to check the configured band. Explicit alternatives
 such as "Senior / Staff", "Senior or Staff", or "Mid/Senior" pass if any
 offered level is within the band. "(All levels)" passes the seniority gate
 when attached to the role or level. An explicit hiring clause such as
-"filling this opening at Principal level only" must also meet the band.
+"filling this opening at Principal level only" or "this specific opening is
+for a Principal Engineer" must also meet the band.
 "Intermediate", as in "Intermediate Backend Engineer", counts as `mid`,
 like "Mid" and "Mid-Level".
 Numbered levels such as "Engineer II" or "Engineer III" carry no seniority,
@@ -583,14 +584,15 @@ team or company; and "Distinguished" titles as `principal`. "Ideally",
 wording from parking a posting.
 
 In both fit-review modes, the experience limit applies to the candidate's
-requirements, such as "10+ years required". Team experience in a company
-introduction does not count. Exemptions apply within individual clauses,
-including clauses separated by punctuation, spaced dashes, or parentheses.
+requirements, such as "10+ years required". A team description counts if
+it explicitly says the experience is required for the role. Exemptions
+apply within individual clauses, including clauses separated by punctuation,
+spaced dashes, or parentheses.
 A requirement in another clause still counts. Eligibility to obtain a
 clearance is flagged for review.
 Eligibility may depend on nationality or residency.
-An explicit requirement to already hold or transfer an active clearance parks
-the posting if the profile has no matching clearance.
+An explicit requirement to already hold or transfer an existing clearance
+parks the posting if the profile has no matching clearance.
 
 **After upgrading (including to fit review version 2), or after editing any fit fact**, expect the queue to
 shrink before it refills. No posting has a cached fit review yet (or the

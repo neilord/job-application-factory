@@ -259,6 +259,8 @@ const combinedEngineerExperience =
   /^\s*(?:(?:our|the) )?(?:engineers|developers|colleagues|mentors) with\s*$/iu;
 const exclusiveHiringLevel =
   /\b(?:hir(?:e|ing)|recruit(?:ing)?|fill(?:ing)?|(?:role|position|opening) (?:is|will be))\b.*?\b(?:(?:only at) ([\p{L}\p{M}\s-]+?) level|at ([\p{L}\p{M}\s-]+?) level only)\b/iu;
+const specificOpeningTitle =
+  /^this (?:particular|specific) (?:opening|position|role|vacancy) is for (?:an? )?([\p{L}\p{M}-]+(?: [\p{L}\p{M}-]+){0,4})[.!]?$/iu;
 const newQualification =
   /^(?:an? |the )?(?:ability to obtain|eligibility (?:to obtain|for)|(?:must|you (?:must|need|have|bring|possess)|we require)\b)/iu;
 
@@ -360,6 +362,8 @@ function yearsRequired(clause: string, extended: boolean): number {
     /\b(\d{1,2})(?:\s*(?:[-–—]|to)\s*\d{1,2})?\s*\+?\s*years?\s+(?:(?:is|are) )?(?:required|mandatory)\b/giu;
   const hiringYearsPattern =
     /\b(?:hir(?:e|es|ing)|interview(?:s|ing)|recruit(?:s|ing)) (?:[\p{L}-]+ ){0,4}(?:engineers|developers|candidates|applicants) with (\d{1,2})\s*\+\s*years?\b/giu;
+  const requiredForRole =
+    /^\s+(?:(?:is|are) )?(?:required|mandatory) for (?:this|the) (?:role|position|job|opening|vacancy)\b/iu;
   const equivalent =
     /\b(?:equivalent|comparable|degree|diploma|certification|bachelor(?:['’]s)?|master(?:['’]s)?|ph\.?d\.?)\b/iu;
   // Without the word "experience" ("8+ years in solutions architecture", "a
@@ -387,11 +391,12 @@ function yearsRequired(clause: string, extended: boolean): number {
     for (const match of part.matchAll(yearsPattern)) {
       const subject = part.slice(0, match.index).split(":").at(-1) ?? "";
       if (
-        !colleagueExperience.test(subject) &&
-        !(
-          combinedEngineerExperience.test(subject) &&
-          /\bcombined experience\b/iu.test(match[0])
-        )
+        requiredForRole.test(part.slice(match.index + match[0].length)) ||
+        (!colleagueExperience.test(subject) &&
+          !(
+            combinedEngineerExperience.test(subject) &&
+            /\bcombined experience\b/iu.test(match[0])
+          ))
       )
         years.push(Number(match[1]));
     }
@@ -787,7 +792,8 @@ export function screenJob(
     if (hasApplicationAiPolicy(clause, applicationSection))
       block("ai_policy", clause);
     if (optional) continue;
-    const exclusiveLevel = exclusiveHiringLevel.exec(clause);
+    const exclusiveLevel =
+      exclusiveHiringLevel.exec(clause) ?? specificOpeningTitle.exec(clause);
     if (exclusiveLevel) {
       const hiringLevels = titleSeniorities(
         exclusiveLevel[1] ?? exclusiveLevel[2] ?? "",
@@ -917,7 +923,16 @@ export function screenJob(
     // Eligibility to transfer a clearance presupposes holding it.
     const eligibility = [
       ...clearanceText.matchAll(clearanceRules.eligibility),
-    ].filter((match) => !/\btransfer of\b/iu.test(match[0]));
+    ].filter(
+      (match) =>
+        !/\btransfer of\b/iu.test(match[0]) &&
+        !(
+          match[0].search(clearanceRules.current) >= 0 &&
+          /^\s+transfer\b/iu.test(
+            clearanceText.slice(match.index + match[0].length),
+          )
+        ),
+    );
     if (eligibility.length)
       add(
         "clearance",

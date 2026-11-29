@@ -741,6 +741,16 @@ describe.each(["agent", "off"] as const)(
       ).toMatchObject([{ gate: "seniority", result: "fail" }]);
     });
 
+    it("uses the stated level of this opening over an all-levels title", () => {
+      expect(
+        screenJob(
+          { ...job, title: "Principal Platform Engineer (all levels)" },
+          "This specific vacancy is for a Principal Platform Engineer. We advertise other levels separately.",
+          config,
+        ),
+      ).toMatchObject([{ gate: "seniority", result: "fail" }]);
+    });
+
     it.each(["Tbilisi", "Batumi"])(
       "keeps both countries when %s identifies Georgia",
       (city) => {
@@ -806,6 +816,16 @@ describe.each(["agent", "off"] as const)(
     });
 
     it.each([
+      [
+        "Applicants must be eligible for an existing DV clearance transfer.",
+        "clearance",
+        "fail",
+      ],
+      [
+        "You will work with a team with 9 years of relevant experience required for this position.",
+        "years",
+        "fail",
+      ],
       [
         "Eligibility for transfer of active SC clearance is required",
         "clearance",
