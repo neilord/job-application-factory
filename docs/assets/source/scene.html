@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>jaf demo scene</title>
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; width: 960px; height: 540px; background: #0d1117; color: #e6edf3; overflow: hidden;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+.wrap { position: absolute; top: 24px; left: 24px; right: 24px; bottom: 34px; display: flex; gap: 20px; }
+.panel { background: #161b22; border: 1px solid #30363d; border-radius: 14px; overflow: hidden; display: flex; flex-direction: column; }
+.chat { flex: 0 0 500px; }
+.side { flex: 1; }
+.head { height: 46px; display: flex; align-items: center; gap: 10px; padding: 0 16px; border-bottom: 1px solid #30363d; background: #11161d; font-size: 14px; font-weight: 600; }
+.head small { font-weight: 400; color: #9198a1; font-size: 12px; }
+.avatar { width: 24px; height: 24px; border-radius: 7px; background: #818cf8; display: flex; align-items: center; justify-content: center; }
+.avatar svg { width: 14px; height: 14px; }
+.msgs { flex: 1; padding: 14px 16px; display: flex; flex-direction: column; justify-content: flex-end; gap: 10px; overflow: hidden; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 36px); mask-image: linear-gradient(to bottom, transparent 0, #000 36px); }
+.m { max-width: 82%; padding: 9px 13px; border-radius: 14px; font-size: 14px; line-height: 1.42; }
+.u { align-self: flex-end; background: #4f46e5; color: #fff; border-bottom-right-radius: 4px; }
+.a { align-self: flex-start; background: #21262d; border-bottom-left-radius: 4px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; margin-top: 7px; padding: 4px 9px; border-radius: 8px; background: rgba(255,255,255,.16); font-size: 12px; }
+.typing { display: inline-flex; gap: 4px; }
+.typing i { width: 6px; height: 6px; border-radius: 50%; background: #9198a1; display: inline-block; }
+.cur { display: inline-block; width: 2px; height: 15px; background: #fff; vertical-align: -2px; margin-left: 1px; }
+.input { margin: 0 14px 14px; padding: 10px 13px; border: 1px solid #30363d; border-radius: 10px; color: #59636e; font-size: 13.5px; }
+.body { flex: 1; padding: 14px 16px; overflow: hidden; }
+.lbl { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: #9198a1; font-weight: 600; margin-bottom: 10px; }
+.job { display: flex; justify-content: space-between; align-items: center; padding: 9px 0; border-top: 1px solid #21262d; }
+.job:first-of-type { border-top: 0; }
+.job b { font-size: 14px; display: block; }
+.job span.sub { font-size: 12px; color: #9198a1; }
+.tag { font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 999px; white-space: nowrap; }
+.g { background: rgba(63,185,80,.15); color: #3fb950; }
+.y { background: rgba(210,153,34,.16); color: #d29922; }
+.b { background: rgba(129,140,248,.16); color: #a5b4fc; }
+.note { font-size: 12px; color: #9198a1; margin-top: 10px; line-height: 1.45; }
+.field { margin-bottom: 11px; }
+.field .k { font-size: 11.5px; color: #9198a1; margin-bottom: 3px; }
+.field .v { font-size: 13px; background: #0d1117; border: 1px solid #30363d; border-radius: 8px; padding: 7px 10px; line-height: 1.4; }
+.ok { color: #3fb950; }
+.foot { position: absolute; left: 24px; right: 24px; bottom: 9px; font-size: 11px; color: #59636e; display: flex; justify-content: space-between; }
+.brand { display: flex; align-items: center; gap: 7px; color: #9198a1; }
+.brand i { width: 13px; height: 13px; border-radius: 4px; background: #818cf8; display: inline-block; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="panel chat">
+    <div class="head"><span class="avatar"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 8.5l2.5 2.5L12 5.5" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>Your agent <small>Claude Code or Codex</small></div>
+    <div class="msgs" id="msgs"></div>
+    <div class="input">Message your agent…</div>
+  </div>
+  <div class="panel side">
+    <div class="head" id="sideTitle"></div>
+    <div class="body" id="side"></div>
+  </div>
+</div>
+<div class="foot"><span class="brand"><i></i>Job Application Factory</span><span>Illustrative · fictional data</span></div>
+<script>
+const CPS = 26;
+const script = [
+  { at: 0.3, who: "u", text: "Find me a job. Here's my CV.", chip: "alex-example-cv.pdf" },
+  { at: 2.0, who: "a", text: "Nice to meet you, Alex. Which roles, and where would you like to work?" },
+  { at: 3.3, who: "u", text: "Backend engineering. Berlin or remote in the EU." },
+  { at: 5.6, who: "a", text: "Searching public job boards for employers that fit you…", until: 7.0 },
+  { at: 7.0, who: "a", text: "I found 59 jobs that match you. Here are the best fits." },
+  { at: 9.3, who: "a", text: "Your first application is ready: Example Labs. Check my answers and your CV before I submit?" },
+  { at: 11.0, who: "u", text: "Looks good. Submit it, then keep going." },
+  { at: 13.2, who: "a", text: "Submitted. Applying to the rest of your matches now…" },
+  { at: 16.6, who: "a", text: "3 sent, 1 needs you: Northwind has a CAPTCHA. Every answer and CV is saved for interview prep." },
+];
+const matches = [
+  ["Example Labs", "Backend Engineer · Berlin", "Strong fit", "g"],
+  ["Acme Robotics", "Platform Engineer · Remote EU", "Strong fit", "g"],
+  ["Globex", "Data Engineer · Remote EU", "Good fit", "b"],
+  ["Northwind", "Senior SRE · Berlin", "Good fit", "b"],
+];
+const applied = [
+  [13.2, "Example Labs", "Backend Engineer", "Submitted", "g"],
+  [14.2, "Acme Robotics", "Platform Engineer", "Submitted", "g"],
+  [15.1, "Northwind", "Senior SRE", "Needs you: CAPTCHA", "y"],
+  [16.0, "Globex", "Data Engineer", "Submitted", "g"],
+];
+function fade(t, at) { return Math.max(0, Math.min(1, (t - at) / 0.25)); }
+window.render = (t) => {
+  let html = "";
+  for (const s of script) {
+    if (t < s.at) break;
+    if (s.until && t >= s.until) continue;
+    const o = fade(t, s.at);
+    let inner;
+    if (s.who === "u") {
+      const n = Math.min(s.text.length, Math.floor((t - s.at) * CPS));
+      inner = s.text.slice(0, n) + (n < s.text.length ? '<span class="cur"></span>' : "");
+      if (n === s.text.length && s.chip) inner += `<br><span class="chip">PDF · ${s.chip}</span>`;
+    } else if (t < s.at + 0.6) {
+      inner = '<span class="typing"><i></i><i></i><i></i></span>';
+    } else {
+      inner = s.text;
+    }
+    html += `<div class="m ${s.who}" style="opacity:${o}">${inner}</div>`;
+  }
+  document.getElementById("msgs").innerHTML = html;
+
+  let title;
+  let side;
+  if (t < 5.6) {
+    title = "Your search";
+    side = `<div class="lbl">Getting to know you</div><div class="note">Your agent reads your CV and asks what you want. Nothing is sent anywhere until you approve it.</div>`;
+  } else if (t < 7.6) {
+    title = "Your search";
+    side = `<div class="lbl">Searching</div><div class="note">Reading public job boards from Ashby, Greenhouse, Lever, Workable and more…</div>`;
+  } else if (t < 9.9) {
+    title = "Your matches";
+    side = `<div class="lbl">59 jobs fit you</div>${matches.map((m) => `<div class="job"><div><b>${m[0]}</b><span class="sub">${m[1]}</span></div><span class="tag ${m[3]}">${m[2]}</span></div>`).join("")}<div class="note">412 skipped, each with a reason: visa needed, language, seniority, location.</div>`;
+  } else if (t < 13.2) {
+    title = "Review before submit";
+    const ok = t >= 12.6;
+    side = `<div class="lbl">Example Labs · Backend Engineer</div>
+      <div class="field"><div class="k">Why Example Labs?</div><div class="v">I've spent four years building payment APIs in Go, and your platform team's work on…</div></div>
+      <div class="field"><div class="k">Work authorization</div><div class="v">EU citizen, no sponsorship needed</div></div>
+      <div class="field"><div class="k">CV</div><div class="v">alex-example-backend.pdf <span class="ok">✓</span></div></div>
+      <div class="tag ${ok ? "g" : "b"}" style="display:inline-block">${ok ? "Approved by you" : "Waiting for your OK"}</div>`;
+  } else {
+    title = "Your applications";
+    const rows = applied.filter((r) => t >= r[0]);
+    side = `<div class="lbl">On record</div>${rows.map((r) => `<div class="job" style="opacity:${fade(t, r[0])}"><div><b>${r[1]}</b><span class="sub">${r[2]}</span></div><span class="tag ${r[4]}">${r[3]}</span></div>`).join("")}${t >= 16.6 ? '<div class="note">Answers, the job description and the exact CV you sent are kept for each application.</div>' : ""}`;
+  }
+  document.getElementById("sideTitle").textContent = title;
+  document.getElementById("side").innerHTML = side;
+};
+render(Number(new URLSearchParams(location.search).get("t") || 0));
+</script>
+</body>
+</html>

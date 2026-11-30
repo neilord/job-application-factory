@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/neilord/job-application-factory/security/advisories/new
+    about: Report vulnerabilities privately. Never post credentials or personal data in public issues.
+  - name: Read the operating manual
+    url: https://github.com/neilord/job-application-factory/blob/main/docs/operating.md
+    about: Setup, day-to-day commands and troubleshooting.

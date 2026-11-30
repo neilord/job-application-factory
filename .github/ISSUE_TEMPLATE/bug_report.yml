@@ -1,0 +1,53 @@
+name: Bug report
+description: Something in jaf does not work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. **Do not paste your CV, profile, answers, application records, or anything from your workspace (`~/.jaf`).** Replace personal details with fictional ones such as "Alex Example".
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you ran, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. jaf discover
+        2. jaf screen
+        3. ...
+  - type: textarea
+    id: output
+    attributes:
+      label: Relevant output
+      description: The command output or error, with personal data removed.
+      render: shell
+  - type: input
+    id: version
+    attributes:
+      label: jaf version
+      description: Output of `jaf version`.
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options: [macOS, Linux, Windows]
+    validations:
+      required: true
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Agent CLI
+      options: [Codex CLI, Claude Code, Not relevant]
+  - type: input
+    id: ats
+    attributes:
+      label: ATS involved
+      placeholder: e.g. Greenhouse, Ashby, Lever
