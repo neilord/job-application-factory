@@ -25,6 +25,10 @@ export function seedLegacyDatabase(
     db.function("job_fingerprint", (company, title) =>
       jobFingerprint(String(company), String(title)),
     );
+    // One transaction, as the store applies migrations. Committing each
+    // statement separately syncs a rollback journal per statement, which
+    // takes seconds on Windows runners.
+    db.exec("BEGIN");
     for (const migration of migrations.slice(0, version))
       db.exec(
         readFileSync(
@@ -34,7 +38,9 @@ export function seedLegacyDatabase(
       );
     db.exec(`PRAGMA user_version = ${version}`);
     seed(db);
+    db.exec("COMMIT");
   } finally {
+    if (db.isTransaction) db.exec("ROLLBACK");
     db.close();
   }
 }
