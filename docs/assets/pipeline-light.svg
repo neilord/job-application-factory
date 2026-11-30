@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="184" viewBox="0 0 920 184" role="img" aria-label="Pipeline: scout, discover, screen, rank, apply, record">
+  <rect x="1" y="20" width="132" height="128" rx="12" fill="#ffffff" stroke="#d1d9e0" stroke-width="1.25"/>
+  <text x="15" y="50" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#59636e">01</text>
+  <text x="15" y="74" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="19" font-weight="700" fill="#1f2328">Scout</text>
+  <text x="15" y="96" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" fill="#4f46e5">jaf scout</text>
+  <text x="15" y="120" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#59636e">Find employers</text>
+  <text x="15" y="136" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#59636e">in your field</text>
+  <path d="M136 84 h13 m-5 -5 l5 5 l-5 5" fill="none" stroke="#59636e" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="154" y="20" width="132" height="128" rx="12" fill="#ffffff" stroke="#d1d9e0" stroke-width="1.25"/>
+  <text x="168" y="50" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#59636e">02</text>
+  <text x="168" y="74" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="19" font-weight="700" fill="#1f2328">Discover</text>
+  <text x="168" y="96" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" fill="#4f46e5">jaf discover</text>
+  <text x="168" y="120" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#59636e">Read public</text>
+  <text x="168" y="136" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#59636e">ATS job feeds</text>
+  <path d="M289 84 h13 m-5 -5 l5 5 l-5 5" fill="none" stroke="#59636e" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="307" y="20" width="132" height="128" rx="12" fill="#ffffff" stroke="#d1d9e0" stroke-width="1.25"/>
+  <text x="321" y="50" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#59636e">03</text>
+  <text x="321" y="74" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="19" font-weight="700" fill="#1f2328">Screen</text>
+  <text x="321" y="96" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" fill="#4f46e5">jaf screen</text>
+  <text x="321" y="120" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#59636e">Gate eligibility,</text>
+  <text x="321" y="136" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#59636e">agent fit review</text>
+  <path d="M442 84 h13 m-5 -5 l5 5 l-5 5" fill="none" stroke="#59636e" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="460" y="20" width="132" height="128" rx="12" fill="#ffffff" stroke="#d1d9e0" stroke-width="1.25"/>
+  <text x="474" y="50" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#59636e">04</text>
+  <text x="474" y="74" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="19" font-weight="700" fill="#1f2328">Rank</text>
+  <text x="474" y="96" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" fill="#4f46e5">jaf rank</text>
+  <text x="474" y="120" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#59636e">Score against</text>
+  <text x="474" y="136" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#59636e">your preferences</text>
+  <path d="M595 84 h13 m-5 -5 l5 5 l-5 5" fill="none" stroke="#59636e" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="613" y="20" width="132" height="128" rx="12" fill="#eef0ff" stroke="#4f46e5" stroke-width="2"/>
+  <text x="627" y="50" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#59636e">05</text>
+  <text x="627" y="74" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="19" font-weight="700" fill="#1f2328">Apply</text>
+  <text x="627" y="96" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" fill="#4f46e5">jaf workers</text>
+  <text x="627" y="120" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#59636e">Your agent fills</text>
+  <text x="627" y="136" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#59636e">the form in Chrome</text>
+  <path d="M748 84 h13 m-5 -5 l5 5 l-5 5" fill="none" stroke="#59636e" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="766" y="20" width="132" height="128" rx="12" fill="#ffffff" stroke="#d1d9e0" stroke-width="1.25"/>
+  <text x="780" y="50" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#59636e">06</text>
+  <text x="780" y="74" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="19" font-weight="700" fill="#1f2328">Record</text>
+  <text x="780" y="96" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" fill="#4f46e5">jaf stats</text>
+  <text x="780" y="120" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#59636e">Every submission</text>
+  <text x="780" y="136" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#59636e">kept on file</text>
+  <text x="679" y="174" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#4f46e5">you authorize submits</text>
+  <text x="296.5" y="174" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#59636e">local SQLite workspace  ·  public ATS feeds  ·  your own signed-in agent CLI</text>
+</svg>
