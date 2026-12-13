@@ -303,6 +303,10 @@ async function launchChrome(
       "--no-first-run",
       "--no-default-browser-check",
       "--enable-logging=stderr",
+      // Workers fill background tabs. Without this, Chrome drops a hidden
+      // tab's renderer to background priority (macOS QoS), so DevTools input
+      // there can take seconds on slower Macs.
+      "--disable-renderer-backgrounding",
       ...(headless ? ["--headless", "--disable-background-networking"] : []),
       // A pre-listener headless stall can occur during graphics initialization.
       ...(retry ? ["--disable-gpu"] : []),
